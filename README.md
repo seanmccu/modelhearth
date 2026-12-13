@@ -619,8 +619,8 @@ so it checks everything else:
 | all checks | passes when every other job passed or skipped: the one check to require |
 
 **Where it runs:** the `pick` job sends each system's jobs to self-hosted runners
-([ci-runners](https://github.com/seanmccu/ci-runners)) while their heartbeat (the repo variables
-`CI_RUNNERS_WINDOWS_SEEN`, `CI_RUNNERS_LINUX_SEEN`, `CI_RUNNERS_MACOS_SEEN`) is under 3 minutes old, else to
+([runshed](https://github.com/seanmccu/runshed)) while their heartbeat (the repo variables
+`RUNSHED_WINDOWS_SEEN`, `RUNSHED_LINUX_SEEN`, `RUNSHED_MACOS_SEEN`) is under 3 minutes old, else to
 GitHub's `windows-latest`, `ubuntu-latest` or `macos-latest`. On a pull request whose jobs went to GitHub's runners,
 `pick` says so in a comment; that comment is the only reason it has `pull-requests: write`.
 
