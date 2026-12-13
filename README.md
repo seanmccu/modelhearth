@@ -561,6 +561,11 @@ uv run modelhearth config               # the settings it reads (the defaults an
 uv run pytest; uv run ruff check; uv run mypy
 ```
 
+**Releases** go to PyPI from `release.yml` in `.github/workflows/`, through trusted publishing (PyPI trusts that
+workflow in the repo's `pypi` environment, so no token is stored). Push a tag `vX.Y.Z` matching the version in
+`pyproject.toml` to build and publish the package. Run it by hand with `placeholder` on to publish a `0.0.0` that only
+holds the name, for while the repo is private; it refuses once the name has a release.
+
 ## Updates
 
 [Renovate](https://github.com/apps/renovate) opens a pull request for each pinned dependency that has a newer
@@ -661,5 +666,5 @@ ci/check_repo.py                   checks the project's rules (AGENTS.md): pins,
 renovate.json                      Renovate's rules for this project, written for its own repo (the top renovate.json is built from it)
 .gitleaks.toml                     the secret scan's settings for this folder
 .gitattributes, .gitignore         line endings, and what git leaves out (backups, secrets, logs, uv's caches)
-.github/                           the pull request checklist, for the project's own repo
+.github/                           CI (ci.yml), releases to PyPI (release.yml) and the pull request checklist
 ```
