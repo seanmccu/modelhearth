@@ -666,5 +666,6 @@ ci/check_repo.py                   checks the project's rules (AGENTS.md): pins,
 renovate.json                      Renovate's rules for this project, written for its own repo (the top renovate.json is built from it)
 .gitleaks.toml                     the secret scan's settings for this folder
 .gitattributes, .gitignore         line endings, and what git leaves out (backups, secrets, logs, uv's caches)
-.github/                           CI (ci.yml), releases to PyPI (release.yml) and the pull request checklist
+.github/                           CI (ci.yml), releases to PyPI (release.yml), the pull request checklist and
+                                   CODEOWNERS (the owner's approval is the one that counts)
 ```
