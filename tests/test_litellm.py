@@ -1,0 +1,163 @@
+"""LiteLLM through modelhearth: the compose file, start, keys, the smoke test, status and stop, against a fake
+Docker engine and a fake LiteLLM."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from stackworld import PINNED, SETTINGS, World, lines, make
+
+from modelhearth import ModelhearthError, NotRunning, Stack
+from modelhearth._compose import render
+from modelhearth._docker import Docker, parse_ps
+from modelhearth._litellm import parse_env
+from modelhearth._settings import DockerSettings
+
+
+def test_compose_file_has_no_host_paths_and_escapes_dollars() -> None:
+    text = render(SETTINGS, {"LITELLM_MASTER_KEY": "sk-a$b", "DATABASE_URL": "old"}, "p$w", None)
+    data = json.loads(text)
+    assert data["name"] == "modelhearth"
+    db, litellm = data["services"]["db"], data["services"]["litellm"]
+    assert db["image"] == SETTINGS.litellm.postgres_image.pinned and litellm["image"] == PINNED
+    assert db["volumes"] == ["litellm-db:/var/lib/postgresql/data"]
+    assert db["environment"]["POSTGRES_PASSWORD"] == "p$$w"
+    assert litellm["environment"]["LITELLM_MASTER_KEY"] == "sk-a$$b"
+    # On the project's network, not the host's: by service name, published on loopback only
+    assert "network_mode" not in litellm
+    assert litellm["environment"]["VLLM_API_BASE"] == "http://vllm:8000/v1"
+    assert litellm["environment"]["VLLM_API_KEY"] == "none"
+    assert litellm["environment"]["DATABASE_URL"] == "postgresql://litellm:p$$w@db:5432/litellm"
+    assert litellm["ports"] == ["127.0.0.1:4000:4000", "[::1]:4000:4000"]
+    assert db["ports"] == ["127.0.0.1:5433:5432"]
+    assert '"model_list"' in data["configs"]["litellm-config"]["content"]
+    assert litellm["command"][-3:] == ["0.0.0.0", "--port", "4000"]
+    for service in data["services"].values():
+        for mount in service.get("volumes", []):
+            assert mount.split(":")[0] in data["volumes"], mount   # named volumes only, never a host path
+
+
+def test_docker_modes() -> None:
+    world = World()
+    linux = Docker(world, DockerSettings("auto", "Ubuntu", None, None), platform="linux")
+    assert linux.argv(["ps"]) == ["docker", "ps"]
+    windows = Docker(world, DockerSettings("auto", "Ubuntu", None, None), platform="win32", which=lambda n: None)
+    assert windows.argv(["ps"]) == ["wsl.exe", "-d", "Ubuntu", "--exec", "docker", "ps"]
+    desktop = Docker(world, DockerSettings("auto", "Ubuntu", None, None), platform="win32", which=lambda n: "docker")
+    assert desktop.mode == "native"
+    with pytest.raises(ModelhearthError, match="Windows only"):
+        _ = Docker(world, DockerSettings("wsl", "Ubuntu", None, None), platform="darwin").mode
+
+
+def test_compose_ps_both_formats() -> None:
+    row = {"ID": "a", "Service": "litellm", "State": "running", "Health": "healthy"}
+    assert parse_ps(json.dumps(row) + "\n") == parse_ps(json.dumps([row]))
+    assert parse_ps("")[:1] == []
+    assert parse_ps(json.dumps(row))[0].state == "running"
+
+
+def test_first_start_makes_secrets_and_keys(tmp_path: Path) -> None:
+    world = World()
+    stack = make(tmp_path, world)
+    report = stack.start(skip={"vllm", "openwebui"})
+    assert report.ok, lines(report)
+    env = parse_env((tmp_path / "litellm" / "litellm.env").read_text())
+    assert env["LITELLM_MASTER_KEY"].startswith("sk-") and "DATABASE_URL" not in env
+    assert world.made == len(SETTINGS.litellm.clients)
+    for client in SETTINGS.litellm.clients:
+        assert stack.client_key(client.name) == f"sk-made-{client.name}"
+    assert any(env["LITELLM_MASTER_KEY"] in text for text in world.inputs)   # secrets go in on stdin, not a file
+    text = "\n".join(lines(report))
+    assert "running the pinned image" in text and "no OPENROUTER_API_KEY" in text
+
+    world.made = 0
+    again = stack.start(skip={"vllm", "openwebui"})
+    assert again.ok and world.made == 0
+    assert any("key for opencode exists" in line for line in lines(again))
+
+
+def test_start_leaves_no_part_to_the_scripts(tmp_path: Path) -> None:
+    report = make(tmp_path, World()).start(skip={"vllm"})
+    text = "\n".join(lines(report))
+    assert report.ok, text
+    assert "not in modelhearth yet" not in text and ".ps1" not in text
+
+
+def test_start_reports_a_gateway_that_never_gets_ready(tmp_path: Path) -> None:
+    world = World()
+    world.ready = False
+    stack = make(tmp_path, world)
+    report = stack.start(skip={"vllm", "openwebui"})
+    assert not report.ok
+    assert any("didn't become ready" in line for line in lines(report))
+    assert any("litellm log line" in line for line in lines(report))
+
+
+def test_a_wrong_image_fails(tmp_path: Path) -> None:
+    world = World()
+    world.image_digests = ["ghcr.io/berriai/litellm@sha256:" + "0" * 64]
+    report = make(tmp_path, world).start(skip={"vllm", "openwebui"})
+    assert not report.ok and any("doesn't match litellm.image" in line for line in lines(report))
+
+
+def test_client_key_before_the_first_start(tmp_path: Path) -> None:
+    with pytest.raises(NotRunning, match="no key for opencode yet"):
+        make(tmp_path, World()).client_key("opencode")
+
+
+def _started(tmp_path: Path, world: World, *, cloud: bool = True) -> Stack:
+    stack = make(tmp_path, world)
+    assert stack.start(skip={"vllm", "openwebui"}).ok
+    if cloud:
+        path = tmp_path / "litellm" / "litellm.env"
+        path.write_text(path.read_text() + "OPENROUTER_API_KEY=or-key\n")
+    return stack
+
+
+def test_smoke_test(tmp_path: Path) -> None:
+    world = World()
+    stack = _started(tmp_path, world)
+    report = stack.test(skip={"vllm", "openwebui"})
+    text = "\n".join(lines(report))
+    assert report.ok, text
+    assert "requests without a key are refused" in text
+    assert "key opencode allows exactly" in text
+    assert 'chat through LiteLLM to vLLM: "ready"' in text and "tool call through LiteLLM to vLLM: search_web" in text
+    assert 'cloud/glm-5.3 (through OpenRouter): "ready"' in text
+    assert "key brother is refused cloud/deepseek-v4-pro-0813 (401)" in text
+
+
+def test_smoke_test_failures(tmp_path: Path) -> None:
+    world = World()
+    stack = _started(tmp_path, world)
+    world.cloud_ok = False
+    world.vllm_up = False
+    world.keys["sk-made-zeroclaw"] = ["local/qwen4-35b-a3b"]
+    report = stack.test(skip={"vllm", "openwebui"})
+    text = "\n".join(lines(report))
+    assert not report.ok
+    assert "FAIL key zeroclaw allows: local/qwen4-35b-a3b (litellm.keys.zeroclaw.models:" in text
+    assert "FAIL cloud/glm-5.3 failed: HTTP 404" in text
+    assert "!! vLLM isn't answering on :8000" in text
+
+
+def test_test_before_the_first_start(tmp_path: Path) -> None:
+    report = make(tmp_path, World()).test(skip={"vllm", "openwebui"})
+    assert not report.ok and any("not set up yet" in line for line in lines(report))
+
+
+def test_status_and_stop(tmp_path: Path) -> None:
+    world = World()
+    stack = make(tmp_path, world)
+    assert [s.state for s in stack.status()][1] == "missing"
+    assert stack.start(skip={"vllm", "openwebui"}).ok
+    statuses = {s.part.value: s for s in stack.status()}
+    assert statuses["litellm"].state == "running" and statuses["vllm"].state == "running"
+    assert "not this stack's container" in statuses["vllm"].detail
+    assert statuses["openwebui"].state == "missing"
+    assert stack.stop(skip={"vllm", "openwebui"}).ok
+    assert any(c[-3:] == ("stop", "litellm", "db") for c in world.calls)
+    assert not any("vllm" in c for c in world.calls if "stop" in c)
+    assert {s.part.value: s for s in stack.status()}["litellm"].state == "stopped"

@@ -1,0 +1,97 @@
+"""ci/check_repo.py, the project's rules: each one finds what it is for and passes what is fine."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from types import ModuleType
+
+ROOT = Path(__file__).resolve().parent.parent
+DIGEST = "sha256:" + "a" * 64
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("check_repo", ROOT / "ci" / "check_repo.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+check = _load()
+LOCAL = {"name": "local/m", "vllm": {"max_model_len": 8192}, "revision": "b" * 40}
+
+
+def _pins(**changes: object) -> dict[str, object]:
+    cfg: dict[str, object] = {"vllm.image": f"vllm/vllm-openai@{DIGEST}", "vllm.extension.commit": "c" * 40,
+                              "cosign.checksums_sha256": "d" * 64, "cosign.version": "2.4.1",
+                              "litellm.version": "1.108.15", "openwebui.image_tag": "v0.14.0"}
+    cfg.update(changes)
+    return cfg
+
+
+def test_pins_pass_when_exact() -> None:
+    assert check.pin_problems(_pins(), [LOCAL]) == []
+
+
+def test_an_image_without_a_digest_or_a_loose_version_fails() -> None:
+    found = check.pin_problems(_pins(**{"vllm.image": "vllm/vllm-openai:latest", "litellm.version": "1.108"}),
+                               [LOCAL])
+    assert any("vllm.image is not pinned by digest" in p for p in found)
+    assert any("litellm.version should be an exact pin" in p for p in found)
+
+
+def test_a_short_model_revision_fails() -> None:
+    assert check.pin_problems(_pins(), [{**LOCAL, "revision": "abc123"}])
+
+
+def test_a_renovate_comment_moved_off_its_line_fails() -> None:
+    pattern = '# renovate: datasource=(?<d>\\S+)\\nversion = "(?<v>[^"]+)"'
+    renovate = json.dumps({"customManagers": [{"matchStrings": [pattern]}]})
+    assert check.renovate_problems(renovate, '# renovate: datasource=pypi\nversion = "1.0.0"\n') == []
+    found = check.renovate_problems(renovate, '# renovate: datasource=pypi\n# why\nversion = "1.0.0"\n')
+    assert len(found) == 1 and ":1:" in found[0]
+
+
+def test_docs_name_only_paths_that_exist(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("", encoding="utf-8")
+    assert check.doc_problems(tmp_path, "README.md", "see `src/a.py`\n") == []
+    assert "start at the project's folder" in check.doc_problems(tmp_path, "README.md", "see `stack/src/a.py`\n")[0]
+    found = check.doc_problems(tmp_path, "README.md", "see `src/b.py`, or run .\\setup.ps1\n")
+    assert len(found) == 2 and any("src/b.py" in p for p in found) and "setup.ps1" in " ".join(found)
+
+
+def test_the_privacy_filters_must_all_be_there() -> None:
+    china = ", ".join(f'"{p}"' for p in sorted(check.CHINA_PROVIDERS))
+    good = f'CHINA_PROVIDERS = ({china})\nFP8_OR_BETTER = ("fp8", "bf16")\nx = {{"data_collection": "deny"}}\n'
+    assert check.privacy_filter_problems(good) == []
+    short = good.replace('"deepseek", ', "").replace('"deny"', '"allow"').replace('"fp8", "bf16"', '"int4",')
+    found = check.privacy_filter_problems(short)
+    assert len(found) == 3 and "missing: ['deepseek']" in found[0]
+
+
+def test_open_weights_is_for_open_models_only() -> None:
+    assert check.open_weight_problems([{"name": "cloud/a", "openrouter": "qwen/q", "open_weights": True},
+                                       {"name": "cloud/b", "openrouter": "openai/o"}]) == []
+    found = check.open_weight_problems([{"name": "cloud/a", "openrouter": "qwen/q"},
+                                        {"name": "cloud/b", "openrouter": "openai/o", "open_weights": True}])
+    assert len(found) == 2
+
+
+def test_model_names_and_the_keys_models() -> None:
+    models = [LOCAL, {"name": "Cloud/X"}]
+    found = check.model_name_problems({"litellm.keys.webui.models": ["local/m", "cloud/missing"]}, models)
+    assert any("'Cloud/X' isn't <local|cloud>/<name>" in p for p in found)
+    assert any("names 'cloud/missing'" in p for p in found)
+    assert len(found) == 2
+
+
+def test_the_package_takes_only_old_versions(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[tool.uv]\nexclude-newer = "14 days"\n', encoding="utf-8")
+    (tmp_path / "uv.lock").write_text("", encoding="utf-8")
+    assert check.package_problems(tmp_path) == []
+    (tmp_path / "pyproject.toml").write_text('[tool.uv]\nexclude-newer = "3 days"\n', encoding="utf-8")
+    (tmp_path / "uv.lock").unlink()
+    assert len(check.package_problems(tmp_path)) == 2

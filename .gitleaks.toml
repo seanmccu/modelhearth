@@ -1,0 +1,6 @@
+# gitleaks settings for CI's secret scan: the default rules. Add a known non-secret that looks like a token to an
+# [allowlist] here, with a comment saying what it is.
+title = "modelhearth"
+
+[extend]
+useDefault = true

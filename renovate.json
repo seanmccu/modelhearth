@@ -1,0 +1,111 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependency update PRs for the local AI stack: daily, each version at least 14 days old (README, Updates).",
+  "extends": ["config:recommended", "schedule:daily"],
+  "timezone": "America/Chicago",
+  "minimumReleaseAge": "14 days",
+  "prHourlyLimit": 0,
+  "labels": ["dependencies"],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "labels": ["dependencies", "security"]
+  },
+  "prBodyNotes": [
+    "**Before merging:** check out this branch on the PC, apply it (below), then run `uv run modelhearth test`. **Rollback:** revert this PR's commit and apply again."
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "src/modelhearth/defaults/config.toml: exact versions. '# renovate: datasource=X depName=Y' above key = \"version\"",
+      "managerFilePatterns": ["/^src/modelhearth/defaults/config\\.toml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)\\n[a-z0-9_]+ = \"(?<currentValue>[^\"\\s]+)\""
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "src/modelhearth/defaults/config.toml: images pinned by digest. '# renovate: datasource=docker' above image_tag (or tag, or version) then image = \"repo@sha256\"",
+      "managerFilePatterns": ["/^src/modelhearth/defaults/config\\.toml$/"],
+      "matchStrings": [
+        "# renovate: datasource=docker\\n(?:image_tag|tag|version) = \"(?<currentValue>[^\"\\s]+)\"\\nimage = \"(?<depName>[^@\"\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "src/modelhearth/defaults/config.toml: git commits. '# renovate: datasource=git-refs branch=B' above repo = \"url\" then commit = \"sha\"",
+      "managerFilePatterns": ["/^src/modelhearth/defaults/config\\.toml$/"],
+      "matchStrings": [
+        "# renovate: datasource=git-refs branch=(?<currentValue>\\S+)\\nrepo = \"(?<depName>[^\"\\s]+)\"\\ncommit = \"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "datasourceTemplate": "git-refs"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Open WebUI (tailnet-exposed): the official image, tag and digest. Its database migrates on start and may not go back.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/open-webui/open-webui"],
+      "prBodyNotes": [
+        "**Apply:** `uv run modelhearth backup` first (keep the zip it names), then `uv run modelhearth restart openwebui`. **Rollback:** revert, then `uv run modelhearth restore <that zip>` and `uv run modelhearth restart openwebui`: the new version may have migrated the database. Then run `uv run modelhearth test`."
+      ]
+    },
+    {
+      "description": "LiteLLM (tailnet-exposed): the 1.108 LTS line only. Renovate bumps the version; modelhearth pin resolves and cosign-verifies the digest.",
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": ["litellm"],
+      "allowedVersions": "/^1\\.108\\.\\d+$/",
+      "addLabels": ["needs-pin"],
+      "prBodyNotes": [
+        "**Apply:** this PR changes `[litellm] version` only. On this branch run `uv run modelhearth pin litellm` (resolves the image digest and checks LiteLLM's cosign signature), commit `src/modelhearth/defaults/config.toml` to this branch, then `uv run modelhearth restart litellm` and `uv run modelhearth test`. Don't merge without the pin commit: the old image would keep running."
+      ]
+    },
+    {
+      "description": "Docker Hub gives digest updates no release date, so the 14-day minimum can't be checked for them (README, Updates).",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "Digest updates (Postgres) come monthly: with no release date to wait for, daily would only mean a new PR, or a push to the open one, each time the image is rebuilt. vLLM's already waits for approval on the Dependency Dashboard.",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest"],
+      "matchPackageNames": ["!vllm/vllm-openai"],
+      "schedule": ["* 0-3 1 * *"],
+      "updateNotScheduled": false
+    },
+    {
+      "description": "Postgres for LiteLLM: new digests of the same major only. A major upgrade needs a data migration.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["docker.io/library/postgres"],
+      "allowedVersions": "/^16$/",
+      "prBodyNotes": [
+        "**Apply:** `uv run modelhearth start --skip vllm,openwebui` (recreates Postgres on the new digest), then `uv run modelhearth test`."
+      ]
+    },
+    {
+      "description": "vLLM image and Nick's expert-cache extension break each other: one PR for both, created only when approved on the Dependency Dashboard. git-refs has no release dates, so no minimum age here.",
+      "matchPackageNames": ["vllm/vllm-openai", "https://github.com/nick-pape/vllm-expert-cache"],
+      "groupName": "vLLM image and expert-cache extension",
+      "dependencyDashboardApproval": true,
+      "minimumReleaseAge": null,
+      "prBodyNotes": [
+        "**Apply:** `uv run modelhearth setup` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume), then `uv run modelhearth restart vllm`, `uv run modelhearth test` and `uv run modelhearth bench`. Check Nick's guide for changed flags first."
+      ]
+    },
+    {
+      "description": "The Python package's tools and libraries (uv.lock). The 14-day minimum also holds in uv itself (exclude-newer).",
+      "matchManagers": ["pep621"],
+      "prBodyNotes": [
+        "**Apply:** nothing by hand: uv run installs the new uv.lock on the next command. CI's Python job on this PR is the test; if a runtime dependency changed, also run `uv run modelhearth test`."
+      ]
+    },
+    {
+      "description": "CI actions run on GitHub only: CI on the PR is the test.",
+      "matchManagers": ["github-actions"],
+      "prBodyNotes": [
+        "**Apply:** nothing on the PC. CI on this PR is the test."
+      ]
+    }
+  ]
+}

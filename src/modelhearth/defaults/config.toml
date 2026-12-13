@@ -1,0 +1,130 @@
+# The local AI stack's settings (modelhearth): the defaults, which work for anyone, and the pins.
+# Put your own values in ~/.modelhearth/config.toml (or the file --config or MODELHEARTH_CONFIG names), which is read on top
+# of this file, a key at a time; only pins can't be changed there (README.md, "Your settings"). An environment
+# variable wins over both: MODELHEARTH_<TABLE>_<KEY>, like MODELHEARTH_VLLM_PORT for [vllm] port, with a list's items
+# separated by spaces.
+# Format: TOML. "" leaves an optional setting empty.
+# A '# renovate: ...' comment marks a pin Renovate updates by PR (renovate.json, README "Updates").
+# Keep it directly above its line(s), and keep the pairs it spans (image_tag then image) together.
+# The local model, what it needs from the card and how vLLM serves it are in the model list (models.toml beside
+# this file, or beside your config.toml).
+
+# ---- vLLM (pinned for reproducibility) ------------------------------------------------------
+[vllm]
+# Docker Hub tag image was pinned from. Renovate proposes its new digests together with [vllm.extension] commit, on
+# approval only. To apply: modelhearth setup (pulls the image, updates the extension's volume), then
+# modelhearth restart vllm.
+# renovate: datasource=docker
+image_tag = "qwen4"
+image = "vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286"
+# vLLM's port on this computer's loopback (on Windows, WSL forwards it, so nothing else may use it). LiteLLM and
+# Open WebUI reach vLLM inside the compose project, not through this port. Apply with modelhearth restart vllm.
+port = 8000
+# Start-up guard: vLLM needs ~14.3 GiB free at start on a 16 GB card, so modelhearth start waits up to
+# start_wait_minutes until other apps use at most start_max_used_mib of the card's memory.
+start_max_used_mib = 1600
+start_wait_minutes = 15
+
+# ---- vllm-expert-cache extension (pinned commit; used when the local model has [model.expert_cache]) ----
+# To apply a new commit: modelhearth setup (puts it in the extension's volume), then modelhearth restart vllm.
+[vllm.extension]
+# renovate: datasource=git-refs branch=main
+repo = "https://github.com/nick-pape/vllm-expert-cache"
+commit = "5ea32b9490524517bf4b0f3fbc9941d49f39028b"
+
+# ---- Docker and WSL -----------------------------------------------------------------------
+[docker]
+# Which Docker modelhearth uses: auto (Docker on this computer when one answers, else on Windows Docker
+# Engine in [wsl] distro), native, or wsl (Windows only). Run modelhearth start after changing it.
+mode = "auto"
+
+[wsl]
+# The WSL distro that runs Docker Engine (Windows, with [docker] mode auto or wsl). Run modelhearth setup after
+# changing it.
+distro = "Ubuntu"
+# The WSL VM's memory and swap (.wslconfig, written by modelhearth setup when there is none), like "48GB".
+# "" = WSL's own defaults (half the PC's memory) and setup leaves .wslconfig alone. With a .wslconfig already
+# there, setup only warns: edit it under [wsl2] yourself, then run wsl --shutdown.
+memory = ""
+swap = ""
+
+# ---- Open WebUI (a container in the compose project modelhearth) ------------------------------
+[openwebui]
+# Published on loopback only, like LiteLLM; the tailnet reaches it through modelhearth share.
+# Apply with modelhearth restart openwebui, then modelhearth share (its tailnet share points at this port).
+port = 3000
+# The official image, by digest. v0.14.0 was under 14 days old when pinned (2026-12-08) but was
+# already running here, and its database migration may not go back. Before a bump: modelhearth backup,
+# then change the tag, modelhearth pin openwebui and modelhearth restart openwebui (it upgrades the
+# database on start).
+# renovate: datasource=docker
+image_tag = "v0.14.0"
+image = "ghcr.io/open-webui/open-webui@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10"
+# The search engine Open WebUI's web search uses (one that needs no API key). Seeded into its database on its
+# first run only, like function_calling below.
+web_search_engine = "duckduckgo"
+# How models use tools such as web search. native: the model calls search_web and
+# fetch_url itself through vLLM's tool calling (--enable-auto-tool-choice) and can follow links.
+# legacy: Open WebUI searches first and injects the results. modelhearth also turns web search on
+# by default for every model. Both are seeded into Open WebUI's database on its first run only;
+# after that, change them in Admin Panel > Settings > Models (Default Model Params, or per model).
+function_calling = "native"
+
+# ---- Tailscale ----------------------------------------------------------------------------
+# vLLM is never published on the tailnet: tailnet clients go through LiteLLM (litellm_http_port, below)
+[tailnet]
+# Tailnet HTTPS port that publishes Open WebUI ([openwebui] port), whole site, for your other devices
+# (modelhearth share shares it by default). Open WebUI's own login protects it. "": not shared.
+# To change it: modelhearth share --stop first (it stops the current port's share), then change it and run modelhearth share.
+openwebui_https_port = 8443
+# Tailnet port that publishes LiteLLM's /v1 over HTTP (modelhearth share; WireGuard encrypts the tailnet, and each
+# client brings its own key); the admin UI stays local. "": not shared. To change it: modelhearth share --stop
+# first, then change it and run modelhearth share.
+litellm_http_port = 4000
+
+# ---- LiteLLM gateway + Postgres (pinned) ---------------------------------------------------
+# LiteLLM sits in front of vLLM on its port and gives each client its own key. Its images are pinned by
+# digest, never by a moving tag: two LiteLLM releases shipped malware in 2026.
+[litellm]
+# A release on the 1.108 LTS line at least 14 days old when chosen. Bump it in a reviewed commit, then run
+# modelhearth pin litellm to resolve, cosign-verify and record the new digest in image.
+# renovate: datasource=pypi depName=litellm
+version = "1.108.15"
+# The main image: LiteLLM's docs list ghcr.io/berriai/litellm as the signed image (one Dockerfile
+# builds proxy, UI and migrations). The older -non_root variant isn't covered there.
+image_repo = "ghcr.io/berriai/litellm"
+image = "ghcr.io/berriai/litellm@sha256:431c1cc770b6b324cc7458ca842fd0c02c28ba86838ac3e2d013c6cf421696cf"
+# LiteLLM's port on loopback. After changing it: modelhearth restart litellm and modelhearth restart openwebui (edit an
+# existing Open WebUI's connection in its admin settings), modelhearth share again, and modelhearth opencode.
+port = 4000
+# Postgres for LiteLLM's virtual keys and spend, on loopback only, for admin tools (LiteLLM itself uses db:5432).
+# Apply with modelhearth stop --skip vllm,openwebui, then modelhearth start --skip vllm,openwebui.
+db_port = 5433
+
+# The client keys LiteLLM makes, one table per client: [litellm.keys.<name>] (a-z, 0-9, _ and -). Add your own
+# clients' keys in your config.toml (README.md, "LiteLLM gateway"). Keys are made by modelhearth start (or
+# modelhearth sync-keys) and kept in litellm/keys in modelhearth's home folder (~\.modelhearth on Windows).
+# budget: USD per 30 days. Local models cost $0, so it only bites with cloud models. It applies when a key is
+# created; change an existing key's in LiteLLM's admin UI.
+# models: the models the key may call. modelhearth start and modelhearth sync-keys apply them to existing keys, so this
+# is the source of truth for model access. Names are <local|cloud>/<model name with version>, as in the model list
+# (models.toml beside this file, or beside your config.toml). The defaults have no cloud models, so the key gets
+# the local one.
+[litellm.keys.openwebui]
+budget = 10
+models = ["local/qwen4-35b-a3b"]
+
+# Postgres for LiteLLM's keys and spend: the major version, then its image by digest (modelhearth pin postgres).
+# A new major version can't read the old one's data files, so moving to one needs a dump and restore.
+[postgres]
+# renovate: datasource=docker
+version = "16"
+image = "docker.io/library/postgres@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
+
+# cosign, used by modelhearth pin to check LiteLLM's image signature, downloaded into modelhearth's home folder.
+# checksums_sha256 pins the release's cosign_checksums.txt, which lists every system's binary; each download must
+# match it. Empty it ("") when you bump the version: the next pin records the new one.
+# (3.1.4's file lists cosign-linux-amd64 as 424e2c97..., the binary hash the PowerShell version recorded.)
+[cosign]
+version = "3.1.4"
+checksums_sha256 = "e70e59b328d52949b3a9ae3e0d04721ea8f380c4e91c28197aa91df02afbf4c0"

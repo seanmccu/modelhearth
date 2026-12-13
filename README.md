@@ -1,0 +1,665 @@
+# modelhearth
+
+Paths and commands below are from this project's folder, the top of its repo.
+
+Reproducible setup for running **Qwen4-35B-A3B (NVFP4)** on a **16 GB RTX 5070 Ti** under
+**Windows 11 + WSL2**, using vLLM with the
+[vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache) extension, fronted by
+**Open WebUI** and shared over **Tailscale**. A pinned **LiteLLM** gateway in front of vLLM gives each
+client (Open WebUI, OpenCode, ZeroClaw, tailnet users) its own key and budget, and adds optional
+cloud models through OpenRouter. Coding agents (such as the agent platform's sandboxes) are clients of LiteLLM
+too, each with its own key.
+
+From a checkout, everything runs **in place**: `modelhearth` (`uv run modelhearth`) reads its defaults from
+`src/modelhearth/defaults/`, and nothing is copied to your home folder (`uv tool install .` also works, without a
+checkout: see [Python package](#python-package)). `src/modelhearth/defaults/config.toml` holds the defaults and
+the pins; your own values go in your `config.toml` (`%USERPROFILE%\.modelhearth\config.toml`), read on top (see
+[Your settings](#your-settings)). The model, the expert-cache extension, vLLM's compile
+cache, LiteLLM's database and Open WebUI's data are Docker volumes of the compose project `modelhearth` (in WSL's
+Docker, on its own disk). LiteLLM's secrets and client keys, Open WebUI's secret key, benchmark reports and vLLM's
+optional API key are in `modelhearth`'s home folder on Windows (`~\.modelhearth`). `modelhearth setup` is
+idempotent: it checks each piece and only changes what's missing, so you can re-run it at any point.
+
+vLLM, LiteLLM, Open WebUI and the tailnet shares are run by `modelhearth`, the Python package in this folder. From a
+checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands for that.
+
+## What's captured
+
+| Piece | Where | Pinned |
+|---|---|---|
+| WSL VM memory | `.wslconfig`, written by `modelhearth setup` (`src/modelhearth/_setup.py`) | `wsl.memory`, `wsl.swap` |
+| systemd, git, Docker Engine, NVIDIA Container Toolkit | `src/modelhearth/payload/host-setup.sh` (run by `modelhearth setup` with sudo) | installer versions are current at run time |
+| WSL2 go/no-go for the extension's pinned memory | `src/modelhearth/payload/ec_probe.py` (run by `modelhearth setup`) | |
+| Extension and model in their volumes | `modelhearth setup` | `vllm.extension.commit`, the local model's `revision` |
+| vLLM image | `vllm.image` (from tag `vllm.image_tag`) | sha256 digest |
+| Extension | `vllm.extension.repo`, `vllm.extension.commit` | git commit |
+| Model | the local model's `repo` and `revision` in the model list | Hugging Face revision |
+| vLLM launch flags | the local model's entry in the model list, made into vLLM's command in `src/modelhearth/_vllm.py` (`args`), its compose service in `_compose.py` | |
+| Open WebUI container, web search and Native function calling defaults | `src/modelhearth/_openwebui.py`, its compose service in `_compose.py` | `openwebui.image` (from tag `openwebui.image_tag`, sha256 digest), `openwebui.function_calling` |
+| Tailscale shares (LiteLLM `/v1`; optional Open WebUI) | `modelhearth share` (`src/modelhearth/_tailnet.py`) | `[tailnet]` ports |
+| LiteLLM gateway + Postgres | `modelhearth` (`src/modelhearth/`: `_compose.py`, `_litellm.py`, `_models.py`) | `litellm.image`, `postgres.image` (sha256 digests), `cosign.checksums_sha256` |
+| The model list (each model once, with its limits) | `src/modelhearth/defaults/models.toml`, or `models.toml` beside your `config.toml` | |
+| The defaults and pins | `src/modelhearth/defaults/config.toml` | every pin |
+| Open WebUI settings, users, chats | `modelhearth backup` / `modelhearth restore` | backup zip (never commit it) |
+
+## Requirements
+
+- Windows 11, NVIDIA driver with WSL support, an RTX 5070 Ti (or another 16 GB Blackwell card)
+- 48 GB+ RAM recommended (the cache pins ~17 GiB; Windows caps pinned memory near 50% of RAM)
+- ~110 GB free disk (vLLM image ~20 GB, model ~43 GB, plus headroom)
+- The GPU on a CPU-attached PCIe x16 slot (cache misses are PCIe-bound)
+- [uv](https://docs.astral.sh/uv/) for `modelhearth`: `winget install --id=astral-sh.uv -e`, and git
+- On Linux: the same, without WSL (`modelhearth setup` installs Docker Engine with get.docker.com and the NVIDIA
+  Container Toolkit with apt). On a Mac, or without an NVIDIA GPU, only LiteLLM (cloud models) and Open WebUI run: install Docker Desktop
+  first, and start with `modelhearth start --skip vllm`
+- **Cloud models only** (no GPU, no 43 GB model): put a `models.toml` without the local model, only cloud ones,
+  beside your `config.toml`, and point the client keys' `models` at them (see [Cloud only](#cloud-only)). Then none of
+  the GPU, RAM and disk needs above apply
+- [Tailscale](https://tailscale.com/download/windows), only if you share over the tailnet
+
+## Fresh machine
+
+```powershell
+winget install --id=astral-sh.uv -e
+git clone <this repo> $HOME\git\modelhearth
+cd $HOME\git\modelhearth
+uv run modelhearth setup
+```
+
+On a first setup (no `config.toml` of yours found yet) in a terminal, `modelhearth setup` asks whether to run a local model on
+this computer's NVIDIA GPU or cloud models only. `--models local` or `--models cloud` answers it ahead, for a
+script.
+
+- **local:** the steps below, with the defaults (the local model only).
+- **cloud:** it writes a starter `config.toml` and `models.toml` into `modelhearth`'s home folder,
+  `%USERPROFILE%\.modelhearth` (or the `config.toml` that `--config` or `MODELHEARTH_CONFIG` names, with `models.toml`
+  beside it): a model list of two OpenRouter models (DeepSeek V4.1 Flash, GLM 5.3), and Open WebUI's key
+  (`[litellm.keys.openwebui]`) allowed to use them. It then asks for your OpenRouter API key without showing it
+  (Enter skips it; `modelhearth openrouter-key` adds it later), and sets up without the GPU, WSL's NVIDIA tools, the
+  vLLM image or the model ([Cloud only](#cloud-only)). It never replaces a file that's already there. Every
+  command finds the home folder's files by itself; a file named with `--config` needs `--config` on every command,
+  or `MODELHEARTH_CONFIG` set to it (`setx MODELHEARTH_CONFIG "<file>"` and a new terminal), as it says.
+
+With a local model, `modelhearth setup` checks the NVIDIA driver, RAM and Tailscale, writes `.wslconfig` (`wsl.memory`, `wsl.swap`), then
+in WSL installs what's missing (systemd, git, Docker Engine, the NVIDIA Container Toolkit; sudo asks for your Linux
+password), checks the GPU in containers, runs the pinned-memory probe once per driver, pulls the pinned images, and
+puts the extension at `vllm.extension.commit` and the model at its `revision` into the `modelhearth` project's volumes. It
+restarts WSL itself when systemd or the docker group needs it, and stops with a clear message where you have to
+act: when Ubuntu isn't installed, run `wsl --install -d Ubuntu`, create your Linux user, then run it again.
+
+On first run it downloads about 63 GB (image plus model). `--skip-model` leaves the model out. Cloud only, it
+installs Docker in WSL and pulls the LiteLLM, Postgres and Open WebUI images.
+
+Then bring up the rest, in this order:
+
+```powershell
+uv run modelhearth start            # vLLM (~10 min the first time, with its milestones), LiteLLM + Postgres,
+                                                 # secrets, client keys, Open WebUI on http://localhost:3000 (pointed at LiteLLM)
+uv run modelhearth test
+```
+
+For cloud models with a local one, or to change the key, store OpenRouter's key (typed without showing it, or
+piped in) and restart LiteLLM if it's running:
+
+```powershell
+uv run modelhearth openrouter-key
+uv run modelhearth restart litellm
+```
+
+Open http://localhost:3000 and create Open WebUI's admin account (the first account made is the admin). To bring
+your old accounts and chats instead, see [Moving to another PC](#moving-to-another-pc).
+
+The secrets and keys `modelhearth` makes go in its home folder, `~\.modelhearth` (`MODELHEARTH_HOME` moves it), which the
+Claude desktop app sees the same as a real terminal, so `modelhearth` works from either.
+
+Then set up the clients (OpenCode, ZeroClaw, tailnet users) as
+described under [LiteLLM gateway](#litellm-gateway). The image digests are already pinned in
+`src/modelhearth/defaults/config.toml`, so a fresh machine does not need `modelhearth pin`; that is only for upgrades. From then on,
+`modelhearth start` starts the stack (see Daily use); the top README's "Running both" adds the agent sandboxes.
+To share it on your tailnet: `modelhearth share`.
+
+## Daily use
+
+From the checkout (`cd $HOME\git\modelhearth`), `modelhearth` starts, stops and checks the whole stack, or the parts
+`--skip` leaves in (vllm, litellm, openwebui).
+
+```powershell
+modelhearth start                         # all three; waits for vLLM, "ready" after ~3 min (10+ on the very first boot)
+modelhearth stop                          # all three; the data stays in the volumes
+modelhearth status                        # one line per part, plus every tailnet share on this PC (--json for scripts)
+modelhearth test                          # vLLM: health, models, a chat; LiteLLM: gateway, keys, local chat and tool call,
+                                       # cloud calls; Open WebUI: health, image, its connection to LiteLLM
+modelhearth logs vllm --activity          # live activity: prefill and decode speed per request (below)
+modelhearth logs vllm --follow            # vLLM's whole log (or litellm, openwebui); --tail N for the last N lines (200)
+modelhearth --quiet test                  # any command: print only the !! and FAIL lines
+modelhearth restart vllm                  # after changing the local model in the model list (or litellm, openwebui)
+modelhearth share                         # once; persists across reboots; shares LiteLLM's /v1 and Open WebUI (--no-openwebui to skip)
+modelhearth share --stop                  # stop sharing them (--status lists them)
+modelhearth bench                         # decode + prefill; report saved in ~\.modelhearth\benchmarks
+modelhearth backup                        # Open WebUI's accounts, chats and settings as a zip in ~\openwebui-backups
+```
+
+No window has to stay open. WSL shuts down a while after its last session ends, which would stop Docker, so
+`modelhearth start` keeps a hidden WSL session open until `modelhearth stop` stops all three parts (it does nothing when
+Docker isn't in WSL). LiteLLM, Postgres and Open WebUI restart with Docker, so they come back on their own
+whenever WSL does; vLLM waits for `modelhearth start`. Open WebUI, OpenCode and ZeroClaw all go through LiteLLM.
+
+While vLLM boots, `modelhearth start` prints each milestone (extension loaded, weights loaded, compile, CUDA graph
+capture, API up) and a status line every 15 s with the current phase, VRAM and RAM. If the container dies, it
+shows the last log lines. Ctrl+C stops watching, not vLLM. Before it starts vLLM it waits (up to `vllm.start_wait_minutes`)
+until other programs hold less than `vllm.start_max_used_mib` of the GPU's memory. It starts LiteLLM and Open WebUI
+first, so the gateway and the cloud models are up even when vLLM has to wait or can't start. If a container that
+isn't this stack's holds vLLM's port (for example the `vllm` container the PowerShell scripts before `modelhearth` made,
+which Docker starts again after a reboot), `start` names it and the commands that stop it for good, and `status`
+shows vLLM as "not this stack's container".
+
+`modelhearth logs vllm --activity` is a live activity view, fed by vLLM's `/metrics`:
+
+```
+[23:48:46] request started  (running 1, waiting 0)
+[23:48:50]   generating at 88 tok/s | running 1, waiting 0 | KV cache 7%
+[23:48:56] done (1 req): prompt 3,200 tok, prefill 800 tok/s, first token 4.1s | output 440 tok, decode 88 tok/s | MTP accept 70%
+[23:49:40] expert cache hit rate 84%
+[23:50:02] !! POST /v1/chat/completions -> HTTP 404  (unknown model name or wrong URL path?)
+```
+
+The `done` line uses vLLM's per-request timings, so its prefill and decode speeds are exact for
+that request. Prefill counts only tokens actually computed, not prefix-cache hits.
+
+Changing a setting takes effect on the next start after a stop, or right away with `modelhearth restart
+vllm` (or `litellm`, `openwebui`). A new model (`repo`, `revision`, `folder`) or `vllm.extension.commit` needs `modelhearth setup`
+first, which downloads it. `modelhearth start` leaves a vLLM that is already running alone.
+
+Clients on the tailnet use **`http://<pc>.<tailnet>.ts.net:4000/v1`** (LiteLLM, model `local/qwen4-35b-a3b`, their
+own key from `modelhearth key <name>`). vLLM's port 8000 is not published on the tailnet, so
+nothing there can skip LiteLLM's keys and budgets. If an older setup still publishes it, remove that
+share with `tailscale serve --http=8000 off` and move those clients from `:8000/v1` and `qwen4` to
+`:4000/v1`, `local/qwen4-35b-a3b` and a key.
+Use the hostname that `modelhearth share` prints. The bare `100.x` IP returns `404 page not found`, because
+Tailscale routes HTTP shares by hostname. If a client runs Open WebUI in Docker and can't
+resolve the name, add `--add-host <pc>.<tailnet>.ts.net:<100.x IP>` to that container.
+
+Open WebUI on your other devices (shared by `modelhearth share` unless you pass `--no-openwebui`):
+**`https://<pc>.<tailnet>.ts.net:8443/`** (`tailnet.openwebui_https_port`). It uses the tailnet's HTTPS
+certificate (MagicDNS and HTTPS certificates must be on in the Tailscale admin console) and publishes
+the whole site, so Open WebUI's own login is what protects it.
+
+Which devices reach these ports is set with a grant in the Tailscale admin console (Access controls),
+for example:
+
+```json
+{"src": ["autogroup:member"], "dst": ["tag:llm-pc"], "ip": ["tcp:4000", "tcp:8443"]}
+```
+
+(`tag:llm-pc` is whatever tag or host name your PC has.) The agent platform publishes its Canvases on
+other ports, which need a tighter grant: see its README.
+
+## Your settings
+
+Settings are TOML, read in layers, each over the one before:
+
+1. `src/modelhearth/defaults/config.toml`: defaults that work for anyone, and the pins. Its comments describe
+   each setting and what to run after changing it.
+2. Your `config.toml`, read on top a key at a time: what differs on your PC. `modelhearth` takes the file
+   `--config <file>` names, else the one `MODELHEARTH_CONFIG` names, else `config.toml` in its home folder,
+   `%USERPROFILE%\.modelhearth` (`~/.modelhearth` on Linux or a Mac; `MODELHEARTH_HOME` names another) when there is one,
+   else none: the defaults alone. A file that `--config` or `MODELHEARTH_CONFIG` names must exist.
+3. Environment variables, one per setting: `MODELHEARTH_<TABLE>_<KEY>`, like `MODELHEARTH_VLLM_PORT` for `[vllm] port`
+   or `MODELHEARTH_LITELLM_KEYS_OPENCODE_MODELS` for `[litellm.keys.opencode] models` (a list's items separated by
+   spaces; a client key's only when a file has its table). One that names no setting is an error.
+
+`modelhearth status`, `start`, `setup` and `test` say on their first line which settings they use; `modelhearth config`
+prints what they end up with (`--json` for scripts). For example:
+
+```toml
+# %USERPROFILE%\.modelhearth\config.toml
+[wsl]
+memory = "48GB"
+
+[litellm.keys.opencode]
+budget = 10
+models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]
+```
+
+Only settings the defaults have (and a `[litellm.keys.<name>]` table for each of your keys) are accepted: a name
+`modelhearth` doesn't read is an error. `""` leaves an optional setting empty, like `litellm_http_port = ""` under
+`[tailnet]`.
+Pins (a setting named `image`, `image_tag`, `tag`, `version`, `commit` or ending in `sha256`) can't be changed in
+your `config.toml` or by a variable. Keys and secrets never go in it. You can keep the home folder in a private git
+repo of your own, or keep your `config.toml` in one and point `MODELHEARTH_CONFIG` at it (`setx MODELHEARTH_CONFIG
+"C:\Users\<you>\git\<your settings repo>\config.toml"`, then open a new terminal; `models.toml` is read from beside it).
+
+A `models.toml` beside your `config.toml` replaces `src/modelhearth/defaults/models.toml`, the model list (see
+[LiteLLM gateway](#litellm-gateway)): that's where your cloud models go.
+
+## LiteLLM gateway
+
+LiteLLM runs next to vLLM in WSL's Docker (the compose project `modelhearth`, with Postgres for keys and spend; it
+reaches vLLM and Postgres on the project's network) and serves the
+local model as `local/qwen4-35b-a3b` at `http://localhost:4000/v1` (vLLM itself still serves it as `qwen4`).
+Model names follow `<local|cloud>/<model name with version>`.
+Each client gets its own key, limited to the `models` in its `[litellm.keys.<name>]` table, with a 30-day `budget`, so
+nothing shares the master key. vLLM still listens on `127.0.0.1:8000` for tools on this PC (the live
+monitor, benchmarks), but only LiteLLM is published on the tailnet.
+
+LiteLLM shipped malware twice in 2026 (1.82.7/1.82.8 in March, 1.107.0 in October), so both images
+are pinned by digest in `src/modelhearth/defaults/config.toml`, never by tag. `modelhearth pin` also checks LiteLLM's cosign
+signature, but a signature only proves the image came from their pipeline (October's malware was
+signed too). The protection that matters is choosing a release that has been public for 14+
+days and pinning its digest.
+
+**Commands:**
+
+```powershell
+modelhearth start --skip vllm,openwebui   # first run: secrets, both containers, client keys; later: re-applies key model access
+modelhearth test --skip vllm,openwebui    # auth, key limits, pinned digest, local chat, local tool call, cloud chat, refused models
+modelhearth key openwebui                 # print one client key (a [litellm.keys.<name>] table)
+modelhearth key sandbox review plan       # several names: one name=key line each (piped to sandcrew gateway-key --role all)
+modelhearth sync-keys                     # make missing keys and apply each key's models, LiteLLM running
+modelhearth openrouter-key                # store OpenRouter's API key (asked without showing it, or piped in)
+modelhearth restart litellm               # after changing the model list (models.toml) or litellm.env
+modelhearth opencode --key opencode --out $env:USERPROFILE\.config\opencode\opencode.json   # OpenCode's entries
+modelhearth logs litellm                  # its log (--follow to keep watching)
+modelhearth stop --skip vllm,openwebui    # stops both containers; the database volume stays
+modelhearth pin litellm postgres          # maintainers, upgrades only, in a checkout: resolve litellm.version + postgres.version to digests, verify, write src/modelhearth/defaults/config.toml (no names: all four images; --dry-run only prints)
+```
+
+`modelhearth pin` reads the digests from the registries' API (no Docker needed) and downloads cosign
+(`cosign.version`) for this computer into its home folder. `cosign.checksums_sha256` pins the release's
+checksums file, which lists every system's binary, and each download must match it; after a cosign
+upgrade, empty it and the next pin records the new one.
+
+`modelhearth` picks the Docker it uses with `[docker] mode`: `auto` (the default) uses a `docker` on this
+computer when one answers (Docker Desktop), else Docker Engine in WSL (`wsl.distro`). The compose file
+names no host paths (named volumes, LiteLLM's config inline) and goes to Docker on stdin, so secrets
+are never written next to it. LiteLLM reaches vLLM (`http://vllm:8000/v1`) and Postgres (`db:5432`) by
+service name on the compose project's network.
+
+**Clients** (keys never go in the repo or in your `config.toml`). Each one gets a table in your `config.toml`
+(see [Your settings](#your-settings)), then `modelhearth sync-keys` (or the next `modelhearth start`) makes its key and
+`modelhearth key <name>` prints it:
+
+```toml
+[litellm.keys.zeroclaw]     # the client's name: a-z, 0-9, _ and -
+budget = 5                  # USD per 30 days; applies when the key is made (change it later in the admin UI)
+models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]   # applied to the key on every start and sync-keys
+```
+
+- OpenCode, after adding a `[litellm.keys.opencode]` table:
+  `uv run modelhearth opencode --key opencode --out $env:USERPROFILE\.config\opencode\opencode.json`
+  (its entries for the models that key may use), then `setx LITELLM_API_KEY (uv run modelhearth key opencode)`
+  and restart OpenCode.
+- Your other clients (the owner's ZeroClaw, say): a `[litellm.keys.<name>]` table each, as above; keep their own
+  provider entries with your settings too.
+- Open WebUI: a fresh install starts out pointed at the gateway with its own key. One restored from an older
+  setup keeps its connection: run `modelhearth key openwebui`, then in Admin Panel > Settings > Connections edit the
+  existing OpenAI connection: URL `http://litellm:4000/v1` (LiteLLM's name on the compose project's network;
+  `localhost` is the container itself), Auth `Bearer`, key = that value. Edit it rather than adding a second
+  connection. Through LiteLLM the model is named `local/qwen4-35b-a3b`, so check its web search settings again
+  (see [Web search](#web-search-native-function-calling)). `modelhearth test` fails while a connection points at
+  `localhost`.
+- Agent sandboxes (`sandcrew`): a key each, added like the other clients. `modelhearth key` with several names
+  prints a `name=key` line for each, which `sandcrew gateway-key --role all` reads, so the keys never land on a
+  command line: `uv run modelhearth key sandbox review plan | sandcrew gateway-key --role all`.
+- Tailnet clients: `modelhearth share` publishes the gateway on
+  `tailnet.litellm_http_port`; give them their own key (a `[litellm.keys.<name>]` table, then
+  `modelhearth sync-keys` and `modelhearth key <name>`).
+
+**Daily use:** nothing extra. Both containers restart with Docker, so they come up whenever WSL
+does, for example when `modelhearth start` runs. `modelhearth status`, `modelhearth restart litellm` (after changing
+the model list) and `modelhearth stop` (keeps the database) cover the rest.
+
+**Admin UI:** open `http://localhost:4000/ui` on this PC (the tailnet share publishes only `/v1`, so
+the UI isn't reachable from other machines). Log in as `admin` with the master key as the password.
+To print it from PowerShell:
+
+```powershell
+Select-String '^LITELLM_MASTER_KEY=(.*)' $env:USERPROFILE\.modelhearth\litellm\litellm.env | ForEach-Object { $_.Matches.Groups[1].Value }
+```
+
+The master key is full admin access, so keep it to yourself. Use the UI for keys, budgets, spend and
+logs. Keep models in the model list (`models.toml`) and leave "store model in DB" off, so the model setup stays in
+git.
+
+**Upgrading:** change `litellm.version` to a release that's 14+ days old with no advisory, run
+`modelhearth pin litellm`, then `modelhearth restart litellm` and `modelhearth test`, and commit `src/modelhearth/defaults/config.toml`.
+
+**The model list:** `modelhearth` makes LiteLLM's config from `models.toml`: the one beside your `config.toml`, else
+`src/modelhearth/defaults/models.toml`, which has only the local model (no cloud models by default). Each model is there once, with
+its context and output limits; LiteLLM reports those to every key that may use the model
+(`GET /v1/model/info`), which is where the agent platform takes them from. A model list without the local model
+gives a cloud-only stack (below). The local model's entry also says how vLLM serves it
+([Tuning](#tuning-the-local-models-entry-in-the-model-list-then-modelhearth-restart-vllm)). `src/modelhearth/defaults/models.toml` describes each field. `modelhearth opencode` prints OpenCode's
+provider entries for it (`--key <name>`: only that key's models; `--out <file>`: write them there).
+
+<a id="cloud-only"></a>**Cloud only:** a model list with no `vllm = true` model has no local model.
+`modelhearth setup --models cloud` writes such a list for you (above). `modelhearth setup` then skips the GPU check, the NVIDIA tools, the vLLM image and the model download, on any
+computer, and `modelhearth start`, `test` and `status` leave vLLM out without `--skip vllm` (`status` shows it as
+`off`; `stop` still stops a vLLM left from before). Each client key's `models` in your `config.toml` has to name
+models from your list, Open WebUI's too, since the defaults name the local one. For example, side by side:
+
+```
+# models.toml
+[[model]]
+name = "cloud/deepseek-v4.1-flash"
+title = "DeepSeek V4.1 Flash"
+openrouter = "deepseek/deepseek-v4.1-flash"
+open_weights = true
+context = 1000000
+output = 32000
+
+# config.toml
+[litellm.keys.openwebui]
+models = ["cloud/deepseek-v4.1-flash"]
+```
+
+The provider filters apply to every cloud model all the same. Add OpenRouter's key as described below.
+
+**Cloud models (OpenRouter):** for example the owner's:
+
+| Model | Role | Price with the filters below (per 1M tokens, in / out) |
+|---|---|---|
+| `cloud/deepseek-v4.1-flash` | cheap everyday model and coder | about $0.10 / $0.30 |
+| `cloud/deepseek-v4-pro-0813` | planner | about $1.30 / $4.00 |
+| `cloud/glm-5.3` | reviewer (a different model family) | about $0.60 / $2.50 |
+
+Clients use them only when you pick them by name. Which keys may call which models is set by each key's
+`models` (`[litellm.keys.<name>]`: Open WebUI's in `src/modelhearth/defaults/config.toml`, yours in your `config.toml`) and re-applied on every
+`modelhearth start` and `modelhearth sync-keys`. Every cloud model sends the same OpenRouter provider filters, which
+`modelhearth` adds to each one itself (`src/modelhearth/_models.py`; `ci/check_repo.py` enforces them):
+
+- `data_collection: deny`: only hosts that don't keep or train on prompts.
+- `quantizations` fp8 or better, for models marked `open_weights = true`: the cheapest hosts often run fp4
+  builds that score below the published benchmarks. Don't mark a closed model (OpenAI, Anthropic): OpenRouter
+  lists their hosts' quantization as unknown, so the filter would leave no host.
+- `ignore`: China-based providers, by parent company (OpenRouter lists some of them as Singapore):
+  Baidu, Alibaba, DeepSeek, Z.AI, StreamLake, StepFun, SiliconFlow, Moonshot, MiniMax, Tencent,
+  Xiaomi, Novita and Nex AGI. It's a blocklist, so a China-based host that joins OpenRouter later
+  gets through until it's added. The models themselves are Chinese open-weight models, run by
+  hosts outside China.
+
+`modelhearth test` calls each cloud model a client key may use (once OpenRouter's key is stored), so a filter that
+leaves a model with no host fails there.
+
+**Always, when adding a cloud model or provider:** never send prompts to a host that keeps or
+trains on them, or to a China-based provider.
+
+- A new OpenRouter model: add a `[[model]]` to your `models.toml` with its `openrouter` id and limits
+  (`open_weights = true` unless it's a closed model), name it `cloud/<model name with version>`, add it
+  to the `models` of the client keys that should use it, then `modelhearth restart litellm`, `modelhearth sync-keys` and
+  `modelhearth test`. The agent sandboxes take it from their keys on their next `sandcrew configure`.
+- A China-based provider new to OpenRouter: add its slug to `CHINA_PROVIDERS` in
+  `src/modelhearth/_models.py` and in `ci/check_repo.py`. OpenRouter's
+  [providers list](https://openrouter.ai/api/v1/providers) gives the slugs; judge by parent
+  company, since it lists some Chinese companies as Singapore.
+- A provider other than OpenRouter: only if it offers the same guarantees (no retention or training
+  on prompts, not China-based). Write down how it meets them in this section.
+
+Setup:
+
+1. Run `modelhearth openrouter-key`: it asks for the key without showing it (or reads it from a pipe) and stores it
+   as `OPENROUTER_API_KEY` in `litellm.env` in `~\.modelhearth\litellm` (never the repo). In your
+   OpenRouter account, set a credit limit. Turning off providers that may train on your prompts
+   there too is a good backstop; the config already asks for it on every request.
+2. `modelhearth restart litellm`, then `modelhearth test`.
+3. Open WebUI lists the new models automatically. They get the global web search defaults (see
+   [Web search](#web-search-native-function-calling)); a model's own settings in Admin Panel >
+   Settings > Models win over them.
+
+Automatic fallback from the local model to a cloud one is not enabled yet: it needs `litellm.version` 1.108.22 or
+later (fallbacks are broken from 1.108.6) and a field for it in the model list.
+
+Secrets live in `modelhearth`'s home folder, `~\.modelhearth\litellm` (`db.env`, `litellm.env`,
+`keys/`), which only you, administrators and SYSTEM can read. Don't change `LITELLM_SALT_KEY` after the
+first start: it encrypts credentials stored in Postgres.
+
+## Open WebUI
+
+Open WebUI runs as the official image (`openwebui.image`, pinned by digest) in the compose project, on
+http://localhost:3000 (`openwebui.port`). Its accounts, chats, settings and uploads are in the volume
+`modelhearth_openwebui`, and its secret key (which keeps logins valid) in `~\.modelhearth\openwebui\secret_key`.
+It is published on this PC's loopback only (the PowerShell version's uvx listened on every address); other
+devices reach it through the tailnet share, behind its login. It reaches LiteLLM as `http://litellm:4000/v1`.
+
+```powershell
+modelhearth backup                        # a zip in ~\openwebui-backups (or --to <folder>); Open WebUI stops for it
+modelhearth restore <zip>                 # replaces the data; what it replaces is backed up first
+modelhearth logs openwebui --follow
+```
+
+Both take the PowerShell version's backup zips too. A backup holds private data and the secret key: keep it out of
+git. Before an upgrade (`openwebui.image_tag`, then `modelhearth pin openwebui` and `modelhearth restart openwebui`), make a
+backup: Open WebUI migrates its database on start, and an older version can't read it afterwards.
+
+## Web search (Native function calling)
+
+Open WebUI's web search runs in Native mode: the model gets `search_web` and `fetch_url` as tools,
+decides when to call them, and can search, then open a result page, then answer. (Legacy mode
+searched once up front and pasted the results into the prompt.) Three pieces make it work:
+
+- **vLLM** parses the model's tool calls: `--enable-auto-tool-choice --tool-call-parser qwen4` in the local
+  model's `vllm_args` (`src/modelhearth/defaults/models.toml`), matching `--reasoning-parser qwen4`. (`--enable-prompt-tokens-details`,
+  which modelhearth always adds, puts the prefix-cache hits into each response's usage, so OpenCode's token counts
+  show them.)
+- **LiteLLM** passes `tools` and `tool_choice` through to vLLM unchanged. `modelhearth test` checks
+  it with a real tool call to `local/qwen4-35b-a3b`.
+- **Open WebUI**: `modelhearth` passes the global model defaults from its settings to its container: Function
+  Calling `openwebui.function_calling` (`native`), plus the Web Search capability and Web Search on under
+  Default Features, for every model. Web search is on, and searches use `openwebui.web_search_engine`.
+
+Open WebUI reads those defaults on its first run only; after that its database wins. On an
+existing install, set them in Admin Panel > Settings > Models (Default Model Params, or per model
+under Advanced Params > Function Calling). A model set to Legacy there stays Legacy.
+
+To check it: start a chat with web search on and ask something that needs two steps (for example,
+"find the latest vLLM release notes and summarize the first item"). The reply should show
+`search_web` and then `fetch_url` tool calls rather than a block of injected sources. A chat with
+web search off should answer normally.
+
+## Moving to another PC
+
+1. On the old PC: run `modelhearth backup`. The zip goes to `~\openwebui-backups`.
+2. On the new PC: clone this repo, bring your `config.toml` and `models.toml` (copy those two files from
+   `%USERPROFILE%\.modelhearth`, not the rest of the folder, which the next paragraph covers; or clone the repo you keep them in and point `MODELHEARTH_CONFIG` at the file; see [Your settings](#your-settings)),
+   adjust them if anything differs, and run `modelhearth setup`
+   and the steps after it under [Fresh machine](#fresh-machine), without making an account in Open WebUI.
+3. Run `modelhearth restore <path to zip>`. Open WebUI starts again with your accounts and chats.
+
+LiteLLM's secrets and keys (`~\.modelhearth\litellm`) and its Postgres data (spend history) are not in
+the backup. The new PC generates new keys, so give each client its new one (`modelhearth key <name>`, piped to
+`sandcrew gateway-key` for the agent sandboxes): OpenCode's
+`LITELLM_API_KEY`, ZeroClaw's api_key, Open WebUI's connection, and your tailnet users. Store OpenRouter's key
+again with `modelhearth openrouter-key`. To keep the old keys instead, move LiteLLM's database too (the volume
+`modelhearth_litellm-db`, for example with pg_dump and restore) along with that folder: the keys live in the database,
+so the folder alone leaves keys the new one doesn't know.
+
+The backup carries Open WebUI's connections, per-model settings (web search capability,
+default features, Native function calling), users and chats, plus its secret key, so
+existing logins stay valid. It contains private data: keep it out of git.
+
+## Not captured here (by design)
+
+- **Your own settings** (your client keys, budgets and models, WSL's memory): your `config.toml` and the
+  `models.toml` beside it, in `%USERPROFILE%\.modelhearth` or wherever `MODELHEARTH_CONFIG` points, ideally in a private
+  git repo of their own (see [Your settings](#your-settings)). This repo holds only the defaults.
+
+- **Tailscale access** (who can reach this machine, node sharing) is managed in the Tailscale
+  admin console. To manage it as code too, use Tailscale's Terraform provider or keep the tailnet
+  policy file in git with their GitOps workflow.
+- **Open WebUI's first-run admin account** on a brand-new install with no backup to restore. Its
+  web search and function calling defaults are captured (see
+  [Web search](#web-search-native-function-calling)); anything else set per model is not.
+- **vLLM's API key:** off by default (vLLM listens on this PC's loopback only, and the tailnet reaches it
+  through LiteLLM's keys). To require one, put a random string in `~\.modelhearth\vllm\api_key`,
+  then `modelhearth restart vllm` and `modelhearth restart litellm` (LiteLLM sends it). It stays out of the repo on
+  purpose.
+
+## Tuning (the local model's entry in the model list, then `modelhearth restart vllm` and `modelhearth restart litellm`)
+
+The local model's entry in the model list describes it whole: where it comes from, how vLLM
+serves it and what it needs from your card; `src/modelhearth/defaults/models.toml` describes each field. Its defaults are tuned for
+Qwen4 35B-A3B NVFP4 on a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+ of RAM, following
+[Nick Pape's onboarding guide](https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md) for that card ("the guide"). On another card, start from the guide's
+"How to: change the suggested config".
+
+A `models.toml` beside your `config.toml` replaces `src/modelhearth/defaults/models.toml` whole, so copy the local model's entry from it
+and change what you need there. Another model (`repo`, `revision`, `folder`) needs `modelhearth setup`, which downloads
+it, before `modelhearth restart vllm`; another vLLM image (`vllm.image`) is a reviewed edit of `src/modelhearth/defaults/config.toml`,
+since it's a pin.
+
+| In the entry | Effect |
+|---|---|
+| `context`, `kv_cache_bytes` | Context length (vLLM's `--max-model-len`) and the KV pool behind it; change them together. 64k = `65536` / `920000000`; 128k = `131072` / `1400000000` and lower the expert cache's `active` by ~7 slots. The pool is shared, so one very long session leaves less room for a second request. |
+| `max_batched_tokens` | Prefill chunk size. 2048 (default here) takes long-prompt prefill from ~1.2k to ~3k t/s in the guide's emulation for ~0.7 GB of GPU memory; 512 is the guide's base config. |
+| `vision` | `false` (default here) passes `--language-model-only`: text only, frees ~850 MiB to pay for the 2048 chunks. If you need image input: `vision = true` with `max_batched_tokens = 1024`. |
+| `served_names` | Model IDs clients may ask vLLM for: the first is the one LiteLLM uses, the rest are aliases. After changing the first, also `modelhearth restart litellm`. |
+| `vllm_args` | Its other vLLM flags. The default's: Qwen4's reasoning and tool parsers, the NVFP4 KV cache, 20 GB of experts offloaded to RAM, one speculative token, two requests at once. |
+| `[model.expert_cache]` | Runs the vllm-expert-cache extension (`[vllm.extension]` in the defaults), for the mixture-of-experts models it supports. Without it, the extension, its volume and `modelhearth setup`'s pinned-memory probe stay out. |
+| its `active` | Expert bank slots per layer. 56 (default here) pays for 128k context; 64 leaves room for a monitor on the card; 72 is the guide's default. Each 8 slots costs ~0.53 GiB. |
+| its `slots` | Slots reserved, so the bank can grow live with `ec_resize` (default 96). |
+| its `host_rows` | Host pool: system RAM holds only experts not in the bank. `"auto"` = `256 - active + 6`, ~4.4 GB less RAM once warm for ~1.5% speed; `256` = off. Boot peak RAM is unchanged. |
+
+`vllm.start_max_used_mib` (`[vllm] start_max_used_mib` in your `config.toml`) is the start-up guard: how much VRAM other
+apps may hold before vLLM waits.
+
+The 2048-chunk and vision-off defaults follow the guide (addendum, 2026-12-06), which marks them as estimates until
+validated on a real 16 GB card. After a few requests the bank must still hold `active` slots: `modelhearth logs vllm
+--activity` shows `bank N slots` with the hit rate and warns if the bank is empty, in which case lower `active` by 8.
+With vision off, image uploads (for example in Open WebUI) fail with an error.
+
+You can resize the bank live: `curl -s -X POST localhost:8000/collective_rpc -d '{"method":"ec_resize","args":["72"]}'` (in WSL, or
+`curl.exe` on Windows).
+
+## Benchmarks
+
+```powershell
+modelhearth bench                 # decode x2 (cold, warm), prefill, cache status, VRAM
+modelhearth bench decode          # or: prefill
+```
+
+Each run is saved to `~\.modelhearth\benchmarks\<timestamp>.txt` (the PowerShell version's are in
+`~/vllm/benchmarks` in WSL), with the extension commit, bank size and VRAM recorded alongside, so you can
+compare before and after a change. Each section ends with a `SUMMARY` line. Pause other clients (Open WebUI,
+tailnet users, the agents) first; they skew the numbers.
+
+Measured on the reference box (5070 Ti, PCIe Gen4 x16, 64 GB RAM, 64-slot bank): **83-97 t/s
+single stream** once warm, **113 t/s** total with 2 streams.
+
+## Python package
+
+The stack is the `modelhearth` command, a Python package in this folder. Its commands are its public interface; its
+Python API is internal and may change in any release, so scripts run the commands (`status --json`
+and `config --json` for what they need to read). It replaced the PowerShell and bash scripts; `uv tool install .` makes
+`modelhearth` a command on your PATH. The package carries its defaults (`src/modelhearth/defaults/`: `config.toml` and
+`models.toml`), so an installed `modelhearth` needs no checkout; `modelhearth config` shows which files it read
+(`defaults`, and your `config`). Only `modelhearth pin`
+needs a checkout, since it writes the defaults that git tracks.
+
+```powershell
+uv run modelhearth --help
+uv run modelhearth config               # the settings it reads (the defaults and your config.toml), checked
+uv run pytest; uv run ruff check; uv run mypy
+```
+
+## Updates
+
+[Renovate](https://github.com/apps/renovate) opens a pull request for each pinned dependency that has a newer
+release. `renovate.json` holds the rules, and a `# renovate:` comment above a line of
+`src/modelhearth/defaults/config.toml` tells it where that pin comes from.
+
+- **When:** daily, before 4am America/Chicago, for releases that have just turned 14 days old. A newer release that
+  turns 14 days old while a PR is open updates that PR. Docker digest updates are the exception: monthly (below).
+  Security fixes that OSV knows about (PyPI and npm packages only) skip both the wait and the schedule; for
+  LiteLLM, which the tailnet reaches, that's the point. Open WebUI is tracked as a Docker image, which OSV doesn't
+  cover: watch its releases for security fixes.
+- **One dependency per PR**, except the vLLM image and the expert-cache extension, which break each other. They come
+  as one PR, and only after you tick them on Renovate's Dependency Dashboard issue.
+- **LiteLLM** stays on its 1.108 LTS line; its PR changes `[litellm] version` only, and you add the digest with
+  `modelhearth pin litellm`.
+- **Postgres** stays on major version 16 (`[postgres] version`); a major upgrade needs a data migration.
+- **Docker digests** (Postgres, vLLM) carry no release date, so the 14-day minimum can't apply to them. Check the
+  image's date on Docker Hub before merging. Postgres' come on the first day of the month; vLLM's waits for the
+  Dependency Dashboard (above).
+- **Not tracked:** the local model's `revision` (`src/modelhearth/defaults/models.toml`), `[cosign] version` (empty
+  `checksums_sha256` with it) and the tool versions in CI's `env:` block. Bump those by hand.
+
+Each PR's description says how to apply it:
+
+| PR updates | Apply on the PC (check out the PR branch first) |
+|---|---|
+| `[litellm] version` | `uv run modelhearth pin litellm` (resolves and cosign-verifies the digest), commit `src/modelhearth/defaults/config.toml` to the branch, `uv run modelhearth restart litellm` |
+| `[postgres] image` | `uv run modelhearth start --skip vllm,openwebui` (recreates Postgres) |
+| `[openwebui] image_tag`, `image` | `uv run modelhearth backup` first, then `uv run modelhearth restart openwebui` |
+| `[vllm] image`, `[vllm.extension] commit` | `uv run modelhearth setup` (pulls the image, puts the extension in its volume), then `uv run modelhearth restart vllm` |
+| the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |
+| CI actions | nothing: CI on the PR is the test |
+
+Then run `modelhearth test` and merge. CI has already checked the PR: a bad pin or a moved `# renovate:` comment fails
+`ci/check_repo.py`. **Rollback** is reverting the PR's commit and applying again. Open WebUI is the exception: it
+migrates its database on start, so restore the backup with `uv run modelhearth restore <zip>` too.
+
+## Testing and CI
+
+**CI** is one workflow (`ci.yml` in `.github/workflows/`), run on every pull request, into the default branch or any
+other, and on every push to `main` and `feature/*` branches (which collect several pull requests to test together).
+Every path in it starts at its `PROJECT` folder, `.` here. CI can't reach a GPU, WSL or Docker volumes with a model,
+so it checks everything else:
+
+| Job | What it checks |
+|---|---|
+| what changed | on a pull request, whether it changes the project; the other jobs skip if not |
+| rules, shell scripts and compose file | the rules in AGENTS.md that a script can check (`ci/check_repo.py`: pins by digest and exact version, the local model's revision a full commit hash, each `# renovate:` comment matched by `renovate.json`, LF in git, no PowerShell, the paths the README and AGENTS.md name exist, every cloud model gets the privacy and provider filters, model names are `<local\|cloud>/<name>` and each client key's are in the model list, `exclude-newer` of 14 days and a `uv.lock`), then `bash -n` and shellcheck on the scripts, and `docker compose config` on the compose file as `modelhearth` renders it (`ci/render_compose.py`) |
+| Python (each system) | on Linux, Windows and macOS, with the tools `uv.lock` pins: ruff, mypy (strict), pytest (the settings, the shared modules, the command line, each part against a fake Docker, and the scripts Open WebUI's image runs). On Linux, `pytest --cov` also fails below the coverage floor in `pyproject.toml`. Then the package is built as a wheel and its `config` runs installed, outside the checkout |
+| secret scan | gitleaks over the whole history (`.gitleaks.toml`) |
+| all checks | passes when every other job passed or skipped: the one check to require |
+
+**Where it runs:** the `pick` job sends each system's jobs to self-hosted runners
+([ci-runners](https://github.com/seanmccu/ci-runners)) while their heartbeat (the repo variables
+`CI_RUNNERS_WINDOWS_SEEN`, `CI_RUNNERS_LINUX_SEEN`, `CI_RUNNERS_MACOS_SEEN`) is under 3 minutes old, else to
+GitHub's `windows-latest`, `ubuntu-latest` or `macos-latest`. On a pull request whose jobs went to GitHub's runners,
+`pick` says so in a comment; that comment is the only reason it has `pull-requests: write`.
+
+To make CI a gate, protect the default branch with a ruleset that requires a pull request and the
+`modelhearth: all checks` job. Requiring that one rather than each job means a job added, renamed or skipped needs no
+change to the ruleset.
+
+**On this PC**, with the stack running: `modelhearth test` checks vLLM's health, models and a chat, LiteLLM, and Open
+WebUI's health and its connection to LiteLLM (`--skip openwebui` leaves a part out), and exits with code 1 if one
+fails. The checks CI runs, from a checkout (uv installs Python and the pinned tools):
+
+```powershell
+python3 ci/check_repo.py     # the rules; any Python 3.11+
+uv sync --locked
+uv run pytest                # --cov for coverage
+uv run ruff check
+uv run mypy
+```
+
+## Layout
+
+Paths from this project's folder, the top of its repo.
+
+```
+pyproject.toml, uv.lock            the Python package modelhearth and its pinned tools
+src/modelhearth/                   its code: cli.py is the command line, Stack its one entry point (internal)
+  defaults/config.toml             the stack's settings: defaults that work for anyone, and the pins
+  defaults/models.toml             the default model list: the local model only
+  _config.py, _settings.py         reading the settings: the defaults, your config.toml, MODELHEARTH_* variables; checked
+  _setup.py                        modelhearth setup: .wslconfig, the distro, Docker, the GPU, the probe, images, extension, model
+  _starter.py                      the starter config.toml and models.toml modelhearth setup --models cloud writes
+  _docker.py, _compose.py          Docker natively or in WSL ([docker] mode); the compose project modelhearth, rendered
+  _vllm.py                         vLLM's flags, startup milestones, activity view, test and benchmarks
+  _openwebui.py                    Open WebUI's environment, and the scripts its image runs (backup, restore, migration)
+  _litellm.py, _pin.py, _tailnet.py  LiteLLM's secrets, keys and smoke test; pinning and cosign; the tailnet shares
+  _models.py                       the model list (models.toml): LiteLLM's config, with every cloud model's provider
+                                   filters, and OpenCode's entries
+  payload/host-setup.sh            what setup installs as root on Linux or in WSL (Docker Engine, the NVIDIA toolkit)
+  payload/ec_probe.py              WSL2 pinned-memory go/no-go (no downloads), run by setup
+tests/                             its pytest tests (settings/: an owner's config.toml and models.toml for them)
+ci/render_compose.py               renders the compose file from the defaults for CI
+ci/check_repo.py                   checks the project's rules (AGENTS.md): pins, Renovate comments, the provider filters, ...
+renovate.json                      Renovate's rules for this project, written for its own repo (the top renovate.json is built from it)
+.gitleaks.toml                     the secret scan's settings for this folder
+.gitattributes, .gitignore         line endings, and what git leaves out (backups, secrets, logs, uv's caches)
+.github/                           the pull request checklist, for the project's own repo
+```

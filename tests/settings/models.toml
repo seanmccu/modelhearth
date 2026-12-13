@@ -1,0 +1,76 @@
+# The test config.toml's model list: the local model and three cloud ones, like an owner's.
+
+[[model]]
+name = "local/qwen4-35b-a3b"
+title = "Qwen4 35B-A3B"
+vllm = true
+repo = "local-inference-lab/Qwen4-35B-A3B-NVFP4"
+revision = "2dcbb0bfb2aa3144d979d588ed01c97732aa5bee"
+# qwen4-35b-a3b keeps old llama.cpp clients working
+served_names = ["qwen4", "qwen4-35b-a3b"]
+# Context length and the KV pool that backs it (bytes, NVFP4 KV: ~6.8 MiB per 1k tokens + ~0.4 GiB). Raise both
+# together and lower the expert cache's active to pay for it (the guide, "Increase context length"):
+#   64k: 65536 / 920000000      128k: 131072 / 1400000000 (~7 bank slots)
+# The pool is shared by all requests: at 128k one long session can leave little room for a second. Long
+# generations at 128k context on a 16 GB card are why LiteLLM's timeout for it is long.
+context = 131072
+kv_cache_bytes = 1400000000
+output = 32768
+# Prefill chunk size (the guide, "Addendum: faster prefill", 2026-12-06): 2048 takes long-prompt prefill from
+# ~1.2k to ~3k t/s (his emulation) for ~0.7 GB of GPU memory. 512 is the guide's base config.
+max_batched_tokens = 2048
+# Text only, which frees ~850 MiB of vision weights to pay for the 2048-token chunks. For images: vision = true
+# and max_batched_tokens = 1024. Both are estimates until checked on a real 16 GB card: after a few requests the
+# bank must still show active slots (modelhearth logs vllm --activity warns if it's 0; then lower active by 8).
+vision = false
+vllm_args = [
+  "--trust-remote-code",
+  # Qwen4's thinking and tool calls
+  "--reasoning-parser", "qwen4", "--enable-auto-tool-choice", "--tool-call-parser", "qwen4",
+  "--kv-cache-dtype", "nvfp4", "--gpu-memory-utilization", "0.9",
+  # 20 GB of experts in system RAM, the rest on the card
+  "--cpu-offload-gb", "20", "--cpu-offload-params", "experts",
+  "--engram-config", '{"disk_offload": true}',
+  # One multi-token-prediction draft token per step
+  "--speculative-config", '{"method":"mtp","num_speculative_tokens":1,"index_share_for_mtp_iteration":true}',
+  # At most two requests at once, and CUDA graphs only for those batch sizes
+  "--max-num-seqs", "2", "--compilation-config", '{"cudagraph_capture_sizes":[1,2,3,4]}',
+  "--enable-sleep-mode",
+]
+[model.expert_cache]
+# Bank slots per layer actually backed (72 is the guide's default; 64 leaves room for a display on the card;
+# 56 pays for 128k context, ~7 slots per the guide)
+active = 56
+# Slots reserved, so the bank can grow live with ec_resize
+slots = 96
+# Host pool: system RAM holds only the experts that aren't in the bank. ~4.4 GB less RAM once warm
+# (a few minutes after boot) for ~1.5% speed; the boot peak is unchanged. "auto" = 256 - active + 6 (the minimum
+# the guide allows); 256 = off (all experts in RAM).
+host_rows = "auto"
+
+# ~$0.10 / $0.30 (DeepInfra). Cheap everyday model and coder.
+[[model]]
+name = "cloud/deepseek-v4.1-flash"
+title = "DeepSeek V4.1 Flash"
+openrouter = "deepseek/deepseek-v4.1-flash"
+open_weights = true
+context = 1000000
+output = 32000
+
+# ~$1.30 / $4.00 (CoreWeave). Planner: 96.4% on Vals AI's SWE-bench at $0.10 a task.
+[[model]]
+name = "cloud/deepseek-v4-pro-0813"
+title = "DeepSeek V4 Pro 0813"
+openrouter = "deepseek/deepseek-v4-pro-0813"
+open_weights = true
+context = 1000000
+output = 32000
+
+# ~$0.60 / $2.50 (Tenstorrent). Reviewer: 95.4% on Vals AI's SWE-bench, another model family.
+[[model]]
+name = "cloud/glm-5.3"
+title = "GLM 5.3"
+openrouter = "z-ai/glm-5.3"
+open_weights = true
+context = 1000000
+output = 32000

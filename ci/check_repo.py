@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""The project's rules from AGENTS.md that a script can check. Run it from anywhere: python3 ci/check_repo.py
+
+- the defaults (src/modelhearth/defaults/config.toml) pin images by digest, and exact versions and commits; the local
+  model's revision in models.toml is a full commit hash
+- every '# renovate:' comment in the defaults is matched by one of renovate.json's custom managers
+- git's index stores text files with LF (.gitattributes decides the checkout line endings)
+- no PowerShell files (*.ps1, *.psm1, *.psd1)
+- the docs (README.md, AGENTS.md) name only paths that exist, and no PowerShell scripts
+- the code that makes LiteLLM's config gives every OpenRouter model data_collection deny, the China-based providers
+  to ignore, and (open-weight ones) fp8 or better; the default model list marks only open-weight models as open-weight
+- model names are <local|cloud>/<name>, and every model a client key in the defaults names is in the default model list
+- pyproject.toml takes only versions at least 14 days old, and uv.lock is there
+Exits 1 when a rule fails. Standard library only, so it runs on any Python 3.11 or later without the package.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CONFIG_FILE = "src/modelhearth/defaults/config.toml"
+MODELS_FILE = "src/modelhearth/defaults/models.toml"
+MODELS_CODE = "src/modelhearth/_models.py"
+DOCS = ("README.md", "AGENTS.md")
+# Settings that must be exact pins, and what each looks like
+EXACT = {
+    "vllm.extension.commit": r"[0-9a-f]{40}",
+    "cosign.checksums_sha256": r"[0-9a-f]{64}",
+    "cosign.version": r"\d+\.\d+\.\d+",
+    "litellm.version": r"\d+\.\d+\.\d+",
+    "openwebui.image_tag": r"v\d+\.\d+\.\d+",
+}
+# OpenRouter lists every host of these vendors' models with "unknown" quantization
+CLOSED_VENDORS = ("openai/", "anthropic/", "google/", "x-ai/")
+FULL_QUANTS = {"fp8", "fp16", "bf16", "fp32"}
+# China-based providers by parent company (OpenRouter lists some as SG); see README.md, LiteLLM gateway. A new one
+# goes here and in CHINA_PROVIDERS in src/modelhearth/_models.py.
+CHINA_PROVIDERS = {"baidu", "alibaba", "deepseek", "z-ai", "streamlake", "stepfun", "siliconflow",
+                   "moonshotai", "minimax", "tencent", "xiaomi", "novita", "nex-agi"}
+MODEL_NAME = re.compile(r"^(local|cloud)/[a-z0-9][a-z0-9.-]*$")
+# The defaults' settings that name models: each client key's
+MODEL_SETTING = re.compile(r"litellm\.keys\.[^.]+\.models")
+# .\x.ps1 or .\folder\x.ps1 in a doc: a script the project doesn't have
+SCRIPT_RE = re.compile(r"\.\\((?:[\w-]+\\)*)([A-Za-z][\w-]*)\.ps1")
+# A path a doc names, from the project's folder (the top of its repo). One that starts with the folder's name
+# (stack/src/...) is a path from a bigger repo the project once lived in: wrong in its own.
+DOC_PATH_RE = re.compile(r"(?<![\w./-])((?:stack/)?(?:src|tests|ci)/[\w./-]+\.(?:ps1|sh|py|ya?ml|json|md|toml)"
+                         r"|\.github/[\w./-]+\.ya?ml)")
+FOLDER_PREFIX = "stack/"
+MIN_AGE = re.compile(r'(?m)^exclude-newer\s*=\s*"(\d+) days"')
+
+
+def text(path: Path) -> str:
+    return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def flatten(table: dict[str, object], parent: str = "") -> dict[str, object]:
+    """{"vllm.port": 8000, ...}: every value that isn't a table, by its dotted name."""
+    found: dict[str, object] = {}
+    for name, value in table.items():
+        key = f"{parent}.{name}" if parent else name
+        if isinstance(value, dict):
+            found.update(flatten(value, key))
+        else:
+            found[key] = value
+    return found
+
+
+def read_models(root: Path) -> list[dict[str, object]]:
+    return list(tomllib.loads(text(root / MODELS_FILE)).get("model", []))
+
+
+def git_files(root: Path, *patterns: str) -> list[str]:
+    """Paths from root that git tracks; root may be a folder of a bigger repo."""
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "--", *(patterns or ["."])],
+                         capture_output=True, text=True, check=True).stdout
+    return out.splitlines()
+
+
+def pin_problems(cfg: dict[str, object], models: list[dict[str, object]]) -> list[str]:
+    problems = []
+    for key, value in cfg.items():
+        if key.split(".")[-1] == "image" and not re.search(r"@sha256:[0-9a-f]{64}$", str(value)):
+            problems.append(f"{CONFIG_FILE}: {key} is not pinned by digest (repo@sha256:...): {value}")
+    for key, pattern in EXACT.items():
+        value = cfg.get(key, "")
+        if not isinstance(value, str) or not re.fullmatch(pattern, value):
+            problems.append(f"{CONFIG_FILE}: {key} should be an exact pin matching {pattern}, got '{value}'")
+    # The local model's commit on Hugging Face; it refuses short ones
+    for model in models:
+        if model.get("vllm") and not re.fullmatch(r"[0-9a-f]{40}", str(model.get("revision", ""))):
+            problems.append(f"{MODELS_FILE}: {model.get('name')}'s revision should be a full commit hash, got "
+                            f"'{model.get('revision', '')}'")
+    return problems
+
+
+def renovate_problems(renovate: str, config: str) -> list[str]:
+    """Each '# renovate:' comment must still be matched by a custom manager, or Renovate silently stops updating
+    that pin (a comment line inserted between it and its line is enough)."""
+    patterns = [re.compile(ms.replace("(?<", "(?P<"))
+                for manager in json.loads(renovate).get("customManagers", [])
+                for ms in manager.get("matchStrings", [])]
+    matched = {m.start() for pattern in patterns for m in pattern.finditer(config)}
+    problems = []
+    for m in re.finditer(r"(?m)^# renovate:.*$", config):
+        if m.start() not in matched:
+            lineno = config.count("\n", 0, m.start()) + 1
+            problems.append(f"{CONFIG_FILE}:{lineno}: '{m.group(0)}' isn't matched by any customManagers pattern in "
+                            "renovate.json; keep it directly above the line(s) it describes")
+    return problems
+
+
+def line_ending_problems(root: Path) -> list[str]:
+    problems = []
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "--eol", "--", "."],
+                         capture_output=True, text=True, check=True).stdout
+    for line in out.splitlines():
+        info, _, path = line.partition("\t")
+        index_eol = info.split()[0] if info.split() else ""
+        if index_eol in ("i/crlf", "i/mixed"):
+            problems.append(f"{path}: stored with {index_eol[2:]} line endings in git; text files are stored as LF "
+                            f"(run: git add --renormalize {path})")
+    return problems
+
+
+def doc_problems(root: Path, name: str, content: str) -> list[str]:
+    problems = []
+    for lineno, line in enumerate(content.splitlines(), 1):
+        where = f"{name}:{lineno}"
+        for m in SCRIPT_RE.finditer(line):
+            problems.append(f"{where}: names .\\{m.group(1)}{m.group(2)}.ps1, but the project has no "
+                            "PowerShell scripts")
+        for m in DOC_PATH_RE.finditer(line):
+            if m.group(1).startswith(FOLDER_PREFIX):
+                problems.append(f"{where}: names {m.group(1)}; paths here start at the project's folder "
+                                f"({m.group(1).removeprefix(FOLDER_PREFIX)})")
+            elif not (root / m.group(1)).exists():
+                problems.append(f"{where}: names {m.group(1)}, which doesn't exist")
+    return problems
+
+
+def code_constant(content: str, name: str) -> set[str] | None:
+    """A tuple of strings assigned at the top of a module, or None when there is none."""
+    for node in ast.parse(content).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            value = ast.literal_eval(node.value)
+            return set(value) if isinstance(value, tuple) else None
+    return None
+
+
+def privacy_filter_problems(content: str) -> list[str]:
+    """The code that makes LiteLLM's config sends data_collection deny, ignores every China-based provider and asks
+    open-weight models for fp8 or better (AGENTS.md, Never)."""
+    problems = []
+    china = code_constant(content, "CHINA_PROVIDERS")
+    if china != CHINA_PROVIDERS:
+        problems.append(f"{MODELS_CODE}: CHINA_PROVIDERS must be {sorted(CHINA_PROVIDERS)} (missing: "
+                        f"{sorted(CHINA_PROVIDERS - (china or set()))}, extra: "
+                        f"{sorted((china or set()) - CHINA_PROVIDERS)})")
+    quants = code_constant(content, "FP8_OR_BETTER")
+    if not quants or not quants <= FULL_QUANTS:
+        problems.append(f"{MODELS_CODE}: FP8_OR_BETTER must be a subset of {sorted(FULL_QUANTS)}")
+    if not re.search(r'"data_collection":\s*"deny"', content):
+        problems.append(f"{MODELS_CODE}: every cloud model must send data_collection: deny")
+    return problems
+
+
+def open_weight_problems(models: list[dict[str, object]]) -> list[str]:
+    """Open-weight is the model list's call: a closed model (OpenRouter lists its hosts as unknown) can't claim it."""
+    problems = []
+    for model in models:
+        openrouter = str(model.get("openrouter", ""))
+        if openrouter.startswith(CLOSED_VENDORS) and model.get("open_weights"):
+            problems.append(f"{MODELS_FILE}: {model.get('name')} is a closed model: no open_weights "
+                            "(it matches no host)")
+        elif openrouter and not openrouter.startswith(CLOSED_VENDORS) and not model.get("open_weights"):
+            problems.append(f"{MODELS_FILE}: {model.get('name')} is open-weight: set open_weights = true "
+                            "(fp8 or better)")
+    return problems
+
+
+def model_name_problems(cfg: dict[str, object], models: list[dict[str, object]]) -> list[str]:
+    problems = []
+    known = {str(m.get("name", "")) for m in models}
+    for n in sorted(known):
+        if not MODEL_NAME.match(n):
+            problems.append(f"{MODELS_FILE}: model name {n!r} isn't <local|cloud>/<name>")
+    for key, value in cfg.items():
+        if MODEL_SETTING.fullmatch(key):
+            for n in value if isinstance(value, list) else str(value).split():
+                if n not in known:
+                    problems.append(f"{CONFIG_FILE}: {key} names {n!r}, which {MODELS_FILE} doesn't define")
+    return problems
+
+
+def package_problems(root: Path) -> list[str]:
+    problems = []
+    m = MIN_AGE.search(text(root / "pyproject.toml"))
+    if not m or int(m.group(1)) < 14:
+        problems.append('pyproject.toml: [tool.uv] needs exclude-newer = "14 days" (or more), so only versions at '
+                        "least 14 days old are chosen")
+    if not (root / "uv.lock").exists():
+        problems.append("uv.lock is missing: run uv lock")
+    return problems
+
+
+def problems(root: Path = ROOT) -> list[str]:
+    cfg = flatten(tomllib.loads(text(root / CONFIG_FILE)))
+    models = read_models(root)
+    found = pin_problems(cfg, models)
+    if (root / "renovate.json").exists():
+        found += renovate_problems(text(root / "renovate.json"), text(root / CONFIG_FILE))
+    else:
+        found.append("renovate.json is missing")
+    found += line_ending_problems(root)
+    found += [f"{path}: a PowerShell file; the project has none (the package runs everything)"
+              for path in git_files(root, "*.ps1", "*.psm1", "*.psd1")]
+    for name in DOCS:
+        if (root / name).exists():
+            found += doc_problems(root, name, text(root / name))
+    found += privacy_filter_problems(text(root / MODELS_CODE))
+    found += open_weight_problems(models)
+    found += model_name_problems(cfg, models)
+    found += package_problems(root)
+    return found
+
+
+def main() -> int:
+    found = problems()
+    for problem in found:
+        print(f"FAIL: {problem}")
+    if found:
+        print(f"\n{len(found)} rule(s) failed")
+        return 1
+    print("modelhearth rules: all passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

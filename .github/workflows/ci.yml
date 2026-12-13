@@ -1,0 +1,162 @@
+# CI for the local AI stack (modelhearth). Nothing here touches the GPU or WSL; modelhearth test checks them on the
+# owner's PC. The Windows and Linux jobs run on the owner's PC when it's on and the macOS job on the owner's Mac when
+# it's awake (ci-runners: a fresh Windows Sandbox, sbx sandbox or Tart VM per job, the pick job below), else on
+# GitHub's runners. Actions are pinned by commit, the tools we install by exact version (env:, below); shellcheck
+# and docker compose are the runner image's.
+#
+# PROJECT is the folder the project lives in, the one setting that changes when it becomes a repo of its own
+# (then "."). Every path below starts there.
+name: modelhearth
+
+on:
+  # feature/**: branches that collect several PRs before one PR to main. A merge there gets its own run,
+  # since two PRs that pass on their own can still break each other.
+  push:
+    branches: [main, "feature/**"]
+  # No branch filter, so PRs into a feature branch run too
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROJECT: .
+  UV_VERSION: 0.13.9
+  GITLEAKS_VERSION: 8.21.2
+  GITLEAKS_SHA256: 5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
+
+jobs:
+  # Where each system's jobs run: [self-hosted, ci-runners-<system>] while a machine of the owner's serves that
+  # system (its heartbeat, the repo variable CI_RUNNERS_<SYSTEM>_SEEN, is under 3 minutes old), else GitHub's
+  # runner named here. github.com/seanmccu/ci-runners, pinned by commit (v0.5.0).
+  pick:
+    uses: seanmccu/ci-runners/.github/workflows/pick.yml@f2d169d9d35d0e3234060beb27ef04ee33a67666 # v0.5.0
+    # Only for the comment on a PR whose jobs ran on GitHub runners instead of local runners
+    permissions:
+      pull-requests: write
+    with:
+      seen: ${{ toJSON(vars) }}
+      linux: ubuntu-latest
+      windows: windows-latest
+      macos: macos-latest
+
+  # Whether this run has anything to check: on a pull request, only when it changes PROJECT or this workflow.
+  # The jobs below skip otherwise, and the all-checks job counts a skipped job as passed.
+  scope:
+    name: "modelhearth: what changed"
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          if [ -z "$BASE" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          workflow="${WORKFLOW_REF#*/*/}"; workflow="${workflow%@*}"
+          files="$(git diff --name-only "$BASE...HEAD" -- "$PROJECT" "$workflow")"
+          echo "$files"
+          echo "changed=$([ -n "$files" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  shell:
+    name: "modelhearth: rules, shell scripts and compose file"
+    needs: [pick, scope]
+    if: needs.scope.outputs.changed == 'true'
+    runs-on: ${{ fromJSON(needs.pick.outputs.linux) }}
+    defaults:
+      run:
+        working-directory: ${{ env.PROJECT }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: The project's rules (AGENTS.md)
+        run: python3 ci/check_repo.py
+      - name: bash -n and shellcheck
+        run: |
+          scripts=(src/modelhearth/payload/*.sh)
+          for f in "${scripts[@]}"; do bash -n "$f"; done
+          shellcheck --version | head -2
+          shellcheck -S warning "${scripts[@]}"
+      - name: The compose file, as modelhearth renders it
+        run: |
+          pip install --user "uv==${UV_VERSION}"
+          uv run --locked python ci/render_compose.py | docker compose -f - config --quiet
+          echo "compose file is valid"
+
+  python:
+    # The Python package on every system it supports. uv.lock pins every tool; --locked fails when it is out of date
+    # with pyproject.toml. Coverage is measured on Linux against the floor in pyproject.toml.
+    name: "modelhearth: Python (${{ matrix.os }})"
+    needs: [pick, scope]
+    if: needs.scope.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, system: linux}
+          - {os: windows-latest, system: windows}
+          - {os: macos-latest, system: macos}
+    runs-on: ${{ fromJSON(needs.pick.outputs[matrix.system]) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ env.PROJECT }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: ruff, mypy and pytest
+        run: |
+          uv sync --locked --python 3.12
+          uv run --locked ruff check
+          uv run --locked mypy
+          uv run --locked pytest ${{ runner.os == 'Linux' && '--cov' || '' }}
+          uv run --locked modelhearth --help > /dev/null
+      - name: Installed from its wheel, outside the checkout
+        # The package carries its defaults (src/modelhearth/defaults/), so the installed tool runs without a checkout
+        run: |
+          uv build --wheel -o "$RUNNER_TEMP/wheels"
+          cd "$RUNNER_TEMP"
+          uvx --isolated --from wheels/modelhearth-*.whl modelhearth config | tee config.txt
+          grep -q "^defaults: .*site-packages" config.txt
+
+  secrets:
+    name: "modelhearth: secret scan"
+    needs: [pick, scope]
+    if: needs.scope.outputs.changed == 'true'
+    runs-on: ${{ fromJSON(needs.pick.outputs.linux) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: gitleaks (the project's whole history)
+        run: |
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${tarball}"
+          (cd "$RUNNER_TEMP" && echo "${GITLEAKS_SHA256}  ${tarball}" | sha256sum --check && tar -xzf "$tarball" gitleaks)
+          "$RUNNER_TEMP/gitleaks" detect --source . --config "$PROJECT/.gitleaks.toml" --log-opts="-- $PROJECT" \
+            --redact --no-banner --verbose
+
+  # The one check the main branch requires: passes when every job above passed or was skipped (nothing changed)
+  all:
+    name: "modelhearth: all checks"
+    needs: [pick, scope, shell, python, secrets]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || [ "$r" = skipped ] || exit 1; done
