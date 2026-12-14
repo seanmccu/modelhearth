@@ -35,15 +35,15 @@ jobs:
   # system (its heartbeat, the repo variable RUNSHED_<SYSTEM>_SEEN, is under 3 minutes old), else GitHub's
   # runner named here. github.com/seanmccu/runshed, pinned by commit (main: no release yet).
   pick:
-    uses: seanmccu/runshed/.github/workflows/pick.yml@11c241e36a8f220ecdc9a0ac36fe290fa9664574 # main
+    uses: seanmccu/runshed/.github/workflows/pick.yml@7669d4a7b1d28916d38bc9527c44ea9189940dab # main
     # Only for the comment on a PR whose jobs ran on GitHub runners instead of local runners
     permissions:
       pull-requests: write
     with:
-      seen: ${{ toJSON(vars) }}
-      linux: ubuntu-latest
-      windows: windows-latest
-      macos: macos-latest
+      vars: ${{ toJSON(vars) }}
+      linux-hosted: ubuntu-latest
+      windows-hosted: windows-latest
+      macos-hosted: macos-latest
 
   # Whether this run has anything to check: on a pull request, only when it changes PROJECT or this workflow.
   # The jobs below skip otherwise, and the all-checks job counts a skipped job as passed.
