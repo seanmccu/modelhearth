@@ -405,9 +405,9 @@ def test_mac_sets_up_litellm_and_open_webui(tmp_path: Path) -> None:
     report = setup_stack(tmp_path, world, platform="darwin").setup()
     t = text(report)
     assert report.ok, t
-    assert "a Mac has no NVIDIA GPU, so vLLM can't run here" in t
+    assert "a Mac has no NVIDIA GPU, so it can't run the local model (vLLM)" in t
     assert world.pulls == [SETTINGS.litellm.image.pinned]
-    assert not world.sudo and "next: modelhearth start --skip vllm" in t
+    assert not world.sudo and "next: modelhearth start (see" in t and "--skip vllm" not in t
 
 
 def test_mac_without_docker_desktop(tmp_path: Path) -> None:

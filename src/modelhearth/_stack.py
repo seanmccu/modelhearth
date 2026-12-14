@@ -133,8 +133,8 @@ class Stack:
             self._start_openwebui(r, recreate=True)
             return r
         if p is Part.VLLM:
-            if self._settings.litellm.local_model is None:
-                raise SettingsError([self._no_local_model])
+            if self._no_vllm is not None:
+                raise SettingsError([self._no_vllm])
             r.section("Recreating vLLM")
             self._compose().stop(["vllm"])
             if self._launch_vllm(r, recreate=True):
@@ -374,14 +374,20 @@ class Stack:
         return set(Part) - parts(skip)
 
     @property
-    def _no_local_model(self) -> str:
-        return (f"there is no local model in the model list ({self._settings.litellm.models_file}), so this stack "
-                f"runs without vLLM")
+    def _no_vllm(self) -> str | None:
+        """Why this stack runs without vLLM, or None when it runs one: a cloud-only model list, or a Mac (vLLM needs
+        an NVIDIA GPU, which a Mac doesn't have)."""
+        if self._settings.litellm.local_model is None:
+            return (f"there is no local model in the model list ({self._settings.litellm.models_file}), so this "
+                    f"stack runs without vLLM")
+        if self._docker.platform == "darwin":
+            return "a Mac can't run the local model (vLLM needs an NVIDIA GPU), so this stack runs without vLLM"
+        return None
 
     def _without_vllm(self, chosen: set[Part], r: Report) -> set[Part]:
-        """A cloud-only stack (no local model in the model list) leaves vLLM out without --skip vllm."""
-        if Part.VLLM in chosen and self._settings.litellm.local_model is None:
-            r.say(self._no_local_model)
+        """A cloud-only stack, or one on a Mac, leaves vLLM out without --skip vllm."""
+        if Part.VLLM in chosen and self._no_vllm is not None:
+            r.say(self._no_vllm)
             return chosen - {Part.VLLM}
         return chosen
 
@@ -704,6 +710,8 @@ class Stack:
         up = client.healthy()
         if self._settings.litellm.local_model is None and not up:
             return PartStatus(Part.VLLM, "off", None, "no local model in the model list (cloud-only)")
+        if self._docker.platform == "darwin" and not up:
+            return PartStatus(Part.VLLM, "off", None, "a Mac can't run the local model (no NVIDIA GPU)")
         try:
             c = self._compose().container("vllm")
         except (CommandFailed, NotRunning) as e:

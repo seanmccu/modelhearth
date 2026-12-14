@@ -147,7 +147,8 @@ class Setup:
                 self._model(r, skip_model)
         if r.ok:
             r.section("Done")
-            skip = "" if gpu or self._settings.litellm.local_model is None else " --skip vllm"
+            skip = "" if gpu or self._settings.litellm.local_model is None or self._docker.platform == "darwin" \
+                else " --skip vllm"
             r.good(f"next: modelhearth start{skip} (see README.md)")
 
     # This computer
@@ -160,8 +161,8 @@ class Setup:
                    f"up LiteLLM and Open WebUI only")
             return False
         if self._docker.platform == "darwin":
-            r.warn("a Mac has no NVIDIA GPU, so vLLM can't run here: setting up LiteLLM and Open WebUI only "
-                   "(their local model needs a vLLM elsewhere)")
+            r.warn("a Mac has no NVIDIA GPU, so it can't run the local model (vLLM): setting up LiteLLM and Open "
+                   "WebUI only, for cloud models (modelhearth start leaves vLLM out here)")
             return False
         found = self._windows_gpu() if self._windows else self._docker.gpu_query("name,driver_version,memory.total")
         if found is None:
