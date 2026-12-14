@@ -33,9 +33,9 @@ env:
 jobs:
   # Where each system's jobs run: [self-hosted, runshed-<system>] while a machine of the owner's serves that
   # system (its heartbeat, the repo variable RUNSHED_<SYSTEM>_SEEN, is under 3 minutes old), else GitHub's
-  # runner named here. github.com/seanmccu/runshed, pinned by commit (main: no release yet).
+  # runner named here. github.com/seanmccu/runshed, pinned by commit (the v0.3.1 release).
   pick:
-    uses: seanmccu/runshed/.github/workflows/pick.yml@7669d4a7b1d28916d38bc9527c44ea9189940dab # main
+    uses: seanmccu/runshed/.github/workflows/pick.yml@9da3783d77b4f7ddfd979ed972186bf7c029d666 # v0.3.1
     # Only for the comment on a PR whose jobs ran on GitHub runners instead of local runners
     permissions:
       pull-requests: write
