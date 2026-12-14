@@ -8,7 +8,8 @@ Reproducible setup for running **Qwen4-35B-A3B (NVFP4)** on a **16 GB RTX 5070 T
 **Open WebUI** and shared over **Tailscale**. A pinned **LiteLLM** gateway in front of vLLM gives each
 client (Open WebUI, OpenCode, ZeroClaw, tailnet users) its own key and budget, and adds optional
 cloud models through OpenRouter. Coding agents (such as the agent platform's sandboxes) are clients of LiteLLM
-too, each with its own key.
+too, each with its own key. Linux runs the same stack without WSL. **A Mac can't run local models**: it runs
+LiteLLM's cloud models and Open WebUI only (see [Requirements](#requirements)).
 
 From a checkout, everything runs **in place**: `modelhearth` (`uv run modelhearth`) reads its defaults from
 `src/modelhearth/defaults/`, and nothing is copied to your home folder (`uv tool install .` also works, without a
@@ -50,8 +51,13 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 - The GPU on a CPU-attached PCIe x16 slot (cache misses are PCIe-bound)
 - [uv](https://docs.astral.sh/uv/) for `modelhearth`: `winget install --id=astral-sh.uv -e`, and git
 - On Linux: the same, without WSL (`modelhearth setup` installs Docker Engine with get.docker.com and the NVIDIA
-  Container Toolkit with apt). On a Mac, or without an NVIDIA GPU, only LiteLLM (cloud models) and Open WebUI run: install Docker Desktop
-  first, and start with `modelhearth start --skip vllm`
+  Container Toolkit with apt). Without an NVIDIA GPU, only LiteLLM (cloud models) and Open WebUI run: start with
+  `modelhearth start --skip vllm`
+- **On a Mac: no local models.** The local model runs in vLLM, which needs an NVIDIA GPU, and a Mac has none, so a
+  Mac runs cloud models only, through LiteLLM and Open WebUI. Install Docker Desktop and uv (`brew install uv`)
+  first. A first `modelhearth setup` sets up cloud models without asking ([Cloud only](#cloud-only)), and `start`,
+  `test` and `status` leave vLLM out without `--skip vllm`. Local models on a Mac are
+  [issue #15](https://github.com/seanmccu/modelhearth/issues/15)
 - **Cloud models only** (no GPU, no 43 GB model): put a `models.toml` without the local model, only cloud ones,
   beside your `config.toml`, and point the client keys' `models` at them (see [Cloud only](#cloud-only)). Then none of
   the GPU, RAM and disk needs above apply
@@ -66,9 +72,17 @@ cd $HOME\git\modelhearth
 uv run modelhearth setup
 ```
 
+On a Mac, in Terminal (cloud models only):
+
+```sh
+git clone <this repo> ~/git/modelhearth
+cd ~/git/modelhearth
+uv run modelhearth setup
+```
+
 On a first setup (no `config.toml` of yours found yet) in a terminal, `modelhearth setup` asks whether to run a local model on
 this computer's NVIDIA GPU or cloud models only. `--models local` or `--models cloud` answers it ahead, for a
-script.
+script. On a Mac it doesn't ask: a Mac can't run the local model, so it takes cloud.
 
 - **local:** the steps below, with the defaults (the local model only).
 - **cloud:** it writes a starter `config.toml` and `models.toml` into `modelhearth`'s home folder,
@@ -335,7 +349,8 @@ provider entries for it (`--key <name>`: only that key's models; `--out <file>`:
 <a id="cloud-only"></a>**Cloud only:** a model list with no `vllm = true` model has no local model.
 `modelhearth setup --models cloud` writes such a list for you (above). `modelhearth setup` then skips the GPU check, the NVIDIA tools, the vLLM image and the model download, on any
 computer, and `modelhearth start`, `test` and `status` leave vLLM out without `--skip vllm` (`status` shows it as
-`off`; `stop` still stops a vLLM left from before). Each client key's `models` in your `config.toml` has to name
+`off`; `stop` still stops a vLLM left from before). A Mac leaves vLLM out the same way, whatever its model list
+says. Each client key's `models` in your `config.toml` has to name
 models from your list, Open WebUI's too, since the defaults name the local one. For example, side by side:
 
 ```

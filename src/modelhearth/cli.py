@@ -204,6 +204,10 @@ def _interactive() -> bool:
     return sys.stdin is not None and sys.stdin.isatty()
 
 
+def _on_a_mac() -> bool:
+    return sys.platform == "darwin"
+
+
 def _read_secret(prompt: str) -> str:
     """Piped in, or typed without showing it."""
     if _interactive():
@@ -219,13 +223,20 @@ def _defaults(args: argparse.Namespace) -> Path:
 def _setup_settings(args: argparse.Namespace, out: TextIO) -> tuple[Settings, bool]:
     """setup's question: the local model, or cloud models only with a starter config.toml and
     models.toml. Asked only on a first setup (no config.toml of the owner's found) in a terminal; --models answers it
-    ahead. Returns the settings to set up with, and whether to ask for OpenRouter's key."""
+    ahead. On a Mac, which can't run the local model (vLLM needs an NVIDIA GPU), cloud is the answer without asking.
+    Returns the settings to set up with, and whether to ask for OpenRouter's key."""
     choice = args.models
     if choice != "cloud":
         settings = load_settings(args.config, defaults=_defaults(args))
         if choice == "local" or settings.config is not None or not _interactive():
             return settings, False
-        print("Run a local model on this computer's NVIDIA GPU, or cloud models only (through OpenRouter)?", file=out)
+        if _on_a_mac():
+            print("A Mac can't run the local model (vLLM needs an NVIDIA GPU): setting up cloud models only "
+                  "(through OpenRouter)", file=out)
+            choice = "cloud"
+        else:
+            print("Run a local model on this computer's NVIDIA GPU, or cloud models only (through OpenRouter)?",
+                  file=out)
         while choice not in ("local", "cloud"):
             choice = input("local or cloud: ").strip().lower()
         if choice == "local":

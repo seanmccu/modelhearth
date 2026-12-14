@@ -66,6 +66,7 @@ def test_setup_asks_in_a_terminal_and_writes_the_starter(home: Path, tmp_path: P
                                                         monkeypatch: pytest.MonkeyPatch) -> None:
     """A first setup: no config.toml in the home folder yet, so the starter goes there."""
     monkeypatch.setattr(cli, "_interactive", lambda: True)
+    monkeypatch.setattr(cli, "_on_a_mac", lambda: False)   # CI's macOS runner too
     answers = iter(["", "maybe", "cloud"])
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     out = io.StringIO()
@@ -85,6 +86,17 @@ def test_setup_asks_in_a_terminal_and_writes_the_starter(home: Path, tmp_path: P
     monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked"))
     settings, ask_key = cli._setup_settings(_args(None), io.StringIO())
     assert not ask_key and settings.config == home / "config.toml"
+
+
+def test_setup_on_a_mac_takes_cloud_without_asking(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Mac can't run the local model, so its first setup writes the starter without the question."""
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    monkeypatch.setattr(cli, "_on_a_mac", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked"))
+    out = io.StringIO()
+    settings, ask_key = cli._setup_settings(_args(None), out)
+    assert ask_key and settings.config == home / "config.toml" and settings.litellm.local_model is None
+    assert "A Mac can't run the local model" in out.getvalue()
 
 
 def test_setup_asks_nothing_with_a_config_or_without_a_terminal(home: Path, tmp_path: Path,
