@@ -39,14 +39,14 @@ image = "vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788a
 repo = "https://github.com/nick-pape/vllm-expert-cache"
 commit = "5ea32b9490524517bf4b0f3fbc9941d49f39028b"
 
-# ---- Basalt's image (pinned; nothing runs it yet) ------------------------------------------------
-# Basalt is an inference server for the local model. It publishes no image, so modelhearth builds one from
+# ---- Basalt (pinned) ---------------------------------------------------------------------
+# Basalt runs the local models whose engine is "basalt" in the model list. It publishes no image, so modelhearth builds one from
 # payload/basalt.Dockerfile and the pins below: each change of one makes a new image, under a tag of its own.
 [basalt]
 # The release (github.com/jesdga95/basalt) and the sha256 of its basalt-v<version>-linux-x64.tar.gz. 0.7.3 came out on
 # 2026-12-11, so it was under 14 days old when pinned (2026-12-15): the maintainer approved the exception.
 # Renovate doesn't track it: a new version needs its own checksum, and maybe new Python packages. Bump it by hand
-# (README, "Updates").
+# (README, "Updates"), then modelhearth setup and modelhearth restart model.
 version = "0.7.3"
 release_sha256 = "800395a6520157e02096d9397548e8da0f492077e13b4c8fbc409659132852a3"
 

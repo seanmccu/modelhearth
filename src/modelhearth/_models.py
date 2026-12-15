@@ -42,10 +42,12 @@ _NAME = re.compile(r"(local|cloud)/[a-z0-9][a-z0-9._-]*")
 _OPENROUTER_ID = re.compile(r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._:-]*")
 _HF_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 _SERVED_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_PACK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.basalt")
 _IMAGE = re.compile(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}")
 # What runs a local model, by its name in the model list, with the keys its entry may have besides every local model's
 ENGINES: dict[str, tuple[str, ...]] = {
     "vllm": ("folder", "kv_cache_bytes", "max_batched_tokens", "expert_cache"),
+    "basalt": ("file", "sha256", "kv", "max_running"),
 }
 _LOCAL_KEYS = ("engine", "image", "repo", "revision", "served_names", "vision", "args")
 _CLOUD_KEYS = ("openrouter", "open_weights")
@@ -81,6 +83,21 @@ class VllmModel:
 
 
 @dataclass(frozen=True)
+class BasaltModel:
+    """How Basalt serves a local model: the rest of its entry in the model list."""
+
+    repo: str                         # on Hugging Face
+    revision: str                     # its commit there, all 40 characters
+    file: str                         # the model file (.basalt pack) in the repo
+    sha256: str                       # that file's
+    served_name: str                  # Basalt's name for it (--alias): it has one
+    kv: str = ""                      # the KV cache's format, like int8; "": Basalt's default
+    max_running: int = 1              # requests at once; the rest wait
+    vision: bool = False              # image input
+    args: tuple[str, ...] = ()        # its own Basalt flags
+
+
+@dataclass(frozen=True)
 class GatewayModel:
     """One model the gateway offers, by its name there (<local|cloud>/<model name with version>)."""
 
@@ -89,6 +106,7 @@ class GatewayModel:
     context: int                     # tokens in, at most (a local model: what its engine is given)
     output: int                      # tokens out, at most
     vllm: VllmModel | None = None    # a local model vLLM runs, like this
+    basalt: BasaltModel | None = None   # a local model Basalt runs, like this
     image: str = ""                  # a local model's own engine image, by digest; "": the engine's pinned one
     openrouter: str = ""             # a cloud model's id on OpenRouter, like deepseek/deepseek-v4.1-flash
     open_weights: bool = False       # an open-weight cloud model: only fp8-or-better hosts
@@ -100,11 +118,13 @@ class GatewayModel:
     @property
     def engine(self) -> str:
         """What runs a local model, by its name in the model list; "" for a cloud model."""
-        return "vllm" if self.vllm else ""
+        return "vllm" if self.vllm else "basalt" if self.basalt else ""
 
     @property
     def served_name(self) -> str:
         """A local model's name in its engine, which LiteLLM asks for; "" for a cloud model."""
+        if self.basalt:
+            return self.basalt.served_name
         return self.vllm.served_names[0] if self.vllm else ""
 
 
@@ -150,8 +170,19 @@ def _expert_cache(value: Any, where: str, problem: Callable[[str], None]) -> Exp
     return ExpertCache(value["active"], value["slots"], host_rows)
 
 
-def _vllm_model(entry: Mapping[str, Any], where: str, problem: Callable[[str], None]) -> VllmModel:
-    """A local model's vLLM settings, checked; each problem goes to problem()."""
+@dataclass(frozen=True)
+class _Local:
+    """What every local model's entry has, whatever runs it."""
+
+    repo: str
+    revision: str
+    served_names: tuple[str, ...]
+    vision: bool
+    args: tuple[str, ...]
+
+
+def _local(entry: Mapping[str, Any], where: str, problem: Callable[[str], None]) -> _Local:
+    """The settings every engine takes, checked; each problem goes to problem()."""
     repo = entry.get("repo")
     if not isinstance(repo, str) or not _HF_REPO.fullmatch(repo):
         problem(f"{where}: repo must be the model's Hugging Face repo, like local-inference-lab/Qwen4-35B-A3B-NVFP4")
@@ -161,10 +192,6 @@ def _vllm_model(entry: Mapping[str, Any], where: str, problem: Callable[[str], N
         problem(f"{where}: revision must be the model's commit on Hugging Face, all 40 characters (it refuses "
                 "short ones)")
         revision = ""
-    folder = entry.get("folder", repo.rpartition("/")[2])
-    if not isinstance(folder, str) or not _SERVED_NAME.fullmatch(folder):
-        problem(f"{where}: folder must be a folder name (letters, digits, '.', '_' and '-')")
-        folder = ""
     names = entry.get("served_names")
     if not isinstance(names, list) or not names or not all(isinstance(n, str) and _SERVED_NAME.fullmatch(n)
                                                          for n in names):
@@ -180,9 +207,45 @@ def _vllm_model(entry: Mapping[str, Any], where: str, problem: Callable[[str], N
         problem(f"{where}: args must list the engine's flags for the model as strings, like [\"--reasoning-parser\", "
                 f"\"qwen4\"] ({DEFAULT_MODELS} has the default model's)")
         args = []
-    return VllmModel(repo, revision, folder, tuple(names), _positive(entry, "kv_cache_bytes", where, problem),
-                     _positive(entry, "max_batched_tokens", where, problem), vision, tuple(args),
+    return _Local(repo, revision, tuple(names), vision, tuple(args))
+
+
+def _vllm_model(entry: Mapping[str, Any], where: str, problem: Callable[[str], None]) -> VllmModel:
+    """A local model's vLLM settings, checked."""
+    local = _local(entry, where, problem)
+    folder = entry.get("folder", local.repo.rpartition("/")[2])
+    if not isinstance(folder, str) or not _SERVED_NAME.fullmatch(folder):
+        problem(f"{where}: folder must be a folder name (letters, digits, '.', '_' and '-')")
+        folder = ""
+    return VllmModel(local.repo, local.revision, folder, local.served_names,
+                     _positive(entry, "kv_cache_bytes", where, problem),
+                     _positive(entry, "max_batched_tokens", where, problem), local.vision, local.args,
                      _expert_cache(entry.get("expert_cache"), where, problem))
+
+
+def _basalt_model(entry: Mapping[str, Any], where: str, problem: Callable[[str], None]) -> BasaltModel:
+    """A local model's Basalt settings, checked."""
+    local = _local(entry, where, problem)
+    file = entry.get("file")
+    if not isinstance(file, str) or not _PACK.fullmatch(file):
+        problem(f"{where}: file must be the .basalt model file in the repo, like Qwen4-35B-A3B-NVFP4.basalt "
+                "(Basalt runs no other kind)")
+        file = ""
+    sha256 = entry.get("sha256")
+    if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        problem(f"{where}: sha256 must be the file's sha256, 64 hex digits (its page on Hugging Face shows it)")
+        sha256 = ""
+    if len(local.served_names) > 1:
+        problem(f"{where}: served_names must be one name, because Basalt has one for a model")
+    kv = entry.get("kv", "")
+    if not isinstance(kv, str) or (kv and not re.fullmatch(r"[a-z0-9_]+", kv)):
+        problem(f"{where}: kv must be a KV cache format, like int8")
+        kv = ""
+    max_running = _positive(entry, "max_running", where, problem) or 1
+    if max_running > 64:
+        problem(f"{where}: max_running is at most 64")
+    return BasaltModel(local.repo, local.revision, file, sha256, (local.served_names or ("",))[0], kv, max_running,
+                       local.vision, local.args)
 
 
 def _engines() -> str:
@@ -249,6 +312,7 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
         models.append(GatewayModel(name, str(title), _number(entry, "context", where, problem),
                                    _number(entry, "output", where, problem),
                                    vllm=_vllm_model(entry, where, problem) if engine == "vllm" else None,
+                                   basalt=_basalt_model(entry, where, problem) if engine == "basalt" else None,
                                    image=image,
                                    openrouter=openrouter if isinstance(openrouter, str) else "",
                                    open_weights=entry.get("open_weights", False) is True))
