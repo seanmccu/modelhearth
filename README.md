@@ -343,11 +343,16 @@ git.
 `src/modelhearth/defaults/models.toml`, which has only the local model (no cloud models by default). Each model is there once, with
 its context and output limits; LiteLLM reports those to every key that may use the model
 (`GET /v1/model/info`), which is where the agent platform takes them from. A model list without the local model
-gives a cloud-only stack (below). The local model's entry also says how vLLM serves it
+gives a cloud-only stack (below). A local model's entry also says which engine runs it and how
 ([Tuning](#tuning-the-local-models-entry-in-the-model-list-then-modelhearth-restart-model)). `src/modelhearth/defaults/models.toml` describes each field. `modelhearth opencode` prints OpenCode's
 provider entries for it (`--key <name>`: only that key's models; `--out <file>`: write them there).
 
-<a id="cloud-only"></a>**Cloud only:** a model list with no `vllm = true` model has no local model.
+**Several local models:** the list can have more than one, each with its `engine` and settings, and, when it needs
+another version than the pinned one, its own engine `image` (with its digest). The card runs one at a time: the one
+`[model] use` names in your `config.toml`, or the list's first. `modelhearth setup` downloads that one, LiteLLM offers
+it and the cloud models, and a client key may name the others too, for when they run.
+
+<a id="cloud-only"></a>**Cloud only:** a model list with no model that has an `engine` has no local model.
 `modelhearth setup --models cloud` writes such a list for you (above). `modelhearth setup` then skips the GPU check, the NVIDIA tools, the vLLM image and the model download, on any
 computer, and `modelhearth start`, `test` and `status` leave the local model out without `--skip model` (`status` shows it as
 `off`; `stop` still stops a model server left from before). A Mac leaves vLLM out the same way, whatever its model list
@@ -454,7 +459,7 @@ decides when to call them, and can search, then open a result page, then answer.
 searched once up front and pasted the results into the prompt.) Three pieces make it work:
 
 - **vLLM** parses the model's tool calls: `--enable-auto-tool-choice --tool-call-parser qwen4` in the local
-  model's `vllm_args` (`src/modelhearth/defaults/models.toml`), matching `--reasoning-parser qwen4`. (`--enable-prompt-tokens-details`,
+  model's `args` (`src/modelhearth/defaults/models.toml`), matching `--reasoning-parser qwen4`. (`--enable-prompt-tokens-details`,
   which modelhearth always adds, puts the prefix-cache hits into each response's usage, so OpenCode's token counts
   show them.)
 - **LiteLLM** passes `tools` and `tool_choice` through to vLLM unchanged. `modelhearth test` checks
@@ -529,7 +534,8 @@ since it's a pin.
 | `max_batched_tokens` | Prefill chunk size. 2048 (default here) takes long-prompt prefill from ~1.2k to ~3k t/s in the guide's emulation for ~0.7 GB of GPU memory; 512 is the guide's base config. |
 | `vision` | `false` (default here) passes `--language-model-only`: text only, frees ~850 MiB to pay for the 2048 chunks. If you need image input: `vision = true` with `max_batched_tokens = 1024`. |
 | `served_names` | Model IDs clients may ask vLLM for: the first is the one LiteLLM uses, the rest are aliases. After changing the first, also `modelhearth restart litellm`. |
-| `vllm_args` | Its other vLLM flags. The default's: Qwen4's reasoning and tool parsers, the NVFP4 KV cache, 20 GB of experts offloaded to RAM, one speculative token, two requests at once. |
+| `image` | The engine's image for this model only, with its digest (`repo/name@sha256:...`), for a model that needs another version than the one `config.toml` pins. |
+| `args` | Its other vLLM flags. The default's: Qwen4's reasoning and tool parsers, the NVFP4 KV cache, 20 GB of experts offloaded to RAM, one speculative token, two requests at once. |
 | `[model.expert_cache]` | Runs the vllm-expert-cache extension (`[vllm.extension]` in the defaults), for the mixture-of-experts models it supports. Without it, the extension, its volume and `modelhearth setup`'s pinned-memory probe stay out. |
 | its `active` | Expert bank slots per layer. 56 (default here) pays for 128k context; 64 leaves room for a monitor on the card; 72 is the guide's default. Each 8 slots costs ~0.53 GiB. |
 | its `slots` | Slots reserved, so the bank can grow live with `ec_resize` (default 96). |

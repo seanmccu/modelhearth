@@ -242,7 +242,7 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
             report.bad(f"key {client.name} allows: {', '.join(have) or 'unknown'} "
                        f"(litellm.keys.{client.name}.models: {', '.join(want)})")
 
-    served = settings.litellm.local_model
+    served = settings.local_model
     local = None if served is None else next(
         ((c, served.name) for c in settings.litellm.clients if c.name in keys and served.name in c.models), None)
     if served is None:

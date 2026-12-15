@@ -2,6 +2,9 @@
 # and OpenCode's entries (modelhearth opencode) from it. A models.toml beside your config.toml replaces this file;
 # apply a change with modelhearth restart litellm, then modelhearth sync-keys.
 #
+# There can be several local models. The card runs one at a time: the one [model] use names in config.toml, or the
+# first one here. LiteLLM offers that one and the cloud models.
+#
 # Each [[model]] has:
 #   name          <local|cloud>/<model name with version>: what clients ask for, and what litellm.keys.<name>.models name
 #   title         how clients like OpenCode show it
@@ -9,15 +12,18 @@
 #   openrouter    a cloud model's id on OpenRouter (the only cloud provider, README.md "Cloud models"); every
 #                 cloud model gets the privacy and provider filters automatically
 #   open_weights  true for an open-weight cloud model: only hosts running fp8 or better
-#   vllm = true   served by this stack's vLLM (at most one), with how it serves it:
+#   engine        a local model's: "vllm", the program that runs it, with how it runs it:
 #     repo, revision      the model on Hugging Face and its commit there, all 40 characters (it refuses short ones)
+#     image               the engine's image for this model only, as repo/name@sha256:<digest> (default: the one
+#                         config.toml pins for the engine)
+#     served_names        the engine's names for it: the first is the one LiteLLM asks for, the rest are aliases
+#     context             the engine's limit too (vLLM: --max-model-len)
+#     vision              true for image input; false (the default) runs it text only (vLLM: --language-model-only)
+#     args                the engine's other flags this model and your card need
+#     and for vLLM only:
 #     folder              its folder in the models volume (default: the repo's name)
-#     served_names        vLLM's names for it: the first is the one LiteLLM asks for, the rest are aliases
-#     context             vLLM's --max-model-len too
 #     kv_cache_bytes      the KV pool behind the context (--kv-cache-memory; default: vLLM's own sizing)
 #     max_batched_tokens  the prefill chunk size (--max-num-batched-tokens; default: vLLM's)
-#     vision              true for image input; false (the default) runs it text only (--language-model-only)
-#     vllm_args           the other flags this model and your card need
 #     [model.expert_cache]  runs the vllm-expert-cache extension ([vllm.extension] in config.toml) with this tuning, for a
 #                         mixture-of-experts model it supports; leave it out to run without it
 #   Apply a change to these with modelhearth setup (a new repo, revision or folder downloads the model, a new
@@ -40,7 +46,7 @@
 [[model]]
 name = "local/qwen4-35b-a3b"
 title = "Qwen4 35B-A3B"
-vllm = true
+engine = "vllm"
 repo = "local-inference-lab/Qwen4-35B-A3B-NVFP4"
 revision = "2dcbb0bfb2aa3144d979d588ed01c97732aa5bee"
 # qwen4-35b-a3b keeps old llama.cpp clients working
@@ -60,7 +66,7 @@ max_batched_tokens = 2048
 # and max_batched_tokens = 1024. Both are estimates until checked on a real 16 GB card: after a few requests the
 # bank must still show active slots (modelhearth logs model --activity warns if it's 0; then lower active by 8).
 vision = false
-vllm_args = [
+args = [
   "--trust-remote-code",
   # Qwen4's thinking and tool calls
   "--reasoning-parser", "qwen4", "--enable-auto-tool-choice", "--tool-call-parser", "qwen4",

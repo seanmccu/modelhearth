@@ -382,7 +382,7 @@ class Stack:
     def _no_model(self) -> str | None:
         """Why this stack runs without a local model, or None when it runs one: a cloud-only model list, or a Mac
         (it needs an NVIDIA GPU, which a Mac doesn't have)."""
-        if self._settings.litellm.local_model is None:
+        if self._settings.local_model is None:
             return (f"there is no local model in the model list ({self._settings.litellm.models_file}), so this "
                     f"stack runs without one")
         if self._docker.platform == "darwin":

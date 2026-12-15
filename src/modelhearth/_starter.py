@@ -14,7 +14,7 @@ from ._models import MODELS_NAME
 STARTER_MODELS = """\
 # Your model list, written by modelhearth setup --models cloud. The default one, defaults/models.toml in the modelhearth
 # package, describes each field.
-# Cloud models only: there is no vllm = true model, so modelhearth leaves vLLM and the GPU out.
+# Cloud models only: there is no model with an engine, so modelhearth leaves the GPU out.
 # Add a model here, then name it in a client key's models in config.toml ([litellm.keys.<name>]) and run:
 # modelhearth restart litellm
 

@@ -41,7 +41,7 @@ def loopback(host_port: int, container_port: int) -> list[str]:
 
 def litellm_config(settings: Settings) -> str:
     """LiteLLM's config, made from the model list (models.toml)."""
-    return _models.litellm_config(settings.litellm.models)
+    return _models.litellm_config(settings.offered)
 
 
 def _literal(text: str) -> str:

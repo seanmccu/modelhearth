@@ -12,8 +12,8 @@ Paths below are from this folder, the top of the repo; docs and messages name fi
 - Any change to the local setup that a fresh PC would need must land in the repo in the same change: what a computer
   needs (WSL, `.wslconfig`, Docker, the NVIDIA toolkit, the volumes) in `modelhearth setup` (`src/modelhearth/_setup.py`,
   and `src/modelhearth/payload/host-setup.sh` for what runs as root), container and process flags in the package
-  (`src/modelhearth/_compose.py`, `src/modelhearth/_vllm.py`, `src/modelhearth/_openwebui.py`), the local model's own vLLM
-  flags in its `vllm_args` in `src/modelhearth/defaults/models.toml`, settings in `src/modelhearth/defaults/config.toml`.
+  (`src/modelhearth/_compose.py`, `src/modelhearth/_vllm.py`, `src/modelhearth/_openwebui.py`), a local model's engine and
+  its own flags in its entry in `src/modelhearth/defaults/models.toml`, settings in `src/modelhearth/defaults/config.toml`.
   A manual fix on the machine that isn't captured here is lost on the next PC.
 - `setup` and `start` are idempotent: safe to re-run after a failure, with checks before installs. Keep them that
   way.

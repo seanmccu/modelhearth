@@ -96,11 +96,14 @@ def pin_problems(cfg: dict[str, object], models: list[dict[str, object]]) -> lis
         value = cfg.get(key, "")
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             problems.append(f"{CONFIG_FILE}: {key} should be an exact pin matching {pattern}, got '{value}'")
-    # The local model's commit on Hugging Face; it refuses short ones
+    # A local model's commit on Hugging Face; it refuses short ones
     for model in models:
-        if model.get("vllm") and not re.fullmatch(r"[0-9a-f]{40}", str(model.get("revision", ""))):
+        if model.get("engine") and not re.fullmatch(r"[0-9a-f]{40}", str(model.get("revision", ""))):
             problems.append(f"{MODELS_FILE}: {model.get('name')}'s revision should be a full commit hash, got "
                             f"'{model.get('revision', '')}'")
+        if "image" in model and not re.search(r"@sha256:[0-9a-f]{64}$", str(model["image"])):
+            problems.append(f"{MODELS_FILE}: {model.get('name')}'s image is not pinned by digest (repo@sha256:...): "
+                            f"{model['image']}")
     return problems
 
 
