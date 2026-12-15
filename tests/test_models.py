@@ -69,7 +69,7 @@ def test_several_local_models_and_the_one_in_use(tmp_path: Path, monkeypatch: py
     # LiteLLM offers the one that runs, not the other
     assert [m.name for m in first.offered] == ["local/default", "local/qwen4-35b-a3b", "cloud/glm-5.3"]
     engine = engine_for(first)
-    assert engine is not None and engine.image.pinned == image
+    assert engine is not None and engine.image == image
     assert engine.image_setting == "local/qwen4-35b-a3b's image in the model list"
 
     mine.write_text('[model]\nuse = "local/x"\n', encoding="utf-8")
@@ -77,7 +77,7 @@ def test_several_local_models_and_the_one_in_use(tmp_path: Path, monkeypatch: py
     assert [m.name for m in other.offered] == ["local/default", "local/x", "cloud/glm-5.3"]
     engine = engine_for(other)
     assert engine is not None and engine.served_name == "x"
-    assert (engine.image, engine.image_setting) == (other.vllm.image, "vllm.image")
+    assert (engine.image, engine.image_setting) == (other.vllm.image.pinned, "vllm.image")
 
     monkeypatch.setenv("MODELHEARTH_MODEL_USE", "cloud/glm-5.3")
     with pytest.raises(SettingsError, match="MODELHEARTH_MODEL_USE is cloud/glm-5.3, which isn't a local model in"):
@@ -170,7 +170,7 @@ def test_a_list_without_the_local_model_is_cloud_only(tmp_path: Path) -> None:
     (LOCAL_X + "args = [1]\n", "args must list"),
     (LOCAL_X + 'vllm_args = ["--x"]\n', "vllm_args is called args now"),
     (LOCAL_X.replace('engine = "vllm"', "vllm = true"), 'engine = "vllm" replaces vllm = true'),
-    (LOCAL_X.replace('"vllm"', '"llama.cpp"'), "engine must be engine = \"vllm\", not 'llama.cpp'"),
+    (LOCAL_X.replace('"vllm"', '"llama.cpp"'), "engine = \"basalt\", not 'llama.cpp'"),
     (LOCAL_X + 'image = "vllm/vllm-openai:latest"\n', "image must be the engine's image with its digest"),
     (LOCAL_X + "expert_cache = true\n", "expert_cache must be a table with active, slots and host_rows"),
     (LOCAL_X + "[model.expert_cache]\nactive = 8\n", "slots must be a whole number above 0"),

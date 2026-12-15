@@ -16,7 +16,7 @@ From a checkout, everything runs **in place**: `modelhearth` (`uv run modelheart
 checkout: see [Python package](#python-package)). `src/modelhearth/defaults/config.toml` holds the defaults and
 the pins; your own values go in your `config.toml` (`%USERPROFILE%\.modelhearth\config.toml`), read on top (see
 [Your settings](#your-settings)). The model, the expert-cache extension, vLLM's compile
-cache, LiteLLM's database and Open WebUI's data are Docker volumes of the compose project `modelhearth` (in WSL's
+cache, Basalt's home folder, LiteLLM's database and Open WebUI's data are Docker volumes of the compose project `modelhearth` (in WSL's
 Docker, on its own disk). LiteLLM's secrets and client keys, Open WebUI's secret key, benchmark reports and vLLM's
 optional API key are in `modelhearth`'s home folder on Windows (`~\.modelhearth`). `modelhearth setup` is
 idempotent: it checks each piece and only changes what's missing, so you can re-run it at any point.
@@ -34,9 +34,9 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 | Extension and model in their volumes | `modelhearth setup` | `vllm.extension.commit`, the local model's `revision` |
 | vLLM image | `vllm.image` (from tag `vllm.image_tag`) | sha256 digest |
 | Extension | `vllm.extension.repo`, `vllm.extension.commit` | git commit |
-| Basalt's image, built on this computer (nothing runs it yet) | `src/modelhearth/payload/basalt.Dockerfile`, built by `src/modelhearth/_basalt_image.py` | `[basalt]`: the release's version and sha256, the CUDA and uv images (sha256 digests), Python's version; the server's Python packages by sha256 in the Dockerfile |
-| Model | the local model's `repo` and `revision` in the model list | Hugging Face revision |
-| vLLM launch flags | the local model's entry in the model list, made into vLLM's command in `src/modelhearth/_vllm.py` (`args`), in the compose service `model` (`_compose.py`) | |
+| Basalt's image, built on this computer | `src/modelhearth/payload/basalt.Dockerfile`, built by `src/modelhearth/_basalt_image.py` | `[basalt]`: the release's version and sha256, the CUDA and uv images (sha256 digests), Python's version; the server's Python packages by sha256 in the Dockerfile |
+| Model | the local model's `repo` and `revision` in the model list, and for Basalt its `file` | Hugging Face revision, and the file's `sha256` |
+| The engine's launch flags | the local model's entry in the model list, made into the engine's command in `src/modelhearth/_vllm.py` or `_basalt.py` (`args`), in the compose service `model` (`_compose.py`) | |
 | Open WebUI container, web search and Native function calling defaults | `src/modelhearth/_openwebui.py`, its compose service in `_compose.py` | `openwebui.image` (from tag `openwebui.image_tag`, sha256 digest), `openwebui.function_calling` |
 | Tailscale shares (LiteLLM `/v1`; optional Open WebUI) | `modelhearth share` (`src/modelhearth/_tailnet.py`) | `[tailnet]` ports |
 | LiteLLM gateway + Postgres | `modelhearth` (`src/modelhearth/`: `_compose.py`, `_litellm.py`, `_models.py`) | `litellm.image`, `postgres.image` (sha256 digests), `cosign.checksums_sha256` |
@@ -181,10 +181,11 @@ shows the local model as "not this stack's container".
 ```
 
 The `done` line uses vLLM's per-request timings, so its prefill and decode speeds are exact for
-that request. Prefill counts only tokens actually computed, not prefix-cache hits.
+that request. Prefill counts only tokens actually computed, not prefix-cache hits. On Basalt the view comes from its log:
+the same `generating` and `done` lines, with the share of drafted tokens it accepted.
 
 Changing a setting takes effect on the next start after a stop, or right away with `modelhearth restart
-model` (or `litellm`, `openwebui`). A new model (`repo`, `revision`, `folder`) or `vllm.extension.commit` needs `modelhearth setup`
+model` (or `litellm`, `openwebui`). A new model (`repo`, `revision`, `folder`, `file`) or `vllm.extension.commit` needs `modelhearth setup`
 first, which downloads it. `modelhearth start` leaves a vLLM that is already running alone.
 
 Clients on the tailnet use **`http://<pc>.<tailnet>.ts.net:4000/v1`** (LiteLLM, model `local/qwen4-35b-a3b`, their
@@ -365,8 +366,36 @@ Clients that name `local/default` go on working across a switch; a client that n
 another runs. So give a client's key `local/default` in its `models`, and that name in the client's own settings. The
 defaults do that for Open WebUI's key.
 
+<a id="basalt"></a>**Basalt** is the other engine a local model can run on: `engine = "basalt"` in its entry.
+[Basalt](https://github.com/jesdga95/basalt) is one program with hand-made kernels for NVIDIA Blackwell cards (RTX 50
+series, driver 580 or newer). It runs only the models it has kernels for, from model files of its own (`.basalt`):
+[its list](https://github.com/jesdga95/basalt/blob/v0.7.3/docs/models/index.md) has Qwen4 35B-A3B, Qwen3.8 27B, Gemma 4
+and others, with their files on Hugging Face. An entry for one:
+
+```
+[[model]]
+name = "local/qwen4-35b-a3b-basalt"
+title = "Qwen4 35B-A3B (Basalt)"
+engine = "basalt"
+repo = "jesdga/Qwen4-35B-A3B-Basalt"
+revision = "fde27ca96fb02865c677d689a453ae23e826ddfb"
+file = "Qwen4-35B-A3B-NVFP4.basalt"
+sha256 = "09bc931b1a7b8e2544fcc2b9d8c567f72e778fd4b4cbad0d7c21f7a74e3d07c0"
+served_names = ["qwen4"]
+context = 131072
+output = 32768
+kv = "nvfp4"
+max_running = 4
+```
+
+`modelhearth setup` (or `use`) builds Basalt's image, reads the start of the model's file over the network and stops if
+this Basalt can't run the model, before it downloads the rest. A download that stopped goes on where it was, and the
+whole file's sha256 is checked. Keep the model on an SSD: Basalt reads part of it while it answers. Its API is like
+vLLM's, reached the same way and no further: on this PC's loopback, and by LiteLLM and Open WebUI on the project's
+network. It refuses requests for any other host name.
+
 <a id="cloud-only"></a>**Cloud only:** a model list with no model that has an `engine` has no local model.
-`modelhearth setup --models cloud` writes such a list for you (above). `modelhearth setup` then skips the GPU check, the NVIDIA tools, the vLLM image and the model download, on any
+`modelhearth setup --models cloud` writes such a list for you (above). `modelhearth setup` then skips the GPU check, the NVIDIA tools, the engine's image and the model download, on any
 computer, and `modelhearth start`, `test` and `status` leave the local model out without `--skip model` (`status` shows it as
 `off`; `stop` still stops a model server left from before). A Mac leaves vLLM out the same way, whatever its model list
 says. Each client key's `models` in your `config.toml` has to name
@@ -523,7 +552,7 @@ existing logins stay valid. It contains private data: keep it out of git.
 - **Open WebUI's first-run admin account** on a brand-new install with no backup to restore. Its
   web search and function calling defaults are captured (see
   [Web search](#web-search-native-function-calling)); anything else set per model is not.
-- **vLLM's API key:** off by default (vLLM listens on this PC's loopback only, and the tailnet reaches it
+- **The local model server's API key:** off by default (it listens on this PC's loopback only, and the tailnet reaches it
   through LiteLLM's keys). To require one, put a random string in `~\.modelhearth\model\api_key`,
   then `modelhearth restart model` and `modelhearth restart litellm` (LiteLLM sends it). It stays out of the repo on
   purpose.
@@ -548,7 +577,8 @@ since it's a pin.
 | `vision` | `false` (default here) passes `--language-model-only`: text only, frees ~850 MiB to pay for the 2048 chunks. If you need image input: `vision = true` with `max_batched_tokens = 1024`. |
 | `served_names` | Model IDs clients may ask vLLM for: the first is the one LiteLLM uses, the rest are aliases. After changing the first, also `modelhearth restart litellm`. |
 | `image` | The engine's image for this model only, with its digest (`repo/name@sha256:...`), for a model that needs another version than the one `config.toml` pins. |
-| `args` | Its other vLLM flags. The default's: Qwen4's reasoning and tool parsers, the NVFP4 KV cache, 20 GB of experts offloaded to RAM, one speculative token, two requests at once. |
+| `args` | Its engine's other flags. The default's: Qwen4's reasoning and tool parsers, the NVFP4 KV cache, 20 GB of experts offloaded to RAM, one speculative token, two requests at once. |
+| `kv`, `max_running` | Basalt only: the KV cache's format (`int8` or the smaller `nvfp4`), and how many requests run at once. They share one KV pool, which always holds one conversation of the whole `context`. |
 | `[model.expert_cache]` | Runs the vllm-expert-cache extension (`[vllm.extension]` in the defaults), for the mixture-of-experts models it supports. Without it, the extension, its volume and `modelhearth setup`'s pinned-memory probe stay out. |
 | its `active` | Expert bank slots per layer. 56 (default here) pays for 128k context; 64 leaves room for a monitor on the card; 72 is the guide's default. Each 8 slots costs ~0.53 GiB. |
 | its `slots` | Slots reserved, so the bank can grow live with `ec_resize` (default 96). |
@@ -637,7 +667,7 @@ Each PR's description says how to apply it:
 | `[openwebui] image_tag`, `image` | `uv run modelhearth backup` first, then `uv run modelhearth restart openwebui` |
 | `[vllm] image`, `[vllm.extension] commit` | `uv run modelhearth setup` (pulls the image, puts the extension in its volume), then `uv run modelhearth restart model` |
 | the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |
-| `[basalt.base]`, `[basalt.uv]` | nothing yet: no command builds Basalt's image so far |
+| `[basalt.base]`, `[basalt.uv]` | with a model on Basalt in use: `uv run modelhearth setup` (builds the new image), then `uv run modelhearth restart model` |
 | CI actions | nothing: CI on the PR is the test |
 
 Then run `modelhearth test` and merge. CI has already checked the PR: a bad pin or a moved `# renovate:` comment fails
@@ -656,6 +686,9 @@ checksum can't be built. To move to another release, at least 14 days old:
    that changed, put in the new version and the sha256 of its wheel for Python 3.12 on x86-64 Linux, from its files on
    PyPI. The build stops on a package or version that isn't there, or a wheel that doesn't match. Another Python
    (`[basalt.python]`) needs its own wheels' hashes, and a `[basalt.uv]` new enough to know that version.
+3. Compare the release's list of models and the version of its model files (`tools/model_file.py`) with `ARCHITECTURES`
+   and `PACK_VERSION` in `src/modelhearth/_basalt.py`, and its `serve --help` with the flags there.
+4. `uv run modelhearth setup` builds the image, then `uv run modelhearth restart model` and `uv run modelhearth test`.
 
 Old images stay on disk until you delete them (`docker image ls modelhearth-basalt`, then `docker image rm`). They share
 the CUDA layers, so each one after the first takes about 0.45 GB.
@@ -716,6 +749,7 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   _server.py                       the local model's container: start, wait, status, test, activity, for any engine
   _bench.py                        the benchmarks
   _project.py                      the compose project's names: its services, volumes and the model's address
+  _basalt.py                       the Basalt engine: its flags, setup, startup milestones, activity view
   _basalt_image.py                 builds the image Basalt runs in, from payload/basalt.Dockerfile and the [basalt] pins
   _openwebui.py                    Open WebUI's environment, and the scripts its image runs (backup, restore, migration)
   _litellm.py, _pin.py, _tailnet.py  LiteLLM's secrets, keys and smoke test; pinning and cosign; the tailnet shares
@@ -723,6 +757,7 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
                                    filters, and OpenCode's entries
   payload/host-setup.sh            what setup installs as root on Linux or in WSL (Docker Engine, the NVIDIA toolkit)
   payload/basalt.Dockerfile        the image Basalt runs in: its release and Python on NVIDIA's CUDA runtime, all pinned
+  payload/basalt_pack.py           checks and downloads a Basalt model file into its volume, run by setup in the image
   payload/ec_probe.py              WSL2 pinned-memory go/no-go (no downloads), run by setup
 tests/                             its pytest tests (settings/: a user's config.toml and models.toml for them)
 ci/render_compose.py               renders the compose file from the defaults for CI

@@ -104,7 +104,7 @@ class SetupWorld(World):
             return self._done(a, self.model_size + "\n")
         return None
 
-    def interactive(self, args: Sequence[str]) -> int:
+    def interactive(self, args: Sequence[str], *, input: str | None = None) -> int:
         a = tuple(args)
         self.calls.append(a)
         inner = a[4:] if a[:4] == WSL else a

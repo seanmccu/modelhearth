@@ -19,7 +19,7 @@ from ._http import Http
 from ._models import GatewayModel
 from ._report import Report
 from ._runner import Runner
-from ._settings import ImageRef, Settings
+from ._settings import Settings
 
 
 class Client:
@@ -114,14 +114,14 @@ class Engine(ABC):
 
     @property
     @abstractmethod
-    def pinned_image(self) -> ImageRef:
-        """The image the defaults pin for this engine."""
+    def pinned_image(self) -> str:
+        """The image the defaults pin for this engine: repo@sha256:..., or the tag of one modelhearth builds, which
+        names its pins."""
 
     @property
-    def image(self) -> ImageRef:
+    def image(self) -> str:
         """The container image it runs in: the model's own, when its entry names one."""
-        repo, _, digest = self.model.image.partition("@")
-        return ImageRef(repo, "", digest) if digest else self.pinned_image
+        return self.model.image or self.pinned_image
 
     @property
     def image_setting(self) -> str:

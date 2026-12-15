@@ -101,6 +101,9 @@ def pin_problems(cfg: dict[str, object], models: list[dict[str, object]]) -> lis
         if model.get("engine") and not re.fullmatch(r"[0-9a-f]{40}", str(model.get("revision", ""))):
             problems.append(f"{MODELS_FILE}: {model.get('name')}'s revision should be a full commit hash, got "
                             f"'{model.get('revision', '')}'")
+        if model.get("engine") == "basalt" and not re.fullmatch(r"[0-9a-f]{64}", str(model.get("sha256", ""))):
+            problems.append(f"{MODELS_FILE}: {model.get('name')}'s sha256 should be its file's, 64 hex digits, got "
+                            f"'{model.get('sha256', '')}'")
         if "image" in model and not re.search(r"@sha256:[0-9a-f]{64}$", str(model["image"])):
             problems.append(f"{MODELS_FILE}: {model.get('name')}'s image is not pinned by digest (repo@sha256:...): "
                             f"{model['image']}")

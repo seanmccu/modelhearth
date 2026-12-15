@@ -18,8 +18,9 @@ DB_VOLUME = "litellm-db"         # LiteLLM's keys and spend (Postgres)
 MODEL_VOLUME = "models"          # the local models' files, each in its folder
 EXT_VOLUME = "vllm-ext"          # the expert-cache extension, a git checkout of vllm.extension.commit
 CACHE_VOLUME = "vllm-cache"      # vLLM's compile cache (makes every boot after the first faster)
+BASALT_VOLUME = "basalt"         # Basalt's home folder: its engine log, and what it keeps between starts
 OWUI_VOLUME = "openwebui"        # Open WebUI's accounts, chats and settings (its webui.db) and uploads
-VOLUMES = (DB_VOLUME, MODEL_VOLUME, EXT_VOLUME, CACHE_VOLUME, OWUI_VOLUME)
+VOLUMES = (DB_VOLUME, MODEL_VOLUME, EXT_VOLUME, CACHE_VOLUME, BASALT_VOLUME, OWUI_VOLUME)
 
 
 def volume(name: str) -> str:

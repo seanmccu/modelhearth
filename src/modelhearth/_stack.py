@@ -26,7 +26,7 @@ from ._paths import home_dir
 from ._report import OnLine, Report
 from ._runner import Runner, SubprocessRunner
 from ._server import ModelServer, remove_old_container
-from ._settings import APP_NAME, HOME_ENV_VAR, ImageRef, Part, Settings
+from ._settings import APP_NAME, HOME_ENV_VAR, Part, Settings
 from ._types import BenchResult, PartState, PartStatus, PinResult, Share
 
 OWUI_LIMIT = 5 * 60                         # seconds Open WebUI may take (it migrates its database on start)
@@ -240,7 +240,8 @@ class Stack:
             r.bad(f"the gateway isn't answering on {self.gateway_url} (modelhearth start)")
             return
         try:
-            self._check_digest(self._litellm_compose(), "litellm", self._settings.litellm.image, "litellm.image", r)
+            self._check_digest(self._litellm_compose(), "litellm", self._settings.litellm.image.pinned,
+                               "litellm.image", r)
         except ModelhearthError as e:
             r.bad(str(e))
         _litellm.smoke_test(self._settings, self._http, self.gateway_url, self._secrets, secrets,
@@ -387,7 +388,7 @@ class Stack:
 
         say(f"=== modelhearth benchmark {datetime.now():%Y-%m-%d %H:%M:%S}")
         say(f"model={engine.model.name} engine={engine.name} context={engine.model.context} {engine.bench_settings()} "
-            f"(config) image={engine.image.digest.removeprefix('sha256:')}")
+            f"(config) image={engine.image.rpartition('sha256:')[2]}")
         gpu = self._docker.gpu_query("name,driver_version,memory.used,memory.total")
         say(", ".join(gpu) if gpu else "GPU: nvidia-smi didn't answer")
         say("note: other clients (Open WebUI, tailnet users, agents) skew results; pause them first")
@@ -526,18 +527,18 @@ class Stack:
                 r.say(f"  {line}")
             return False
         r.good(f"ready on {self.gateway_url}")
-        self._check_digest(compose, "litellm", self._settings.litellm.image, "litellm.image", r)
+        self._check_digest(compose, "litellm", self._settings.litellm.image.pinned, "litellm.image", r)
         return True
 
-    def _check_digest(self, compose: Compose, service: str, ref: ImageRef, setting: str, r: Report) -> None:
-        """The running container must use exactly the pinned digest."""
+    def _check_digest(self, compose: Compose, service: str, pinned: str, setting: str, r: Report) -> None:
+        """The running container must use exactly the pinned image: that digest, or the tag of one built here."""
         c = compose.container(service)
         container = self._docker.inspect("container", c.id) if c else None
         image = self._docker.inspect("image", str(container.get("Image", ""))) if container else None
         if image is None:
             r.bad(f"no {service} container")
-        elif ref.pinned in (image.get("RepoDigests") or []):
-            r.good(f"running the pinned image {ref.digest}")
+        elif pinned in [*(image.get("RepoDigests") or []), *(image.get("RepoTags") or [])]:
+            r.good(f"running the pinned image {pinned.rpartition('@')[2]}")
         else:
             r.bad(f"the running {service} image doesn't match {setting} in the defaults "
                   f"(modelhearth restart {service})")
@@ -664,7 +665,7 @@ class Stack:
                 return
             self._sleep(3)
         r.good(f"ready on {url}")
-        self._check_digest(compose, "openwebui", self._settings.openwebui.image, "openwebui.image", r)
+        self._check_digest(compose, "openwebui", self._settings.openwebui.image.pinned, "openwebui.image", r)
 
     def _test_openwebui(self, r: Report) -> None:
         url = self._owui_url
@@ -675,7 +676,7 @@ class Stack:
         r.good("Open WebUI health")
         compose = self._compose()
         try:
-            self._check_digest(compose, "openwebui", self._settings.openwebui.image, "openwebui.image", r)
+            self._check_digest(compose, "openwebui", self._settings.openwebui.image.pinned, "openwebui.image", r)
         except ModelhearthError as e:
             r.bad(str(e))
         c = compose.container("openwebui")

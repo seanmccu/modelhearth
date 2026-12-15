@@ -24,7 +24,7 @@ from ._http import Http
 from ._litellm import write_private
 from ._models import ExpertCache, GatewayModel, VllmModel
 from ._report import Report
-from ._settings import ImageRef, Settings
+from ._settings import Settings
 
 _PREFIX = re.compile(r"^\([^)]*\) |^(INFO|WARNING|ERROR|DEBUG) [\d-]+ [\d:]+ \[[^\]]*\] ")
 _ACCESS = re.compile(r'"(GET|POST) (\S+) HTTP/[\d.]+" (\d{3})')
@@ -386,11 +386,11 @@ class VllmEngine(Engine):
         self._vm = served(settings)[1]
 
     @property
-    def pinned_image(self) -> ImageRef:
-        return self.settings.vllm.image
+    def pinned_image(self) -> str:
+        return self.settings.vllm.image.pinned
 
     def service(self, api_key: str | None) -> dict[str, Any]:
-        return {"image": self.image.pinned,
+        return {"image": self.image,
                 "environment": environment(self.settings),
                 "volumes": ([f"{_project.EXT_VOLUME}:/ext:ro"] if self._vm.expert_cache else [])
                 + [f"{_project.MODEL_VOLUME}:/models:ro", f"{_project.CACHE_VOLUME}:/root/.cache"],
@@ -423,7 +423,7 @@ class VllmEngine(Engine):
                    and docker.inspect("volume", name) is None]
         if missing:
             raise ModelhearthError(f"no volume {', '.join(missing)} yet: {fill}")
-        head, model_ok = volume_state(docker, self.settings, self.image.pinned)
+        head, model_ok = volume_state(docker, self.settings, self.image)
         if not model_ok:
             raise ModelhearthError(f"the model {self._vm.folder} isn't in the volume {model_volume}: {fill}")
         if ext and head != commit:
@@ -432,7 +432,7 @@ class VllmEngine(Engine):
                                    "volume)")
 
     def setup_image(self, place: Place, r: Report) -> bool:
-        docker, image = place.docker, self.image.pinned
+        docker, image = place.docker, self.image
         r.section("The GPU in containers (pulls the vLLM image, ~20 GB the first time)")
         if docker.inspect("image", image) is None and docker.interactive(["pull", image]) != 0:
             r.bad(f"couldn't pull {image}")
@@ -486,7 +486,7 @@ class VllmEngine(Engine):
     def _extension(self, place: Place, r: Report) -> None:
         ext = self.settings.vllm.extension
         r.section(f"vllm-expert-cache @ {ext.commit[:12]}")
-        head, _ = volume_state(place.docker, self.settings, self.image.pinned)
+        head, _ = volume_state(place.docker, self.settings, self.image)
         if head == ext.commit:
             r.good(f"in the volume {_project.volume(_project.EXT_VOLUME)}")
             return
@@ -498,7 +498,7 @@ class VllmEngine(Engine):
             volume = place.docker.create_volume(_project.PROJECT, _project.EXT_VOLUME)
             copy = "find /to -mindepth 1 -delete && cp -a /from/. /to/"
             place.docker.run(["run", "--rm", "-v", f"{mount}:/from:ro", "-v", f"{volume}:/to", "--entrypoint", "sh",
-                              self.image.pinned, "-c", copy], timeout=600)
+                              self.image, "-c", copy], timeout=600)
         finally:
             cleanup()
         r.good(f"checked out and copied into the volume {volume} (a running vLLM keeps its code until modelhearth "
@@ -541,13 +541,13 @@ class VllmEngine(Engine):
         done_file = place.data_dir / "vllm" / "revisions" / m.folder
         # Where it was when there was one model: a revision is a commit, so it can only be this model's
         before = place.data_dir / "vllm" / "model-revision"
-        _, have = volume_state(place.docker, self.settings, self.image.pinned)
+        _, have = volume_state(place.docker, self.settings, self.image)
         if have and any(f.is_file() and f.read_text(encoding="utf-8").strip() == m.revision
                         for f in (done_file, before)):
             r.good(f"in the volume {_project.volume(_project.MODEL_VOLUME)}")
             return
         volume = place.docker.create_volume(_project.PROJECT, _project.MODEL_VOLUME)
-        image = self.image.pinned
+        image = self.image
         download = (f"from huggingface_hub import snapshot_download; snapshot_download('{m.repo}', "
                     f"revision='{m.revision}', local_dir='/models/{m.folder}')")
         # With the terminal attached, so its progress bars show

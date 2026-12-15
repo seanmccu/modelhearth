@@ -40,6 +40,7 @@ class World:
         self.created: set[str] = set()       # compose services with a container
         self.volumes: set[str] = set()
         self.image_digests = [PINNED, VLLM_PINNED, OWUI_PINNED]
+        self.image_tags: list[str] = []     # of an image built here
         self.ready = True
         self.keys: dict[str, list[str]] = {}  # key -> models LiteLLM has for it
         self.made = 0
@@ -93,7 +94,7 @@ class World:
         assert args[0] == "docker", args
         return self._docker(args[1:], args)
 
-    def interactive(self, args: Sequence[str]) -> int:
+    def interactive(self, args: Sequence[str], *, input: str | None = None) -> int:
         self.calls.append(tuple(args))
         return 0
 
@@ -147,7 +148,8 @@ class World:
                 "Running": service in self.running, "StartedAt": self.started_at},
                 "Config": {"Labels": self.labels if service == "model" else {}}}]))
         if d[:2] == ("image", "inspect"):
-            return self._done(args, json.dumps([{"RepoDigests": self.image_digests}]))
+            return self._done(args, json.dumps([{"RepoDigests": self.image_digests,
+                                                "RepoTags": self.image_tags}]))
         if d[:2] == ("volume", "inspect"):
             return self._done(args, json.dumps([{"Name": d[2]}])) if d[2] in self.volumes else self._done(args, code=1)
         if d[:2] == ("volume", "create"):
