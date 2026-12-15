@@ -79,6 +79,17 @@ class VllmSettings:
 
 
 @dataclass(frozen=True)
+class BasaltSettings:
+    """What Basalt's image is built from (_basalt_image.py): pins only."""
+
+    version: str
+    release_sha256: str     # of the release's basalt-v<version>-linux-x64.tar.gz
+    base: ImageRef          # what the image is built on: CUDA's runtime libraries
+    uv: ImageRef            # installs Python and the server's packages during the build
+    python_version: str
+
+
+@dataclass(frozen=True)
 class CosignPin:
     version: str
     checksums_sha256: str   # of the release's cosign_checksums.txt, which covers every system's binary; "" until pinned
@@ -146,6 +157,7 @@ class Settings:
     openwebui: OpenWebUISettings
     tailnet: TailnetSettings
     docker: DockerSettings
+    basalt: BasaltSettings            # what Basalt's image is built from
     config: Path | None = None        # the user's config.toml read on top of the defaults, if any
 
 
@@ -162,6 +174,17 @@ def _vllm(v: _config.Values) -> VllmSettings:
         extension=ExtensionRef(v.text("vllm.extension.repo"),
                                v.match("vllm.extension.commit", r"[0-9a-f]{40}", "a full commit hash")),
         vram=VramGuard(v.integer("vllm.start_max_used_mib"), v.integer("vllm.start_wait_minutes")),
+    )
+
+
+def _basalt(v: _config.Values) -> BasaltSettings:
+    exact = r"\d+\.\d+\.\d+"
+    return BasaltSettings(
+        version=v.match("basalt.version", exact, "an exact version, like 0.7.3"),
+        release_sha256=v.match("basalt.release_sha256", r"[0-9a-f]{64}", "the release archive's sha256"),
+        base=_image(v, "basalt.base.image", "", v.text("basalt.base.image_tag"), "see README, Updates"),
+        uv=_image(v, "basalt.uv.image", "", v.text("basalt.uv.image_tag"), "see README, Updates"),
+        python_version=v.match("basalt.python.version", exact, "an exact version, like 3.12.16"),
     )
 
 
@@ -252,6 +275,7 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
             wsl_memory=v.match("wsl.memory", r"\d+[KMGT]?B", "like 48GB", required=False) or None,
             wsl_swap=v.match("wsl.swap", r"\d+[KMGT]?B", "like 16GB", required=False) or None,
         ),
+        basalt=_basalt(v),
     )
     ports = {"vllm.port": settings.vllm.port, "litellm.port": settings.litellm.port,
              "litellm.db_port": settings.litellm.db_port, "openwebui.port": settings.openwebui.port}
