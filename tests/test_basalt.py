@@ -223,6 +223,18 @@ def test_start_status_and_test(tmp_path: Path) -> None:
     assert "the running model image doesn't match [basalt] in the defaults" in "\n".join(lines(stack.test()))
 
 
+def test_a_name_moved_to_another_engine_is_noticed(tmp_path: Path) -> None:
+    """The running container has the same model name, from before the model list moved it to Basalt."""
+    world = BasaltWorld()
+    world.volumes.add("modelhearth_models")
+    stack = make(tmp_path / "data", world, settings(tmp_path / "mine"))
+    world.running.add("model")
+    world.created.add("model")
+    world.labels = {"modelhearth.model": f"{NAME} on vLLM"}
+    detail = {p.part.value: p for p in stack.status()}["model"].detail
+    assert detail == f"{NAME} on vLLM, not {NAME} on Basalt, the model in use (modelhearth restart model)"
+
+
 def test_start_says_what_setup_has_to_fetch(tmp_path: Path) -> None:
     s = settings(tmp_path / "mine")
     world = BasaltWorld()

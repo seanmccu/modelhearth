@@ -108,6 +108,12 @@ class Engine(ABC):
     # What runs
 
     @property
+    def runs(self) -> str:
+        """The model and its engine, like "local/qwen4-35b-a3b on Basalt": the container's label, and in messages.
+        The engine too, since a model list can move a name to another one."""
+        return f"{self.model.name} on {self.title}"
+
+    @property
     def served_name(self) -> str:
         """The name the engine knows the model by: the one LiteLLM asks it for."""
         return self.model.served_name

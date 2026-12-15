@@ -29,7 +29,8 @@
 #                         mixture-of-experts model it supports; leave it out to run without it
 #     and for Basalt only, which runs its own model files (.basalt) of the models on its list (README, "Basalt"):
 #     file, sha256        the model file in the repo, and its sha256 (the file's page on Hugging Face shows it)
-#     kv                  the KV cache's format (--kv): fp16 (Basalt's default), int8 or nvfp4, the smallest
+#     kv                  the KV cache's format (--kv; default: fp16). A smaller one leaves more of the card for the model;
+#                         each model's page in Basalt's docs has its own: int8 and nvfp4 for Qwen, fp8 for Gemma 4
 #     max_running         requests at once (--max-running, default 1); the rest wait. They share the context's KV pool
 #   Apply a change to these with modelhearth setup (a new repo, revision, folder or file downloads the model, a new
 #   expert cache its extension), then modelhearth restart model. A change to served_names or context also needs
@@ -44,13 +45,36 @@
 #   context = 1000000
 #   output = 32000
 
-# The local model. Tuned for a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+ of RAM, following Nick
-# Pape's onboarding guide for that card ("the guide" below):
-# https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md
-# On another card, start from the guide's "How to: change the suggested config".
+# The default local model, on Basalt. These settings are for a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+
+# of RAM; on a larger card more of the model's experts fit in VRAM by themselves.
 [[model]]
 name = "local/qwen4-35b-a3b"
 title = "Qwen4 35B-A3B"
+engine = "basalt"
+repo = "jesdga/Qwen4-35B-A3B-Basalt"
+revision = "fde27ca96fb02865c677d689a453ae23e826ddfb"
+file = "Qwen4-35B-A3B-NVFP4.basalt"
+sha256 = "09bc931b1a7b8e2544fcc2b9d8c567f72e778fd4b4cbad0d7c21f7a74e3d07c0"
+served_names = ["qwen4"]
+context = 131072
+output = 32768
+# The smallest KV format, so more experts stay on a 16 GB card, and the one this stack was measured with. Basalt
+# recommends int8 for this model: closer to full precision, for about 1.7 times the memory per token.
+kv = "nvfp4"
+# Up to four requests at once; more wait. They share one KV pool, which always holds one conversation of the whole
+# context.
+max_running = 4
+# Text only. vision = true reads images too: it takes room on the card only while it reads one.
+vision = false
+
+# The same model on vLLM: modelhearth use local/qwen4-35b-a3b-vllm switches to it. Slower here, but vLLM runs many more
+# models. Tuned for a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+ of RAM, following Nick Pape's
+# onboarding guide for that card ("the guide" below):
+# https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md
+# On another card, start from the guide's "How to: change the suggested config".
+[[model]]
+name = "local/qwen4-35b-a3b-vllm"
+title = "Qwen4 35B-A3B (vLLM)"
 engine = "vllm"
 repo = "local-inference-lab/Qwen4-35B-A3B-NVFP4"
 revision = "2dcbb0bfb2aa3144d979d588ed01c97732aa5bee"
