@@ -52,9 +52,9 @@ def _skip(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=PROG,
-        description="A local AI stack: vLLM on an NVIDIA GPU, LiteLLM as the gateway to local and cloud models, "
-                    "and Open WebUI, in Docker, shared on your tailnet.",
-        epilog="Parts: vllm, litellm (with its Postgres), openwebui.")
+        description="A local AI stack: a local model on an NVIDIA GPU, LiteLLM as the gateway to local and cloud "
+                    "models, and Open WebUI, in Docker, shared on your tailnet.",
+        epilog="Parts: model (the local model), litellm (with its Postgres), openwebui.")
     p.add_argument("--config", type=Path, metavar="FILE",
                    help=f"your config.toml, read on top of the defaults (default: {CONFIG_ENV_VAR}, else "
                         f"~/.{APP_NAME}/config.toml when there is one)")
@@ -81,8 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("part", choices=PARTS)
     c.add_argument("--follow", action="store_true", help="keep printing new lines")
     c.add_argument("--tail", type=int, default=200, help="lines from the end to start with (default: 200)")
-    c.add_argument("--activity", action="store_true", help="vllm: one line per request with its speed")
-    c = cmd("restart", "recreate one part, e.g. after changing LiteLLM's model list")
+    c.add_argument("--activity", action="store_true", help="model: one line per request with its speed")
+    c = cmd("restart", "recreate one part, e.g. after changing the model list")
     c.add_argument("part", choices=PARTS)
     c = cmd("key", "print a client's LiteLLM key (several names: one name=key line each)")
     c.add_argument("names", nargs="+", metavar="name", help="a client, as in [litellm.keys.<name>]")
@@ -102,7 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("images", nargs="*", metavar="IMAGE", help="vllm, litellm, postgres or openwebui "
                    "(default: all four)")
     c.add_argument("--dry-run", action="store_true", help="print the digests, don't write them")
-    c = cmd("bench", "benchmark the running vLLM")
+    c = cmd("bench", "benchmark the running local model")
     c.add_argument("kind", nargs="?", choices=["all", "decode", "prefill"], default="all")
     c = cmd("config", "print the settings this tool reads, checked")
     c.add_argument("--json", action="store_true", help="as JSON")
@@ -223,7 +223,7 @@ def _defaults(args: argparse.Namespace) -> Path:
 def _setup_settings(args: argparse.Namespace, out: TextIO) -> tuple[Settings, bool]:
     """setup's question: the local model, or cloud models only with a starter config.toml and
     models.toml. Asked only on a first setup (no config.toml of the user's found) in a terminal; --models answers it
-    ahead. On a Mac, which can't run the local model (vLLM needs an NVIDIA GPU), cloud is the answer without asking.
+    ahead. On a Mac, which can't run the local model (it needs an NVIDIA GPU), cloud is the answer without asking.
     Returns the settings to set up with, and whether to ask for OpenRouter's key."""
     choice = args.models
     if choice != "cloud":
@@ -231,7 +231,7 @@ def _setup_settings(args: argparse.Namespace, out: TextIO) -> tuple[Settings, bo
         if choice == "local" or settings.config is not None or not _interactive():
             return settings, False
         if _on_a_mac():
-            print("A Mac can't run the local model (vLLM needs an NVIDIA GPU): setting up cloud models only "
+            print("A Mac can't run the local model (it needs an NVIDIA GPU): setting up cloud models only "
                   "(through OpenRouter)", file=out)
             choice = "cloud"
         else:
@@ -369,7 +369,8 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
 
 def safe_stream(stream: TextIO) -> TextIO:
     """The stream, set to print a character its encoding lacks as ? instead of failing. Output that goes to a file or
-    a pipe on Windows is cp1252, and what a tool passes on from a program's log (vLLM's, say) can have others."""
+    a pipe on Windows is cp1252, and what a tool passes on from a program's log (the model server's, say) can have
+    others."""
     if isinstance(stream, io.TextIOWrapper) and stream.errors == "strict":
         stream.reconfigure(errors="replace")
     return stream

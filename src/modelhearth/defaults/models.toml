@@ -21,7 +21,7 @@
 #     [model.expert_cache]  runs the vllm-expert-cache extension ([vllm.extension] in config.toml) with this tuning, for a
 #                         mixture-of-experts model it supports; leave it out to run without it
 #   Apply a change to these with modelhearth setup (a new repo, revision or folder downloads the model, a new
-#   expert cache its extension), then modelhearth restart vllm. A change to served_names or context also needs
+#   expert cache its extension), then modelhearth restart model. A change to served_names or context also needs
 #   modelhearth restart litellm (LiteLLM's config is made from them).
 #
 # No cloud models by default: add the ones you want in a models.toml beside your config.toml, for example
@@ -58,7 +58,7 @@ output = 32768
 max_batched_tokens = 2048
 # Text only, which frees ~850 MiB of vision weights to pay for the 2048-token chunks. For images: vision = true
 # and max_batched_tokens = 1024. Both are estimates until checked on a real 16 GB card: after a few requests the
-# bank must still show active slots (modelhearth logs vllm --activity warns if it's 0; then lower active by 8).
+# bank must still show active slots (modelhearth logs model --activity warns if it's 0; then lower active by 8).
 vision = false
 vllm_args = [
   "--trust-remote-code",

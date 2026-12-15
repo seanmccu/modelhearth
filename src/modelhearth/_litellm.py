@@ -211,9 +211,9 @@ def _short(data: Any) -> str:
 
 
 def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, secrets_: Secrets,
-               vllm_up: bool, report: Report) -> None:
-    """Auth, each key's models, chat and a tool call through to vLLM, each cloud model, and a refusal per client
-    for a model it may not call."""
+               model_up: bool, report: Report) -> None:
+    """Auth, each key's models, chat and a tool call through to the local model, each cloud model, and a refusal per
+    client for a model it may not call."""
     keys: dict[str, str] = {}
     try:
         no_key = http.request("GET", f"{url}/v1/models", timeout=30).status
@@ -246,21 +246,21 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
     local = None if served is None else next(
         ((c, served.name) for c in settings.litellm.clients if c.name in keys and served.name in c.models), None)
     if served is None:
-        report.say("no local model in the model list (cloud-only), so no chat through to vLLM")
-    elif not vllm_up:
-        report.warn(f"vLLM isn't answering on :{settings.vllm.port}, so no chat through to it")
+        report.say("no local model in the model list (cloud-only), so no chat through to one")
+    elif not model_up:
+        report.warn(f"the local model isn't answering on :{settings.model.port}, so no chat through to it")
     elif local is None:
-        report.warn("no client key may call a local model, so no chat through to vLLM")
+        report.warn("no client key may call a local model, so no chat through to it")
     else:
         client, model = local
         status, data = _chat(http, url, keys[client.name], {
             "model": model, "max_tokens": 200, "messages": [{"role": "user", "content": CHAT_PROMPT}]})
         reply = _reply_text(data) if status == 200 else ""
         if reply:
-            report.good(f'chat through LiteLLM to vLLM: "{reply}"')
+            report.good(f'chat through LiteLLM to {model}: "{reply}"')
         else:
-            report.bad(f"chat through LiteLLM to vLLM failed: HTTP {status} {_short(data)}")
-        # Native function calling (Open WebUI's web search): tools must reach vLLM and come back as tool_calls
+            report.bad(f"chat through LiteLLM to {model} failed: HTTP {status} {_short(data)}")
+        # Native function calling (Open WebUI's web search): tools must reach the engine and come back as tool_calls
         status, data = _chat(http, url, keys[client.name], {
             "model": model, "max_tokens": 1500, "tool_choice": "auto",
             "messages": [{"role": "user", "content": "Search the web for the latest vLLM release."}],
@@ -270,7 +270,7 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
                                "required": ["query"]}}}]})
         try:
             call = data["choices"][0]["message"]["tool_calls"][0]["function"]
-            report.good(f"tool call through LiteLLM to vLLM: {call['name']} {str(call['arguments'])[:60]}")
+            report.good(f"tool call through LiteLLM to {model}: {call['name']} {str(call['arguments'])[:60]}")
         except (KeyError, IndexError, TypeError):
             report.bad(f"no tool call came back: HTTP {status} {_short(data)}")
 

@@ -21,7 +21,7 @@ output = 32768
 max_batched_tokens = 2048
 # Text only, which frees ~850 MiB of vision weights to pay for the 2048-token chunks. For images: vision = true
 # and max_batched_tokens = 1024. Both are estimates until checked on a real 16 GB card: after a few requests the
-# bank must still show active slots (modelhearth logs vllm --activity warns if it's 0; then lower active by 8).
+# bank must still show active slots (modelhearth logs model --activity warns if it's 0; then lower active by 8).
 vision = false
 vllm_args = [
   "--trust-remote-code",

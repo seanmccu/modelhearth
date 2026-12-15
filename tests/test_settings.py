@@ -22,7 +22,7 @@ def write(path: Path, text: str) -> Path:
 def test_reads_the_defaults_and_mine(config_values: dict[Key, Any]) -> None:
     s = load_settings(MINE)
     assert (s.defaults, s.config) == (DEFAULTS, MINE)
-    assert s.vllm.port == config_values[("vllm", "port")]
+    assert s.model.port == config_values[("model", "port")]
     assert s.vllm.image.pinned == config_values[("vllm", "image")]
     assert s.litellm.image.pinned == config_values[("litellm", "image")]
     assert s.litellm.image.tag == config_values[("litellm", "version")]
@@ -85,12 +85,24 @@ def test_a_setting_nothing_reads_is_a_problem(tmp_path: Path) -> None:
 
 
 def test_an_environment_variable_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    mine = write(tmp_path / "config.toml", '[vllm]\nport = 8001\n')
-    monkeypatch.setenv("MODELHEARTH_VLLM_PORT", "8002")
+    mine = write(tmp_path / "config.toml", '[model]\nport = 8001\n')
+    monkeypatch.setenv("MODELHEARTH_MODEL_PORT", "8002")
     monkeypatch.setenv("MODELHEARTH_WSL_MEMORY", "32GB")
     monkeypatch.setenv("MODELHEARTH_TAILNET_LITELLM_HTTP_PORT", "")
     s = load_settings(mine)
-    assert (s.vllm.port, s.docker.wsl_memory, s.tailnet.litellm_port) == (8002, "32GB", None)
+    assert (s.model.port, s.docker.wsl_memory, s.tailnet.litellm_port) == (8002, "32GB", None)
+
+
+def test_a_setting_with_another_name_now_says_which(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mine = write(tmp_path / "config.toml", "[vllm]\nport = 8001\nstart_wait_minutes = 5\n")
+    monkeypatch.setenv("MODELHEARTH_VLLM_START_MAX_USED_MIB", "1900")
+    with pytest.raises(SettingsError) as e:
+        load_settings(mine)
+    assert e.value.problems == [
+        f"{mine} sets vllm.port, which is called model.port now",
+        f"{mine} sets vllm.start_wait_minutes, which is called model.start_wait_minutes now",
+        "the environment variable MODELHEARTH_VLLM_START_MAX_USED_MIB is called "
+        "MODELHEARTH_MODEL_START_MAX_USED_MIB now"]
 
 
 def test_an_environment_variable_sets_a_client_key_s_models(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,13 +115,13 @@ def test_an_environment_variable_sets_a_client_key_s_models(monkeypatch: pytest.
 
 
 def test_an_environment_variable_that_names_no_setting_is_a_problem(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MODELHEARTH_VLLM_PROT", "8001")
+    monkeypatch.setenv("MODELHEARTH_MODEL_PROT", "8001")
     monkeypatch.setenv("MODELHEARTH_LITELLM_KEYS_NOBODY_MODELS", "local/qwen4-35b-a3b")   # no such client in the files
     with pytest.raises(SettingsError) as e:
         load_settings()
     assert e.value.problems == ["the environment variable MODELHEARTH_LITELLM_KEYS_NOBODY_MODELS isn't one of these "
                                 "settings",
-                                "the environment variable MODELHEARTH_VLLM_PROT isn't one of these settings"]
+                                "the environment variable MODELHEARTH_MODEL_PROT isn't one of these settings"]
 
 
 def test_a_pin_stays_in_the_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,13 +149,13 @@ def test_a_client_key_needs_a_budget_and_models(tmp_path: Path) -> None:
 
 def test_every_problem_at_once(config_values: dict[Key, Any]) -> None:
     values = {**config_values, ("litellm", "image"): "ghcr.io/berriai/litellm:main",
-              ("openwebui", "port"): config_values[("litellm", "port")], ("vllm", "port"): "none",
+              ("openwebui", "port"): config_values[("litellm", "port")], ("model", "port"): "none",
               ("docker", "mode"): "podman", ("wsl", "memory"): 48}
     del values[("litellm", "keys", "opencode", "budget")]
     with pytest.raises(SettingsError) as e:
         settings_from_values(values, DEFAULTS, MINE)
     text = "\n".join(e.value.problems)
-    for expected in ("vllm.port must be a whole number", "litellm.image: 'ghcr.io/berriai/litellm:main' is not",
+    for expected in ("model.port must be a whole number", "litellm.image: 'ghcr.io/berriai/litellm:main' is not",
                      "[litellm.keys.opencode] needs budget", "openwebui.port and litellm.port are both 4000",
                      "docker.mode must be one of auto, native, wsl", "wsl.memory: '48' is not like 48GB"):
         assert expected in text
@@ -163,7 +175,7 @@ def test_not_toml_is_a_problem(tmp_path: Path) -> None:
 
 
 def test_parts() -> None:
-    assert [p.value for p in Part] == ["vllm", "litellm", "openwebui"]
+    assert [p.value for p in Part] == ["model", "litellm", "openwebui"]
 
 
 def test_what_the_stack_makes_goes_in_its_home_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

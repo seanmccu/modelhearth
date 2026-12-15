@@ -1,29 +1,31 @@
-"""vLLM: its startup milestones, the live activity view, its test and the benchmarks (they replaced
-the PowerShell version's start-vllm.sh, monitor.py, bench.sh, ec_bench.py, ec_prefill.py and vllm.ps1).
+"""vLLM as an engine: its command line, startup milestones, live activity view and expert cache, and what setup puts
+in its volumes (they replaced the PowerShell version's start-vllm.sh, monitor.py, bench.sh and vllm.ps1).
 
-Everything here reads text (log lines, /metrics) or calls vLLM's HTTP API through the Http it is given; the Stack
-runs Docker and passes the results in.
+Everything here reads text (log lines, /metrics), calls vLLM's HTTP API through the Http it is given, or runs Docker
+through setup's Place.
 """
 
 from __future__ import annotations
 
 import json
-import random
 import re
-import time
+import shutil
+import tempfile
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from ._errors import ModelhearthError, NotRunning, SettingsError
+from . import _project
+from ._docker import Docker
+from ._engine import Client, Engine, Milestones, Place, Watch, gpu_in_container
+from ._errors import CommandFailed, ModelhearthError, NotRunning, SettingsError
 from ._http import Http
+from ._litellm import write_private
 from ._models import ExpertCache, GatewayModel, VllmModel
 from ._report import Report
-from ._settings import Settings
+from ._settings import ImageRef, Settings
 
-# Inside the container vLLM listens on 8000; vllm.port is where this computer reaches it
-CONTAINER_PORT = 8000
 _PREFIX = re.compile(r"^\([^)]*\) |^(INFO|WARNING|ERROR|DEBUG) [\d-]+ [\d:]+ \[[^\]]*\] ")
 _ACCESS = re.compile(r'"(GET|POST) (\S+) HTTP/[\d.]+" (\d{3})')
 
@@ -113,7 +115,7 @@ def launched(settings: Settings, api_key: str | None) -> str:
             f"names: {' '.join(vm.served_names)}, api key: {'on' if api_key else 'off'})")
 
 
-class Milestones:
+class VllmMilestones:
     """Turns vLLM's startup log into milestone lines and a current phase (start-vllm.sh's watcher)."""
 
     def __init__(self) -> None:
@@ -173,11 +175,6 @@ class Milestones:
         elif "Application startup complete" in line:
             say("API server up")
         return said
-
-
-def split_log(text: str) -> list[str]:
-    """docker logs output as lines, with progress bars' \\r updates as lines of their own."""
-    return [piece for line in text.splitlines() for piece in line.split("\r") if piece.strip()]
 
 
 def log_problems(lines: list[str]) -> list[str]:
@@ -290,19 +287,8 @@ class Activity:
         return out
 
 
-class Client:
-    """vLLM's HTTP API on this computer."""
-
-    def __init__(self, http: Http, port: int, api_key: str | None) -> None:
-        self.http = http
-        self.base = f"http://localhost:{port}"
-        self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-
-    def healthy(self) -> bool:
-        try:
-            return self.http.request("GET", f"{self.base}/health", timeout=5).ok
-        except NotRunning:
-            return False
+class VllmClient(Client):
+    """vLLM's HTTP API: the shared part, its metrics and the expert cache's calls."""
 
     def metrics(self) -> dict[str, float] | None:
         try:
@@ -335,99 +321,31 @@ class Client:
         return (f"{hit * 100:.0f}%" if isinstance(hit, (int, float)) else None,
                 slots if isinstance(slots, int) else None)
 
-    def chat(self, model: str, text: str, max_tokens: int, *, timeout: float = 600) -> tuple[int, int, str, float]:
-        """(prompt tokens, completion tokens, the reply, seconds)."""
-        t = time.perf_counter()
-        r = self.http.request("POST", f"{self.base}/v1/chat/completions", headers=self.headers, timeout=timeout,
-                              json={"model": model, "max_tokens": max_tokens, "temperature": 0.7,
-                                    "messages": [{"role": "user", "content": text}]})
-        seconds = time.perf_counter() - t
-        if not r.ok:
-            raise ModelhearthError(f"vLLM answered HTTP {r.status}: {r.text[:200]}")
-        body = r.json()
-        msg = body["choices"][0]["message"]
-        reply = msg.get("content") or msg.get("reasoning_content") or msg.get("reasoning") or ""
-        return body["usage"]["prompt_tokens"], body["usage"]["completion_tokens"], reply, seconds
 
+class VllmWatch(Watch):
+    """The activity view from vLLM's /metrics, and its log for failed requests."""
 
-def test(settings: Settings, client: Client, r: Report) -> None:
-    """vllm.ps1 -Test: health, the model list and one short chat."""
-    if not client.healthy():
-        r.bad(f"vLLM is not answering on {client.base} (modelhearth start)")
-        return
-    r.good("vLLM health")
-    model = served(settings)[1].served_names[0]
-    try:
-        resp = client.http.request("GET", f"{client.base}/v1/models", headers=client.headers, timeout=10)
-        ids = [m.get("id") for m in resp.json().get("data", [])] if resp.ok else []
-    except (NotRunning, ValueError) as e:
-        ids, resp = [], None
-        r.bad(f"/v1/models: {e}")
-    if model in ids:
-        r.good(f"model list includes {model}")
-    elif resp is not None:
-        r.bad(f"model list is '{', '.join(map(str, ids))}', expected {model} (served_names in the model list)")
-    try:
-        _, n, _, _ = client.chat(model, "Reply with the single word ok", 16, timeout=180)
-        r.good(f"chat completion ({n} tokens)")
-    except (ModelhearthError, KeyError, IndexError, ValueError) as e:
-        r.bad(f"chat completion: {e}")
+    def __init__(self, client: VllmClient, expert_cache: bool) -> None:
+        self._client = client
+        self._status: Callable[[], tuple[str | None, int | None]] = (
+            client.cache_status if expert_cache else lambda: (None, None))
+        self._view: Activity | None = None
 
+    def begin(self, now: float) -> list[str] | None:
+        first = self._client.metrics()
+        if first is None:
+            return None
+        self._view = Activity(first, now, last_hit=now)
+        return [] if "vllm:generation_tokens_total" in first else [
+            "note: this vLLM build doesn't expose the expected metrics; only errors will be shown."]
 
-# Benchmarks (ported from ec_bench.py and ec_prefill.py)
-
-PROMPTS = (
-    "Explain how a hash map handles collisions.",
-    "Write a Python function that merges overlapping intervals, with a short explanation.",
-    "Summarize the main causes of the 1929 stock market crash.",
-    "Describe how PCIe lanes and generations affect GPU bandwidth.",
-)
-WORDS = (
-    "the of and to in is that it for as with was on be by this are from or at which an not have has but were they "
-    "their one all can been more when there will would about other into some time only its also these two first may "
-    "then do any like such than most made over see after many where through back much before good new well very "
-    "just long great old year same work part down life world day each own under last never place while state system "
-    "number way water people hand high group order point small large early public case company program problem fact "
-    "government during between often since against area family local power").split()
-
-
-def decode(client: Client, model: str, say: Callable[[str], None]) -> list[float]:
-    """Single-stream speed on four prompts, then two streams at once. Returns the single-stream rates."""
-    client.chat(model, "Say hi.", 16)   # warm-up
-    _, _, text, _ = client.chat(model, PROMPTS[0], 400)
-    say("sample output: " + " ".join(text.split())[:200] + " ...")
-    say("single stream (guide expects ~80-96 t/s on a 5070 Ti once warm):")
-    rates = []
-    for p in PROMPTS:
-        _, n, _, s = client.chat(model, p, 400)
-        rates.append(n / s)
-        say(f"  {n:4d} tok in {s:5.1f}s = {n / s:5.1f} t/s")
-    say("2 streams (guide: ~150 t/s total):")
-    t = time.perf_counter()
-    with ThreadPoolExecutor(2) as ex:
-        results = list(ex.map(lambda p: client.chat(model, p, 400), PROMPTS))
-    el = time.perf_counter() - t
-    total = sum(x[1] for x in results)
-    say(f"  {total} tok in {el:.1f}s = {total / el:.1f} t/s total")
-    say(f"SUMMARY decode_single_avg={sum(rates) / len(rates):.1f} decode_single_max={max(rates):.1f} "
-        f"decode_2stream={total / el:.1f}")
-    return rates
-
-
-def prefill(client: Client, model: str, say: Callable[[str], None], rng: random.Random | None = None) -> float:
-    """Prompt-processing speed for 2k to 16k words of random text. Returns the 16k average."""
-    rng = rng or random.Random()
-    say("prefill (guide: ~800 t/s; an 18k-token prompt takes ~22 s)")
-    rates = []
-    for n in (2000, 8000, 16000, 16000):
-        # a random nonce first, so vLLM's prefix cache can't reuse an earlier prompt
-        text = f"[{rng.getrandbits(64):x}] " + " ".join(rng.choice(WORDS) for _ in range(n))
-        p, _, _, s = client.chat(model, text + "\n\nReply with one word.", 1, timeout=900)
-        rates.append(p / s)
-        say(f"  {p:6d} prompt tokens in {s:6.1f}s = {p / s:5.0f} t/s")
-    avg = (rates[2] + rates[3]) / 2
-    say(f"SUMMARY prefill_16k_avg={avg:.0f}")
-    return avg
+    def poll(self, log: list[str], now: float) -> list[str]:
+        out = log_problems(log)
+        cur = self._client.metrics()
+        self.answering = cur is not None
+        if cur is not None and self._view is not None:
+            out += self._view.update(cur, now, self._status)
+        return out
 
 
 def cache_report(data: Any) -> tuple[dict[str, Any], list[str]]:
@@ -439,3 +357,232 @@ def cache_report(data: Any) -> tuple[dict[str, Any], list[str]]:
     lines += [f"  engine.{k}={engine[k]}" for k in ("hit_rate", "host_ms_per_step", "promotions") if k in engine]
     lines.append("  raw: " + json.dumps(data)[:600])
     return dict(data), lines
+
+
+def volume_state(docker: Docker, settings: Settings) -> tuple[str, bool]:
+    """The commit the extension's volume has checked out ("" for none, or without the expert cache), and whether
+    the model is in its volume."""
+    ext = expert_cache(settings)
+    model_volume, ext_volume = _project.volume(_project.MODEL_VOLUME), _project.volume(_project.EXT_VOLUME)
+    if docker.inspect("volume", model_volume) is None or (ext and docker.inspect("volume", ext_volume) is None):
+        return "", False
+    head = f"{ext_head_script('/ext')}; " if ext else ""
+    script = f"{head}echo; test -s '/models/{served(settings)[1].folder}/config.json' && echo model-ok; true"
+    mounts = ["-v", f"{model_volume}:/models:ro"] + (["-v", f"{ext_volume}:/ext:ro"] if ext else [])
+    done = docker.run(["run", "--rm", *mounts, "--entrypoint", "sh", settings.vllm.image.pinned, "-c", script],
+                      timeout=1800)
+    head, _, rest = done.stdout.partition("\n")
+    return head.strip(), "model-ok" in rest
+
+
+class VllmEngine(Engine):
+    name = "vllm"
+    title = "vLLM"
+    start_time = "~3 min; 10+ on the very first boot"
+    image_setting = "vllm.image"
+
+    def __init__(self, settings: Settings, model: GatewayModel) -> None:
+        super().__init__(settings, model)
+        self._vm = served(settings)[1]
+
+    @property
+    def served_name(self) -> str:
+        return self._vm.served_names[0]
+
+    @property
+    def detail(self) -> str:
+        return self._vm.folder
+
+    @property
+    def image(self) -> ImageRef:
+        return self.settings.vllm.image
+
+    def service(self, api_key: str | None) -> dict[str, Any]:
+        return {"image": self.image.pinned,
+                "environment": environment(self.settings),
+                "volumes": ([f"{_project.EXT_VOLUME}:/ext:ro"] if self._vm.expert_cache else [])
+                + [f"{_project.MODEL_VOLUME}:/models:ro", f"{_project.CACHE_VOLUME}:/root/.cache"],
+                "command": args(self.settings, api_key)}
+
+    def launched(self, api_key: str | None) -> str:
+        return launched(self.settings, api_key)
+
+    def client(self, http: Http, api_key: str | None) -> VllmClient:
+        return VllmClient(http, self.settings.model.port, api_key, self.title)
+
+    def milestones(self) -> Milestones:
+        return VllmMilestones()
+
+    def watch(self, http: Http, api_key: str | None) -> Watch:
+        return VllmWatch(self.client(http, api_key), self._vm.expert_cache is not None)
+
+    def clean(self, line: str) -> str:
+        return clean(line)
+
+    # Setup
+
+    def check_files(self, docker: Docker) -> None:
+        """The model and the extension must be in their volumes, the extension at vllm.extension.commit."""
+        commit = self.settings.vllm.extension.commit
+        model_volume, ext_volume = _project.volume(_project.MODEL_VOLUME), _project.volume(_project.EXT_VOLUME)
+        fill = "modelhearth setup downloads them"
+        ext = self._vm.expert_cache is not None
+        missing = [name for name in (model_volume, ext_volume) if (ext or name == model_volume)
+                   and docker.inspect("volume", name) is None]
+        if missing:
+            raise ModelhearthError(f"no volume {', '.join(missing)} yet: {fill}")
+        head, model_ok = volume_state(docker, self.settings)
+        if not model_ok:
+            raise ModelhearthError(f"the model {self._vm.folder} isn't in the volume {model_volume}: {fill}")
+        if ext and head != commit:
+            raise ModelhearthError(f"the extension in the volume {ext_volume} is at {head[:12] or 'nothing'}, "
+                                   f"vllm.extension.commit is {commit[:12]}: run modelhearth setup (it updates the "
+                                   "volume)")
+
+    def setup_image(self, place: Place, r: Report) -> bool:
+        docker, image = place.docker, self.image.pinned
+        r.section("The GPU in containers (pulls the vLLM image, ~20 GB the first time)")
+        if docker.inspect("image", image) is None and docker.interactive(["pull", image]) != 0:
+            r.bad(f"couldn't pull {image}")
+            return False
+        if not gpu_in_container(docker, image, r):
+            return False
+        if place.in_wsl:
+            check = ("import vllm.envs as e; print('VLLM_WSL2_ENABLE_PIN_MEMORY' in e.environment_variables)")
+            optin = docker.run(["run", "--rm", "--entrypoint", "python3", image, "-c", check], check=False,
+                               timeout=600)
+            if optin.stdout.strip() != "True":
+                r.bad("this vLLM image lacks VLLM_WSL2_ENABLE_PIN_MEMORY, which the extension needs on WSL2")
+                return False
+            r.good("the image has vLLM's WSL2 pinned-memory opt-in")
+        # The probe checks the pinned memory the expert cache needs; without it there's nothing to probe
+        return self._vm.expert_cache is None or self._probe(place, r)
+
+    def _probe(self, place: Place, r: Report) -> bool:
+        """WSL2's go/no-go for the extension's pinned memory (payload/ec_probe.py), once per driver version."""
+        if not place.in_wsl:
+            return True
+        docker = place.docker
+        r.section("Pinned-memory probe (WSL2 go/no-go for the expert cache)")
+        found = docker.gpu_query("driver_version")
+        driver = found[0] if found else "unknown"
+        done_file = place.data_dir / "vllm" / "probe-go"
+        if done_file.is_file() and done_file.read_text(encoding="utf-8").strip() == driver:
+            r.good(f"GO with driver {driver} (an earlier run)")
+            return True
+        names = docker.run(["ps", "--format", "{{.Names}}"], check=False, timeout=60).stdout.split()
+        ours = tuple(f"{_project.PROJECT}-{s}" for s in (_project.MODEL_SERVICE, _project.OLD_MODEL_SERVICE))
+        if any(n == "vllm" or n.startswith(ours) for n in names):
+            r.good("skipped: the local model is running (the probe's 20 GiB would go on top of its pinned experts)")
+            return True
+        done = docker.on_host(["python3", "-"], input=_project.payload("ec_probe.py"), check=False, timeout=900)
+        last = [line for line in done.stdout.strip().splitlines() if line.strip()][-1:] or ["no output"]
+        if not done.ok:
+            r.bad(f"{last[0]} (the probe's whole output: python3 - < src/modelhearth/payload/ec_probe.py in "
+                  f"{docker.distro})")
+            return False
+        write_private(done_file, driver + "\n")
+        r.good(last[0])
+        return True
+
+    def setup_files(self, place: Place, r: Report, *, skip_model: bool) -> None:
+        if self._vm.expert_cache is not None:
+            self._extension(place, r)
+        if r.ok:
+            self._model(place, r, skip_model)
+
+    def _extension(self, place: Place, r: Report) -> None:
+        ext = self.settings.vllm.extension
+        r.section(f"vllm-expert-cache @ {ext.commit[:12]}")
+        head, _ = volume_state(place.docker, self.settings)
+        if head == ext.commit:
+            r.good(f"in the volume {_project.volume(_project.EXT_VOLUME)}")
+            return
+        clone = self._clone(place, r)
+        if clone is None:
+            return
+        mount, cleanup = clone
+        try:
+            volume = place.docker.create_volume(_project.PROJECT, _project.EXT_VOLUME)
+            copy = "find /to -mindepth 1 -delete && cp -a /from/. /to/"
+            place.docker.run(["run", "--rm", "-v", f"{mount}:/from:ro", "-v", f"{volume}:/to", "--entrypoint", "sh",
+                              self.image.pinned, "-c", copy], timeout=600)
+        finally:
+            cleanup()
+        r.good(f"checked out and copied into the volume {volume} (a running vLLM keeps its code until modelhearth "
+               "restart model)")
+
+    def _clone(self, place: Place, r: Report) -> tuple[str, Callable[[], None]] | None:
+        """A temporary clone of the extension at vllm.extension.commit where Docker runs: its path as Docker's bind
+        mounts see it, and what deletes it."""
+        ext = self.settings.vllm.extension
+        if place.docker.mode == "wsl":
+            script = (f"set -e\nd=$(mktemp -d)\ngit clone -q {ext.repo} $d\n"
+                      f"git -C $d -c advice.detachedHead=false checkout -q {ext.commit}\necho $d\n")
+            done = place.docker.on_host(["sh", "-s"], input=script, check=False, timeout=900)
+            where = done.stdout.strip().splitlines()[-1:] if done.ok else []
+            if not where or not where[0].startswith("/"):
+                r.bad(f"couldn't clone {ext.repo}: {(done.stderr or done.stdout).strip()[-300:]}")
+                return None
+            folder = where[0]
+
+            def remove() -> None:
+                place.docker.on_host(["rm", "-rf", folder], check=False)
+            return folder, remove
+        local = Path(tempfile.mkdtemp(prefix="modelhearth-ext-"))
+        try:
+            place.runner.run(["git", "clone", "-q", ext.repo, str(local)], timeout=900)
+            place.runner.run(["git", "-C", str(local), "-c", "advice.detachedHead=false", "checkout", "-q",
+                              ext.commit], timeout=300)
+        except (CommandFailed, OSError) as e:
+            shutil.rmtree(local, ignore_errors=True)
+            r.bad(f"couldn't clone {ext.repo}: {str(e)[-300:]}")
+            return None
+        return place.docker.host_path(local), lambda: shutil.rmtree(local, ignore_errors=True)
+
+    def _model(self, place: Place, r: Report, skip_model: bool) -> None:
+        m = self._vm
+        r.section(f"Model {m.repo} @ {m.revision[:12]} (~43 GB the first time)")
+        if skip_model:
+            r.good("skipped (--skip-model)")
+            return
+        done_file = place.data_dir / "vllm" / "model-revision"
+        _, have = volume_state(place.docker, self.settings)
+        if have and done_file.is_file() and done_file.read_text(encoding="utf-8").strip() == m.revision:
+            r.good(f"in the volume {_project.volume(_project.MODEL_VOLUME)}")
+            return
+        volume = place.docker.create_volume(_project.PROJECT, _project.MODEL_VOLUME)
+        image = self.image.pinned
+        download = (f"from huggingface_hub import snapshot_download; snapshot_download('{m.repo}', "
+                    f"revision='{m.revision}', local_dir='/models/{m.folder}')")
+        # With the terminal attached, so its progress bars show
+        code = place.docker.interactive(["run", "--rm", "-e", "HF_HOME=/models/.hf", "-v", f"{volume}:/models",
+                                         "--entrypoint", "python3", image, "-c", download])
+        if code != 0:
+            r.bad(f"the download stopped (exit code {code}): run modelhearth setup again to go on where it stopped")
+            return
+        size = place.docker.run(["run", "--rm", "-v", f"{volume}:/models:ro", "--entrypoint", "sh", image, "-c",
+                                 f"find '/models/{m.folder}' -name '*.incomplete' | grep -q . && echo incomplete || "
+                                 f"du -sh '/models/{m.folder}' | cut -f1"], timeout=600).stdout.strip()
+        if size == "incomplete" or not size:
+            r.bad("the download is incomplete: run modelhearth setup again")
+            return
+        write_private(done_file, m.revision + "\n")
+        r.good(f"{size} in the volume {volume}")
+
+    # Benchmarks
+
+    def bench_settings(self) -> str:
+        ec, vm = self._vm.expert_cache, self._vm
+        setup = (f"ext={self.settings.vllm.extension.commit[:12]} bank_active={ec.active} host_rows={host_rows(ec)}"
+                 if ec else "expert_cache=off")
+        return f"{setup} chunks={vm.max_batched_tokens or 'default'} vision={'on' if vm.vision else 'off'}"
+
+    def bench_status(self, http: Http, api_key: str | None) -> tuple[dict[str, Any], list[str]]:
+        if self._vm.expert_cache is None:
+            return {}, []
+        try:
+            data = self.client(http, api_key).rpc("expert_offload_status")
+        except (NotRunning, ValueError):
+            data = None
+        return cache_report(data)

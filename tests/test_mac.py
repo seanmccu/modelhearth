@@ -10,7 +10,7 @@ from stackworld import World, lines, make
 from modelhearth import DockerSettings, SettingsError, Stack
 from modelhearth._docker import Docker
 
-MAC = "a Mac can't run the local model (vLLM needs an NVIDIA GPU), so this stack runs without vLLM"
+MAC = "a Mac can't run the local model (it needs an NVIDIA GPU), so this stack runs without one"
 
 
 def mac_stack(tmp_path: Path, world: World) -> Stack:
@@ -29,7 +29,7 @@ def test_start_and_test_leave_vllm_out_without_skip(tmp_path: Path) -> None:
     text = "\n".join(lines(report))
     assert report.ok, text
     assert MAC in text
-    assert "vllm" not in world.running and {"litellm", "openwebui"} <= world.running
+    assert "model" not in world.running and {"litellm", "openwebui"} <= world.running
     assert "modelhearth setup downloads them" not in text
     text = "\n".join(lines(s.test()))
     assert MAC in text and "vLLM on" not in text
@@ -44,4 +44,4 @@ def test_status_says_vllm_is_off(tmp_path: Path) -> None:
 
 def test_restart_vllm_explains(tmp_path: Path) -> None:
     with pytest.raises(SettingsError, match="a Mac can't run the local model"):
-        mac_stack(tmp_path, World(wsl=False)).restart("vllm")
+        mac_stack(tmp_path, World(wsl=False)).restart("model")

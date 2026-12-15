@@ -20,7 +20,7 @@ SERVED = _vllm.served(SETTINGS)[1]   # how vLLM serves the local model
 PINNED = SETTINGS.litellm.image.pinned
 VLLM_PINNED = SETTINGS.vllm.image.pinned
 OWUI_PINNED = SETTINGS.openwebui.image.pinned
-SERVICES = ("db", "litellm", "vllm", "openwebui")
+SERVICES = ("db", "litellm", "model", "openwebui", "vllm")   # vllm: the model service's old name
 BOOT_LOG = [
     "2026-12-11T10:00:00.1Z (EngineCore pid=1) INFO 12-11 10:00:00 [core.py:1] expert cache layout enabled",
     "2026-12-11T10:00:01.12Z INFO 12-11 10:00:01 [model.py:2] Starting to load model /models/x",
@@ -71,7 +71,7 @@ class World:
     def vllm_answers(self) -> bool:
         if self.boot_after is None:
             return self.vllm_up
-        return "vllm" in self.running and self.log_reads >= self.boot_after
+        return "model" in self.running and self.log_reads >= self.boot_after
 
     # The runner
 
@@ -153,7 +153,7 @@ class World:
             return self._done(args, d[-1])
         if d[:3] == ("ps", "--filter", "publish=8000"):
             return self._done(args, "".join(f"{n}\n" for n in self.on_8000)
-                              + ("modelhearth-vllm-1\n" if "vllm" in self.running else ""))
+                              + ("modelhearth-model-1\n" if "model" in self.running else ""))
         if d[0] == "ps":
             return self._done(args, "litellm\nlitellm-db\n")
         if d[0] == "logs":
@@ -176,6 +176,10 @@ class World:
                 return self._done(args, code=1, err="container is not running")
             reached = "200" if self.owui_reaches_litellm else "URLError: Name or service not known"
             return self._done(args, json.dumps({"litellm": reached, "urls": self.owui_urls}) + "\n")
+        if d[:2] == ("rm", "--force"):
+            self.running.discard(d[2].removeprefix("id-"))
+            self.created.discard(d[2].removeprefix("id-"))
+            return self._done(args, d[2])
         if d[0] in ("exec", "start", "run"):
             return self._done(args)
         raise AssertionError(f"unexpected docker call {d}")
@@ -190,7 +194,7 @@ class World:
                 self.volumes.add("modelhearth_openwebui")
             if sub[0] == "up":
                 self.running |= set(services)
-                if "vllm" in services:
+                if "model" in services:
                     self.log_reads = 0
         elif sub[0] == "stop":
             self.running -= set(sub[1:])
@@ -204,11 +208,11 @@ class World:
 
     def _logs(self, d: tuple[str, ...], args: tuple[str, ...]) -> Completed:
         """docker logs --timestamps --since T CONTAINER: the boot log, a line more on each read."""
-        assert d[-1] == "id-vllm", d
+        assert d[-1] == "id-model", d
         self.log_since.append(d[d.index("--since") + 1])
         self.log_reads += 1
         if self.vllm_dies and self.log_reads >= 2:
-            self.running.discard("vllm")
+            self.running.discard("model")
         return self._done(args, "\n".join(self.boot_log[:self.log_reads + 1]) + "\n")
 
     # HTTP

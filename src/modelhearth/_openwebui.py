@@ -10,7 +10,7 @@ import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import _vllm
+from ._project import MODEL_URL
 from ._settings import Settings
 
 CONTAINER_PORT = 8080
@@ -29,14 +29,15 @@ def model_defaults(function_calling: str) -> dict[str, str]:
 
 
 def environment(settings: Settings, *, secret_key: str, litellm_key: str | None,
-                vllm_key: str | None) -> dict[str, str]:
+                model_key: str | None) -> dict[str, str]:
     """The container's environment. Open WebUI reads the connection and the defaults on its first run only; after
-    that its database wins (Admin Panel > Settings). Without a LiteLLM key for it, it talks to vLLM directly."""
+    that its database wins (Admin Panel > Settings). Without a LiteLLM key for it, it talks to the local model
+    directly."""
     o = settings.openwebui
     if litellm_key:
         base, key = f"http://litellm:{settings.litellm.port}/v1", litellm_key
     else:
-        base, key = f"http://vllm:{_vllm.CONTAINER_PORT}/v1", vllm_key or "none"
+        base, key = f"{MODEL_URL}/v1", model_key or "none"
     return {"WEBUI_SECRET_KEY": secret_key, "OPENAI_API_BASE_URL": base, "OPENAI_API_KEY": key,
             "ENABLE_OLLAMA_API": "False", "ENABLE_WEB_SEARCH": "True", "WEB_SEARCH_ENGINE": o.web_search_engine,
             **model_defaults(o.function_calling)}
@@ -47,7 +48,7 @@ def moves(settings: Settings) -> dict[str, str]:
     out = {}
     for host in ("localhost", "127.0.0.1"):
         out[f"http://{host}:{settings.litellm.port}"] = f"http://litellm:{settings.litellm.port}"
-        out[f"http://{host}:{settings.vllm.port}"] = f"http://vllm:{_vllm.CONTAINER_PORT}"
+        out[f"http://{host}:{settings.model.port}"] = MODEL_URL
     return out
 
 
