@@ -11,6 +11,10 @@
 
 # ---- The local model, whatever engine runs it ------------------------------------------------
 [model]
+# Which local model in the model list (models.toml) runs, by its name there, like local/qwen4-35b-a3b; "" for the
+# first one. After changing it: modelhearth setup (downloads it), modelhearth restart model, then modelhearth
+# restart litellm.
+use = ""
 # Its port on this computer's loopback (on Windows, WSL forwards it, so nothing else may use it). LiteLLM and
 # Open WebUI reach it inside the compose project, not through this port. Apply with modelhearth restart model.
 port = 8000

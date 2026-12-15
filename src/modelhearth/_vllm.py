@@ -42,17 +42,17 @@ EXTENSION_CLASS = "pape_vllm_ext.extension.PapeExtension"
 def served(settings: Settings) -> tuple[GatewayModel, VllmModel]:
     """The local model and how vLLM serves it (its entry in the model list). SettingsError for a cloud-only stack,
     which leaves vLLM out before it gets here."""
-    local = settings.litellm.local_model
+    local = settings.local_model
     if local is None or local.vllm is None:
         raise SettingsError([f"{settings.litellm.models_file or 'the model list'} has no model vLLM serves "
-                             "(vllm = true)"])
+                             "(engine = \"vllm\")"])
     return local, local.vllm
 
 
 def cache(settings: Settings) -> ExpertCache | None:
     """The expert cache's tuning when the vllm-expert-cache extension runs with the local model ([model.expert_cache]
     in the model list); None without it or for a cloud-only stack."""
-    local = settings.litellm.local_model
+    local = settings.local_model
     return local.vllm.expert_cache if local and local.vllm else None
 
 
@@ -63,7 +63,7 @@ def expert_cache(settings: Settings) -> bool:
 
 def args(settings: Settings, api_key: str | None) -> list[str]:
     """vLLM's command line in the container: the flags the local model's entry in the model list gives, then its
-    own (vllm_args), then the extension's and the key."""
+    own args, then the extension's and the key."""
     model, vm = served(settings)
     out = [f"/models/{vm.folder}", "--served-model-name", *vm.served_names, "--max-model-len", str(model.context)]
     if vm.kv_cache_bytes:
@@ -359,7 +359,7 @@ def cache_report(data: Any) -> tuple[dict[str, Any], list[str]]:
     return dict(data), lines
 
 
-def volume_state(docker: Docker, settings: Settings) -> tuple[str, bool]:
+def volume_state(docker: Docker, settings: Settings, image: str) -> tuple[str, bool]:
     """The commit the extension's volume has checked out ("" for none, or without the expert cache), and whether
     the model is in its volume."""
     ext = expert_cache(settings)
@@ -369,7 +369,7 @@ def volume_state(docker: Docker, settings: Settings) -> tuple[str, bool]:
     head = f"{ext_head_script('/ext')}; " if ext else ""
     script = f"{head}echo; test -s '/models/{served(settings)[1].folder}/config.json' && echo model-ok; true"
     mounts = ["-v", f"{model_volume}:/models:ro"] + (["-v", f"{ext_volume}:/ext:ro"] if ext else [])
-    done = docker.run(["run", "--rm", *mounts, "--entrypoint", "sh", settings.vllm.image.pinned, "-c", script],
+    done = docker.run(["run", "--rm", *mounts, "--entrypoint", "sh", image, "-c", script],
                       timeout=1800)
     head, _, rest = done.stdout.partition("\n")
     return head.strip(), "model-ok" in rest
@@ -379,22 +379,18 @@ class VllmEngine(Engine):
     name = "vllm"
     title = "vLLM"
     start_time = "~3 min; 10+ on the very first boot"
-    image_setting = "vllm.image"
+    pin = "vllm.image"
 
     def __init__(self, settings: Settings, model: GatewayModel) -> None:
         super().__init__(settings, model)
         self._vm = served(settings)[1]
 
     @property
-    def served_name(self) -> str:
-        return self._vm.served_names[0]
-
-    @property
     def detail(self) -> str:
         return self._vm.folder
 
     @property
-    def image(self) -> ImageRef:
+    def pinned_image(self) -> ImageRef:
         return self.settings.vllm.image
 
     def service(self, api_key: str | None) -> dict[str, Any]:
@@ -431,7 +427,7 @@ class VllmEngine(Engine):
                    and docker.inspect("volume", name) is None]
         if missing:
             raise ModelhearthError(f"no volume {', '.join(missing)} yet: {fill}")
-        head, model_ok = volume_state(docker, self.settings)
+        head, model_ok = volume_state(docker, self.settings, self.image.pinned)
         if not model_ok:
             raise ModelhearthError(f"the model {self._vm.folder} isn't in the volume {model_volume}: {fill}")
         if ext and head != commit:
@@ -494,7 +490,7 @@ class VllmEngine(Engine):
     def _extension(self, place: Place, r: Report) -> None:
         ext = self.settings.vllm.extension
         r.section(f"vllm-expert-cache @ {ext.commit[:12]}")
-        head, _ = volume_state(place.docker, self.settings)
+        head, _ = volume_state(place.docker, self.settings, self.image.pinned)
         if head == ext.commit:
             r.good(f"in the volume {_project.volume(_project.EXT_VOLUME)}")
             return
@@ -542,13 +538,16 @@ class VllmEngine(Engine):
 
     def _model(self, place: Place, r: Report, skip_model: bool) -> None:
         m = self._vm
-        r.section(f"Model {m.repo} @ {m.revision[:12]} (~43 GB the first time)")
+        r.section(f"Model {m.repo} @ {m.revision[:12]} (downloads it the first time, ~43 GB for the default one)")
         if skip_model:
             r.good("skipped (--skip-model)")
             return
-        done_file = place.data_dir / "vllm" / "model-revision"
-        _, have = volume_state(place.docker, self.settings)
-        if have and done_file.is_file() and done_file.read_text(encoding="utf-8").strip() == m.revision:
+        done_file = place.data_dir / "vllm" / "revisions" / m.folder
+        # Where it was when there was one model: a revision is a commit, so it can only be this model's
+        before = place.data_dir / "vllm" / "model-revision"
+        _, have = volume_state(place.docker, self.settings, self.image.pinned)
+        if have and any(f.is_file() and f.read_text(encoding="utf-8").strip() == m.revision
+                        for f in (done_file, before)):
             r.good(f"in the volume {_project.volume(_project.MODEL_VOLUME)}")
             return
         volume = place.docker.create_volume(_project.PROJECT, _project.MODEL_VOLUME)

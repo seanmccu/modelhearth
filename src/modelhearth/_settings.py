@@ -70,15 +70,17 @@ class VramGuard:
 
 @dataclass(frozen=True)
 class ModelSettings:
-    """Where the local model answers on this computer and when it may start, whatever engine runs it."""
+    """Which local model the stack runs, where it answers on this computer and when it may start, whatever engine
+    runs it."""
 
+    use: str        # its name in the model list; "": the first local one there
     port: int
     vram: VramGuard
 
 
 @dataclass(frozen=True)
 class VllmSettings:
-    """vLLM's pins; the model it serves is in the model list (GatewayModel.vllm)."""
+    """vLLM's pins; the models it serves are in the model list (GatewayModel.vllm)."""
 
     image: ImageRef
     extension: ExtensionRef
@@ -127,11 +129,6 @@ class LiteLLMSettings:
     def model(self, name: str) -> GatewayModel | None:
         return next((m for m in self.models if m.name == name), None)
 
-    @property
-    def local_model(self) -> GatewayModel | None:
-        """The model this stack runs itself; None for a cloud-only stack."""
-        return next((m for m in self.models if m.vllm), None)
-
 
 @dataclass(frozen=True)
 class OpenWebUISettings:
@@ -158,7 +155,7 @@ class DockerSettings:
 @dataclass(frozen=True)
 class Settings:
     defaults: Path                    # the package's defaults/config.toml
-    model: ModelSettings              # the local model's port and start-up guard; the model is in the model list
+    model: ModelSettings              # which local model runs, its port and its start-up guard
     vllm: VllmSettings                # vLLM's pins
     litellm: LiteLLMSettings
     openwebui: OpenWebUISettings
@@ -166,6 +163,17 @@ class Settings:
     docker: DockerSettings
     basalt: BasaltSettings            # what Basalt's image is built from
     config: Path | None = None        # the user's config.toml read on top of the defaults, if any
+
+    @property
+    def local_model(self) -> GatewayModel | None:
+        """The model this stack runs itself: the one in use. None for a cloud-only stack."""
+        local = [m for m in self.litellm.models if not m.cloud]
+        return next((m for m in local if m.name == self.model.use), None if self.model.use or not local else local[0])
+
+    @property
+    def offered(self) -> tuple[GatewayModel, ...]:
+        """The models LiteLLM offers: the cloud ones and the local one in use, since the card runs one at a time."""
+        return tuple(m for m in self.litellm.models if m.cloud or m == self.local_model)
 
 
 def _image(v: _config.Values, key: str, repo: str, tag: str, fix: str) -> ImageRef:
@@ -261,6 +269,16 @@ def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) ->
     )
 
 
+def _use(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> str:
+    """model.use: a local model in the list, or "" for its first one."""
+    use = v.text("model.use", required=False)
+    local = [m.name for m in models if not m.cloud]
+    if use and use not in local:
+        v.problem(f"{v.name('model.use')} is {use}, which isn't a local model in {path} "
+                  f"({'it has ' + ', '.join(local) if local else 'it has none'})")
+    return use
+
+
 def _openwebui(v: _config.Values) -> OpenWebUISettings:
     calling = v.choice("openwebui.function_calling", ("native", "legacy"))
     return OpenWebUISettings(
@@ -286,7 +304,7 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
     settings = Settings(
         defaults=defaults,
         config=config,
-        model=ModelSettings(v.port("model.port"),
+        model=ModelSettings(_use(v, models, path), v.port("model.port"),
                             VramGuard(v.integer("model.start_max_used_mib"), v.integer("model.start_wait_minutes"))),
         vllm=_vllm(v),
         litellm=_litellm(v, models, path),

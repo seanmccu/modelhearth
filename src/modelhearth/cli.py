@@ -173,7 +173,7 @@ def _print_config(settings: Settings, as_json: bool, out: TextIO) -> None:
 
 
 def _opencode(settings: Settings, key: str | None, path: Path | None, out: TextIO) -> int:
-    models = settings.litellm.models
+    models = settings.offered
     if key is not None:
         client = settings.litellm.client(key)
         if client is None:

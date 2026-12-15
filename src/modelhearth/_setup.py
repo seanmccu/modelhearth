@@ -120,7 +120,7 @@ class Setup:
             engine.setup_files(place, r, skip_model=skip_model)
         if r.ok:
             r.section("Done")
-            skip = "" if gpu or self._settings.litellm.local_model is None or self._docker.platform == "darwin" \
+            skip = "" if gpu or self._settings.local_model is None or self._docker.platform == "darwin" \
                 else " --skip model"
             r.good(f"next: modelhearth start{skip} (see README.md)")
 
@@ -129,7 +129,7 @@ class Setup:
     def _this_computer(self, r: Report) -> bool:
         """The checks before anything is installed. Returns whether the local model can run here (an NVIDIA GPU)."""
         r.section("This computer")
-        if self._settings.litellm.local_model is None:
+        if self._settings.local_model is None:
             r.good(f"no local model in the model list ({self._settings.litellm.models_file}): no GPU needed, setting "
                    f"up LiteLLM and Open WebUI only")
             return False

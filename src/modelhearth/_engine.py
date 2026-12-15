@@ -99,7 +99,7 @@ class Engine(ABC):
     name: ClassVar[str]          # in the model list, like vllm
     title: ClassVar[str]         # in messages, like vLLM
     start_time: ClassVar[str]    # how long a start takes, like "~3 min"
-    image_setting: ClassVar[str]   # where its image comes from, like vllm.image
+    pin: ClassVar[str]           # the setting that pins its image, like vllm.image
 
     def __init__(self, settings: Settings, model: GatewayModel) -> None:
         self.settings = settings
@@ -108,9 +108,9 @@ class Engine(ABC):
     # What runs
 
     @property
-    @abstractmethod
     def served_name(self) -> str:
         """The name the engine knows the model by: the one LiteLLM asks it for."""
+        return self.model.served_name
 
     @property
     @abstractmethod
@@ -119,8 +119,19 @@ class Engine(ABC):
 
     @property
     @abstractmethod
+    def pinned_image(self) -> ImageRef:
+        """The image the defaults pin for this engine."""
+
+    @property
     def image(self) -> ImageRef:
-        """The container image it runs in."""
+        """The container image it runs in: the model's own, when its entry names one."""
+        repo, _, digest = self.model.image.partition("@")
+        return ImageRef(repo, "", digest) if digest else self.pinned_image
+
+    @property
+    def image_setting(self) -> str:
+        """Where the image comes from, for messages."""
+        return f"{self.model.name}'s image in the model list" if self.model.image else self.pin
 
     @abstractmethod
     def service(self, api_key: str | None) -> dict[str, Any]:

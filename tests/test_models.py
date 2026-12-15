@@ -10,6 +10,7 @@ import pytest
 from conftest import DEFAULTS, MINE, SETTINGS
 
 from modelhearth import ExpertCache, GatewayModel, SettingsError, VllmModel, load_settings
+from modelhearth._engines import engine_for
 from modelhearth._models import (
     CHINA_PROVIDERS,
     FP8_OR_BETTER,
@@ -21,7 +22,7 @@ from modelhearth.cli import main
 
 REVISION = "0" * 40
 # The least a local model needs
-LOCAL_X = (f'[[model]]\nname = "local/x"\nvllm = true\nrepo = "org/X-1B"\nrevision = "{REVISION}"\n'
+LOCAL_X = (f'[[model]]\nname = "local/x"\nengine = "vllm"\nrepo = "org/X-1B"\nrevision = "{REVISION}"\n'
            'served_names = ["x"]\ncontext = 1\noutput = 1\n')
 LOCAL = LOCAL_X.replace('"local/x"', '"local/qwen4-35b-a3b"')
 CLOUD = ('[[model]]\nname = "cloud/glm-5.3"\ntitle = "GLM 5.3"\nopenrouter = "z-ai/glm-5.3"\nopen_weights = true\n'
@@ -56,6 +57,31 @@ def test_the_least_a_local_model_needs(tmp_path: Path) -> None:
     assert problems == []
     assert found[0].vllm is not None and (found[0].vllm.folder, found[0].vllm.vision) == ("x-old", True)
     assert found[0].vllm.expert_cache == ExpertCache(8, 16, 256)
+
+
+def test_several_local_models_and_the_one_in_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    image = f"registry.example/vllm@sha256:{'a' * 64}"
+    (tmp_path / "models.toml").write_text(LOCAL + f'image = "{image}"\n' + LOCAL_X + CLOUD, encoding="utf-8")
+    mine = tmp_path / "config.toml"
+    mine.write_text("", encoding="utf-8")
+    first = load_settings(mine)   # none named: the first one
+    assert first.local_model is not None and first.local_model.name == "local/qwen4-35b-a3b"
+    # LiteLLM offers the one that runs, not the other
+    assert [m.name for m in first.offered] == ["local/qwen4-35b-a3b", "cloud/glm-5.3"]
+    engine = engine_for(first)
+    assert engine is not None and engine.image.pinned == image
+    assert engine.image_setting == "local/qwen4-35b-a3b's image in the model list"
+
+    mine.write_text('[model]\nuse = "local/x"\n', encoding="utf-8")
+    other = load_settings(mine)
+    assert [m.name for m in other.offered] == ["local/x", "cloud/glm-5.3"]
+    engine = engine_for(other)
+    assert engine is not None and engine.served_name == "x"
+    assert (engine.image, engine.image_setting) == (other.vllm.image, "vllm.image")
+
+    monkeypatch.setenv("MODELHEARTH_MODEL_USE", "cloud/glm-5.3")
+    with pytest.raises(SettingsError, match="MODELHEARTH_MODEL_USE is cloud/glm-5.3, which isn't a local model in"):
+        load_settings(mine)
 
 
 def test_a_model_list_beside_the_config_replaces_the_default() -> None:
@@ -123,9 +149,9 @@ def test_a_list_without_the_local_model_is_cloud_only(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("text", "problem"), [
-    ('[[model]]\nname = "local/x"\ncontext = 1\noutput = 1\n', "set either vllm = true"),
-    ('[[model]]\nname = "cloud/x"\nvllm = true\nopenrouter = "a/b"\ncontext = 1\noutput = 1\n', "set either"),
-    (LOCAL_X.replace("local/x", "cloud/x"), "a model vLLM serves is named local/"),
+    ('[[model]]\nname = "local/x"\ncontext = 1\noutput = 1\n', "set either engine = \"vllm\""),
+    ('[[model]]\nname = "cloud/x"\nengine = "vllm"\nopenrouter = "a/b"\ncontext = 1\noutput = 1\n', "set either"),
+    (LOCAL_X.replace("local/x", "cloud/x"), "a model with an engine is named local/"),
     ('[[model]]\nname = "local/x"\nopenrouter = "a/b"\ncontext = 1\noutput = 1\n', "a cloud model is named cloud/"),
     ('[[model]]\nname = "cloud/x"\nopenrouter = "no-slash"\ncontext = 1\noutput = 1\n', "an id like"),
     (LOCAL_X.replace("local/x", "x"), "name must be <local|cloud>/"),
@@ -140,18 +166,21 @@ def test_a_list_without_the_local_model_is_cloud_only(tmp_path: Path) -> None:
     (LOCAL_X + "kv_cache_bytes = 0\n", "kv_cache_bytes must be a whole number above 0"),
     (LOCAL_X + 'max_batched_tokens = "2048"\n', "max_batched_tokens must be"),
     (LOCAL_X + 'vision = "off"\n', "vision is true or false"),
-    (LOCAL_X + 'vllm_args = "--x"\n', "vllm_args must list"),
-    (LOCAL_X + "vllm_args = [1]\n", "vllm_args must list"),
+    (LOCAL_X + 'args = "--x"\n', "args must list"),
+    (LOCAL_X + "args = [1]\n", "args must list"),
+    (LOCAL_X + 'vllm_args = ["--x"]\n', "vllm_args is called args now"),
+    (LOCAL_X.replace('engine = "vllm"', "vllm = true"), 'engine = "vllm" replaces vllm = true'),
+    (LOCAL_X.replace('"vllm"', '"llama.cpp"'), "engine must be engine = \"vllm\", not 'llama.cpp'"),
+    (LOCAL_X + 'image = "vllm/vllm-openai:latest"\n', "image must be the engine's image with its digest"),
     (LOCAL_X + "expert_cache = true\n", "expert_cache must be a table with active, slots and host_rows"),
     (LOCAL_X + "[model.expert_cache]\nactive = 8\n", "slots must be a whole number above 0"),
     (LOCAL_X + "[model.expert_cache]\nactive = 8\nslots = 9\nhost_rows = 300\n", 'host_rows must be "auto"'),
     (LOCAL_X + "[model.expert_cache]\nactive = 8\nslots = 9\nbank = 1\n", "unknown bank"),
     ('[[model]]\nname = "cloud/x"\nopenrouter = "a/b"\ncontext = 1\noutput = 1\nrepo = "a/b"\n',
-     "only the model vLLM serves has repo"),
+     "a cloud model has no repo"),
     ('[[model]]\nname = "cloud/x"\nopenrouter = "a/b"\ncontext = 0\noutput = 1\n', "context must be a whole number"),
     ('[[model]]\nname = "cloud/x"\nopenrouter = "a/b"\ncontext = 1\noutput = 1\nprice = 3\n', "unknown price"),
     (LOCAL + LOCAL, "defines local/qwen4-35b-a3b twice"),
-    (LOCAL + LOCAL.replace("qwen4-35b-a3b", "other"), "only one model can be served by vLLM"),
     ('model = "x"\n', "must be a list of [[model]] tables"),
     ('[other]\n', "only [[model]] tables belong here"),
     ("[[model\n", "isn't valid TOML"),

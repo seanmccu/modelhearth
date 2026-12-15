@@ -329,7 +329,7 @@ def test_windows_pulls_missing_images_and_fills_the_volumes(tmp_path: Path) -> N
     assert "/tmp/tmp.ext:/from:ro" in copy and "modelhearth_vllm-ext:/to" in copy
     assert WSL + ("rm", "-rf", "/tmp/tmp.ext") in world.calls
     assert world.downloads == 1 and "43G in the volume modelhearth_models" in t
-    assert (tmp_path / "vllm" / "model-revision").read_text().strip() == SERVED.revision
+    assert (tmp_path / "vllm" / "revisions" / SERVED.folder).read_text().strip() == SERVED.revision
 
 
 def test_windows_skip_model(tmp_path: Path) -> None:

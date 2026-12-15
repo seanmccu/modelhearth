@@ -20,7 +20,7 @@ def _load() -> ModuleType:
 
 
 check = _load()
-LOCAL = {"name": "local/m", "vllm": {"max_model_len": 8192}, "revision": "b" * 40}
+LOCAL = {"name": "local/m", "engine": "vllm", "revision": "b" * 40}
 
 
 def _pins(**changes: object) -> dict[str, object]:
@@ -54,6 +54,8 @@ def test_basalts_release_needs_its_version_and_checksum() -> None:
 
 def test_a_short_model_revision_fails() -> None:
     assert check.pin_problems(_pins(), [{**LOCAL, "revision": "abc123"}])
+    assert check.pin_problems(_pins(), [{**LOCAL, "image": f"vllm/vllm-openai@{DIGEST}"}]) == []
+    assert check.pin_problems(_pins(), [{**LOCAL, "image": "vllm/vllm-openai:latest"}])
 
 
 def test_a_renovate_comment_moved_off_its_line_fails() -> None:
