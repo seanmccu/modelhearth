@@ -1,5 +1,6 @@
 # Releases to PyPI through trusted publishing: PyPI trusts this workflow, run in the pypi environment, for this
-# project's name, so no token is stored anywhere. Two ways to run it:
+# project's name, so no token is stored anywhere. Each file it uploads carries an attestation of where it was built.
+# Two ways to run it:
 # - push a tag vX.Y.Z, X.Y.Z being the version in pyproject.toml: builds the package and publishes it;
 # - run it by hand (Actions, release, Run workflow) with placeholder on: publishes a 0.0.0 that only holds the name
 #   on PyPI, built here from the name and description in pyproject.toml, nothing else of the project. Refused once
@@ -88,5 +89,9 @@ jobs:
           (cd "$RUNNER_TEMP/placeholder" && uv build --out-dir "$GITHUB_WORKSPACE/dist")
       - name: What will be published
         run: ls -l dist
+      # Uploads dist/ through trusted publishing, with a PEP 740 attestation for each file: its provenance (this repo,
+      # this workflow, this tag), which PyPI shows and anyone can verify. uv publish doesn't make them.
       - name: Publish to PyPI
-        run: uv publish --trusted-publishing always dist/*
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          attestations: true
