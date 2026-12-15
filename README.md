@@ -598,8 +598,8 @@ You can resize the bank live: `curl -s -X POST localhost:8000/collective_rpc -d 
 ## Benchmarks
 
 ```powershell
-modelhearth bench                 # decode x2 (cold, warm), prefill, cache status, VRAM
-modelhearth bench decode          # or: prefill
+modelhearth bench                 # writing speed x2 (cold, warm), prompt reading, the engine's counters, VRAM
+modelhearth bench decode          # writing only; or prefill, reading only
 ```
 
 Each run is saved to `~\.modelhearth\benchmarks\<timestamp>.txt` (the PowerShell version's are in
@@ -607,8 +607,16 @@ Each run is saved to `~\.modelhearth\benchmarks\<timestamp>.txt` (the PowerShell
 compare before and after a change. Each section ends with a `SUMMARY` line. Pause other clients (Open WebUI,
 tailnet users, the agents) first; they skew the numbers.
 
-Measured on the reference box (5070 Ti, PCIe Gen4 x16, 64 GB RAM, 64-slot bank): **83-97 t/s
-single stream** once warm, **113 t/s** total with 2 streams.
+It is the same benchmark on either engine: four prompts one at a time, then with two and with four requests at once (an
+engine set to fewer makes the rest wait), then prompts of up to 16,000 words. Measured on an RTX 5070 Ti (PCIe Gen4 x16, 64 GB
+RAM, a desktop running on the card) on 2026-12-15, with Qwen4 35B-A3B at 128k context, in tokens a second:
+
+| | Basalt 0.7.3, the README's entry | vLLM, the default entry |
+|---|---|---|
+| One request | 201 to 215 | 65 |
+| Two at once, together | 247 to 268 | 81 |
+| Four at once, together | 297 to 325 | 80 (at most two run) |
+| Reading a 16,000-word prompt | 3,520 to 3,760 | 1,570 |
 
 ## Python package
 

@@ -393,14 +393,15 @@ class Stack:
         say(", ".join(gpu) if gpu else "GPU: nvidia-smi didn't answer")
         say("note: other clients (Open WebUI, tailnet users, agents) skew results; pause them first")
         rates: list[float] = []
+        totals: dict[int, float] = {}
         prefill: float | None = None
         if kind in ("all", "decode"):
             say("")
             say("--- decode, run 1 (may be cold)")
-            rates = _bench.decode(client, model, say)
+            rates, totals = _bench.decode(client, model, say)
             say("")
             say("--- decode, run 2 (warm)")
-            rates = _bench.decode(client, model, say)
+            rates, totals = _bench.decode(client, model, say)
         if kind in ("all", "prefill"):
             say("")
             say("--- prefill")
@@ -418,7 +419,7 @@ class Stack:
         path = self._data_dir / "benchmarks" / f"{datetime.now():%Y%m%d-%H%M%S}.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return BenchResult(rates, prefill, status, int(vram[0]) if vram and vram[0].isdigit() else None, path)
+        return BenchResult(rates, totals, prefill, status, int(vram[0]) if vram and vram[0].isdigit() else None, path)
 
     # Docker, and the parts' compose services
 
