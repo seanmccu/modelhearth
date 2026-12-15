@@ -36,8 +36,9 @@ class Runner(Protocol):
         cwd: the folder it runs in (sbx wants a kit as a relative path)."""
         ...
 
-    def interactive(self, args: Sequence[str]) -> int:
-        """Runs a program on this terminal (a shell, a log that follows) and returns its exit code."""
+    def interactive(self, args: Sequence[str], *, input: str | None = None) -> int:
+        """Runs a program on this terminal (a shell, a log that follows) and returns its exit code. With input, that
+        text is its stdin, and only its output goes to the terminal."""
         ...
 
 
@@ -62,9 +63,11 @@ class SubprocessRunner:
             raise CommandFailed(args, done.returncode, done.stderr or done.stdout)
         return done
 
-    def interactive(self, args: Sequence[str]) -> int:
+    def interactive(self, args: Sequence[str], *, input: str | None = None) -> int:
         try:
-            return subprocess.call(list(args))
+            if input is None:
+                return subprocess.call(list(args))
+            return subprocess.run(list(args), input=input.encode("utf-8"), check=False).returncode   # bytes, as in run
         except FileNotFoundError as e:
             raise NotRunning(f"{args[0]} is not installed or not on PATH") from e
 

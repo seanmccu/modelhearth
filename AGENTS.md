@@ -62,7 +62,8 @@ Then search the README and the commands' `--help` for the old name or value befo
 
 - No PowerShell: a new part of the stack goes in `modelhearth` (`src/modelhearth/`), run by its `start`, `stop`, `status`
   and `test`, and what a computer needs for it in `setup`. `ci/check_repo.py` fails on a `*.ps1` file.
-- `*.sh`, `*.py`, `*.js`, `*.mjs`, `*.env`, `*.yaml`, `*.yml`, `*.toml`, `*.lock`: LF (see `.gitattributes`).
+- `*.sh`, `*.py`, `*.js`, `*.mjs`, `*.env`, `*.yaml`, `*.yml`, `*.toml`, `*.lock`, `*.Dockerfile`: LF (see
+  `.gitattributes`).
   Markdown: `text` (git stores LF, a Windows checkout has CRLF); keep a file's line endings as they are.
 - The Python package (`src/modelhearth/`): Python 3.12+, typed (mypy strict), standard library unless a dependency is
   agreed. The commands are the public interface: a change to a command, a switch or `--json` output is called out in

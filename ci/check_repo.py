@@ -31,6 +31,9 @@ MODELS_CODE = "src/modelhearth/_models.py"
 DOCS = ("README.md", "AGENTS.md")
 # Settings that must be exact pins, and what each looks like
 EXACT = {
+    "basalt.version": r"\d+\.\d+\.\d+",
+    "basalt.release_sha256": r"[0-9a-f]{64}",
+    "basalt.python.version": r"\d+\.\d+\.\d+",
     "vllm.extension.commit": r"[0-9a-f]{40}",
     "cosign.checksums_sha256": r"[0-9a-f]{64}",
     "cosign.version": r"\d+\.\d+\.\d+",

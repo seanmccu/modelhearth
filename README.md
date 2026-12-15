@@ -34,6 +34,7 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 | Extension and model in their volumes | `modelhearth setup` | `vllm.extension.commit`, the local model's `revision` |
 | vLLM image | `vllm.image` (from tag `vllm.image_tag`) | sha256 digest |
 | Extension | `vllm.extension.repo`, `vllm.extension.commit` | git commit |
+| Basalt's image, built on this computer (nothing runs it yet) | `src/modelhearth/payload/basalt.Dockerfile`, built by `src/modelhearth/_basalt_image.py` | `[basalt]`: the release's version and sha256, the CUDA and uv images (sha256 digests), Python's version; the server's Python packages by sha256 in the Dockerfile |
 | Model | the local model's `repo` and `revision` in the model list | Hugging Face revision |
 | vLLM launch flags | the local model's entry in the model list, made into vLLM's command in `src/modelhearth/_vllm.py` (`args`), in the compose service `model` (`_compose.py`) | |
 | Open WebUI container, web search and Native function calling defaults | `src/modelhearth/_openwebui.py`, its compose service in `_compose.py` | `openwebui.image` (from tag `openwebui.image_tag`, sha256 digest), `openwebui.function_calling` |
@@ -602,8 +603,11 @@ release. `renovate.json` holds the rules, and a `# renovate:` comment above a li
 - **Docker digests** (Postgres, vLLM) carry no release date, so the 14-day minimum can't apply to them. Check the
   image's date on Docker Hub before merging. Postgres' come on the first day of the month; vLLM's waits for the
   Dependency Dashboard (above).
+- **Basalt's base images** (`[basalt.base]` CUDA, `[basalt.uv]`): monthly, and CUDA stays on 13, which Basalt is
+  built for.
 - **Not tracked:** the local model's `revision` (`src/modelhearth/defaults/models.toml`), `[cosign] version` (empty
-  `checksums_sha256` with it) and the tool versions in CI's `env:` block. Bump those by hand.
+  `checksums_sha256` with it), Basalt's release, Python and Python packages (below), and the tool versions in CI's
+  `env:` block. Bump those by hand.
 
 Each PR's description says how to apply it:
 
@@ -614,11 +618,28 @@ Each PR's description says how to apply it:
 | `[openwebui] image_tag`, `image` | `uv run modelhearth backup` first, then `uv run modelhearth restart openwebui` |
 | `[vllm] image`, `[vllm.extension] commit` | `uv run modelhearth setup` (pulls the image, puts the extension in its volume), then `uv run modelhearth restart model` |
 | the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |
+| `[basalt.base]`, `[basalt.uv]` | nothing yet: no command builds Basalt's image so far |
 | CI actions | nothing: CI on the PR is the test |
 
 Then run `modelhearth test` and merge. CI has already checked the PR: a bad pin or a moved `# renovate:` comment fails
 `ci/check_repo.py`. **Rollback** is reverting the PR's commit and applying again. Open WebUI is the exception: it
 migrates its database on start, so restore the backup with `uv run modelhearth restore <zip>` too.
+
+**Basalt** publishes no image, so `modelhearth` builds one from its release
+([jesdga95/basalt](https://github.com/jesdga95/basalt/releases)) and gives it a local tag,
+`modelhearth-basalt:<version>-<hash>`. The hash covers the Dockerfile and every pin, so a change to either makes a new
+image and an unchanged one is never built twice. Renovate doesn't propose new releases, because a version without its
+checksum can't be built. To move to another release, at least 14 days old:
+
+1. Set `version` and `release_sha256` in `[basalt]` (`src/modelhearth/defaults/config.toml`). The release page shows
+   the sha256 of `basalt-v<version>-linux-x64.tar.gz`; check it against a download of your own.
+2. Compare the release's `requirements.txt` with the packages in `src/modelhearth/payload/basalt.Dockerfile`. For one
+   that changed, put in the new version and the sha256 of its wheel for Python 3.12 on x86-64 Linux, from its files on
+   PyPI. The build stops on a package or version that isn't there, or a wheel that doesn't match. Another Python
+   (`[basalt.python]`) needs its own wheels' hashes, and a `[basalt.uv]` new enough to know that version.
+
+Old images stay on disk until you delete them (`docker image ls modelhearth-basalt`, then `docker image rm`). They share
+the CUDA layers, so each one after the first takes about 0.45 GB.
 
 ## Testing and CI
 
@@ -675,11 +696,13 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   _server.py                       the local model's container: start, wait, status, test, activity, for any engine
   _bench.py                        the benchmarks
   _project.py                      the compose project's names: its services, volumes and the model's address
+  _basalt_image.py                 builds the image Basalt runs in, from payload/basalt.Dockerfile and the [basalt] pins
   _openwebui.py                    Open WebUI's environment, and the scripts its image runs (backup, restore, migration)
   _litellm.py, _pin.py, _tailnet.py  LiteLLM's secrets, keys and smoke test; pinning and cosign; the tailnet shares
   _models.py                       the model list (models.toml): LiteLLM's config, with every cloud model's provider
                                    filters, and OpenCode's entries
   payload/host-setup.sh            what setup installs as root on Linux or in WSL (Docker Engine, the NVIDIA toolkit)
+  payload/basalt.Dockerfile        the image Basalt runs in: its release and Python on NVIDIA's CUDA runtime, all pinned
   payload/ec_probe.py              WSL2 pinned-memory go/no-go (no downloads), run by setup
 tests/                             its pytest tests (settings/: a user's config.toml and models.toml for them)
 ci/render_compose.py               renders the compose file from the defaults for CI
