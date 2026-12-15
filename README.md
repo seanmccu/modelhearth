@@ -577,7 +577,9 @@ uv run pytest; uv run ruff check; uv run mypy
 ```
 
 **Releases** go to PyPI from `release.yml` in `.github/workflows/`, through trusted publishing (PyPI trusts that
-workflow in the repo's `pypi` environment, so no token is stored). Push a tag `vX.Y.Z` matching the version in
+workflow in the repo's `pypi` environment, so no token is stored). Each file it uploads carries a
+[PEP 740](https://peps.python.org/pep-0740/) attestation saying which repo, workflow and tag built it, which PyPI
+shows and anyone can verify. Push a tag `vX.Y.Z` matching the version in
 `pyproject.toml` to build and publish the package. Run it by hand with `placeholder` on to publish a `0.0.0` that only
 holds the name, for while the repo is private; it refuses once the name has a release.
 
