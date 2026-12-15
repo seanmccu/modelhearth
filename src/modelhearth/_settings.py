@@ -10,13 +10,13 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
 from . import _config
-from ._models import MODELS_NAME, GatewayModel, read_models
+from ._models import DEFAULT_LOCAL, MODELS_NAME, GatewayModel, read_models
 from ._paths import home_dir
 
 APP_NAME = "modelhearth"
@@ -172,8 +172,11 @@ class Settings:
 
     @property
     def offered(self) -> tuple[GatewayModel, ...]:
-        """The models LiteLLM offers: the cloud ones and the local one in use, since the card runs one at a time."""
-        return tuple(m for m in self.litellm.models if m.cloud or m == self.local_model)
+        """The models LiteLLM offers: the local one in use (the card runs one at a time), by its own name and as
+        local/default, and the cloud ones."""
+        local = self.local_model
+        named = (replace(local, name=DEFAULT_LOCAL, title="Local model"), local) if local else ()
+        return (*named, *(m for m in self.litellm.models if m.cloud))
 
 
 def _image(v: _config.Values, key: str, repo: str, tag: str, fix: str) -> ImageRef:
@@ -248,9 +251,14 @@ def models_file(defaults: Path, config: Path | None) -> Path:
 def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> LiteLLMSettings:
     clients = _clients(v)
     names = {m.name for m in models}
+    if any(not m.cloud for m in models):
+        names.add(DEFAULT_LOCAL)
     for client in clients:
         for name in client.models:
-            if name not in names:
+            if name == DEFAULT_LOCAL and name not in names:
+                v.problem(f"{v.name(('litellm', 'keys', client.name, 'models'))} names {name}, but {path} has no "
+                          "local model")
+            elif name not in names:
                 v.problem(f"{v.name(('litellm', 'keys', client.name, 'models'))} names {name}, which {path} "
                           "doesn't define")
     return LiteLLMSettings(

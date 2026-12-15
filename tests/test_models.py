@@ -67,14 +67,14 @@ def test_several_local_models_and_the_one_in_use(tmp_path: Path, monkeypatch: py
     first = load_settings(mine)   # none named: the first one
     assert first.local_model is not None and first.local_model.name == "local/qwen4-35b-a3b"
     # LiteLLM offers the one that runs, not the other
-    assert [m.name for m in first.offered] == ["local/qwen4-35b-a3b", "cloud/glm-5.3"]
+    assert [m.name for m in first.offered] == ["local/default", "local/qwen4-35b-a3b", "cloud/glm-5.3"]
     engine = engine_for(first)
     assert engine is not None and engine.image.pinned == image
     assert engine.image_setting == "local/qwen4-35b-a3b's image in the model list"
 
     mine.write_text('[model]\nuse = "local/x"\n', encoding="utf-8")
     other = load_settings(mine)
-    assert [m.name for m in other.offered] == ["local/x", "cloud/glm-5.3"]
+    assert [m.name for m in other.offered] == ["local/default", "local/x", "cloud/glm-5.3"]
     engine = engine_for(other)
     assert engine is not None and engine.served_name == "x"
     assert (engine.image, engine.image_setting) == (other.vllm.image, "vllm.image")
@@ -180,6 +180,7 @@ def test_a_list_without_the_local_model_is_cloud_only(tmp_path: Path) -> None:
      "a cloud model has no repo"),
     ('[[model]]\nname = "cloud/x"\nopenrouter = "a/b"\ncontext = 0\noutput = 1\n', "context must be a whole number"),
     ('[[model]]\nname = "cloud/x"\nopenrouter = "a/b"\ncontext = 1\noutput = 1\nprice = 3\n', "unknown price"),
+    (LOCAL_X.replace("local/x", "local/default"), "local/default is the gateway's name for the local model in use"),
     (LOCAL + LOCAL, "defines local/qwen4-35b-a3b twice"),
     ('model = "x"\n', "must be a list of [[model]] tables"),
     ('[other]\n', "only [[model]] tables belong here"),
@@ -218,7 +219,7 @@ def test_the_opencode_command_writes_a_key_s_models(tmp_path: Path) -> None:
     assert code == 0
     assert list(json.loads(text)["providers"]["litellm"]["models"]) == ["local/qwen4-35b-a3b"]
     code, text = opencode()
-    assert code == 0 and len(json.loads(text)["providers"]["litellm"]["models"]) == 4
+    assert code == 0 and len(json.loads(text)["providers"]["litellm"]["models"]) == 5   # and local/default
     path = tmp_path / "opencode" / "opencode.json"
     code, text = opencode("--key", "opencode", "--out", str(path))
     assert code == 0 and "wrote" in text and "4 models" in text

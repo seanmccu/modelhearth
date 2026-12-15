@@ -9,15 +9,16 @@ import json
 import os
 import shutil
 import time
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from secrets import token_urlsafe
 from typing import Literal
 
-from . import _bench, _compose, _config, _litellm, _openwebui, _pin, _project, _setup, _tailnet
+from . import _bench, _compose, _config, _litellm, _openwebui, _pin, _project, _setup, _tailnet, _use
 from ._docker import Compose, Docker
-from ._engine import Engine
+from ._engine import Engine, Place
 from ._engines import engine_for
 from ._errors import CommandFailed, ModelhearthError, NotRunning, SettingsError
 from ._http import Http, UrllibHttp
@@ -59,6 +60,7 @@ class Stack:
         self._secrets = _litellm.SecretStore(self._data_dir)
         self._sleep: Callable[[float], None] = time.sleep
         self._clock: Callable[[], float] = time.monotonic
+        self._environ: Mapping[str, str] = os.environ
         self._backups = Path.home() / "openwebui-backups"   # Open WebUI's backups, as the PowerShell scripts kept them
         # What setup looks at on this computer (tests replace them)
         self._home = Path.home()
@@ -147,6 +149,55 @@ class Stack:
         compose = self._litellm_compose()
         compose.up(["litellm"], recreate=True)
         self._after_up(compose, r)
+        return r
+
+    def use(self, name: str, *, on_line: OnLine | None = None) -> Report:
+        """Switches to another local model in the model list: downloads it if it isn't here (the running one goes on
+        meanwhile), writes [model] use to the user's config.toml, then stops the old one, starts the new one, points
+        LiteLLM at it and checks it with a chat."""
+        _use.check(self._settings, name, self._environ)
+        if self._docker.platform == "darwin":
+            raise SettingsError([self._no_model or "a Mac can't run the local model"])
+        before = self._settings.local_model
+        settings = replace(self._settings, model=replace(self._settings.model, use=name))
+        engine = engine_for(settings)
+        assert before is not None and engine is not None
+        r = Report(on_line)
+        self._docker_ready(r)
+        place = Place(self._docker, self._runner, self._data_dir, self._docker.mode == "wsl")
+        if not engine.setup_image(place, r):
+            return r
+        engine.setup_files(place, r, skip_model=False)
+        if not r.ok:
+            r.say(f"nothing changed: {before.name} stays in use")
+            return r
+        config = self._settings.config or self._data_dir / _config.CONFIG_NAME
+        r.section(f"Switching to {name}")
+        _use.write(config, name)
+        r.good(f'use = "{name}" under [model] in {config}')
+        self._settings = settings
+        server = self._model_server()
+        assert server is not None
+        compose = self._compose()
+        remove_old_container(self._docker, compose, r)
+        compose.stop([_project.MODEL_SERVICE])
+        booting = server.launch(r, recreate=True)
+        litellm = compose.container("litellm")
+        gateway = self._secrets.load() if litellm is not None and litellm.state == "running" else None
+        if gateway is not None:
+            r.section("Pointing LiteLLM at it")
+            compose.up(["litellm"], recreate=True)
+            if self._after_up(compose, r):
+                _litellm.ensure_keys(settings, self._secrets,
+                                     _litellm.LiteLLMAdmin(self._http, self.gateway_url, gateway.master_key), r)
+        if booting and server.wait(r):
+            self._test_model(r)
+            if gateway is not None:
+                keys = {c.name: key for c in settings.litellm.clients if (key := self._secrets.key(c.name))}
+                r.section("Through LiteLLM")
+                _litellm.local_check(settings, self._http, self.gateway_url, keys, True, r)
+        if not r.ok and before.name != name:
+            r.say(f"to go back: modelhearth use {before.name}")
         return r
 
     def status(self) -> list[PartStatus]:

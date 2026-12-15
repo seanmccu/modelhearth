@@ -114,11 +114,6 @@ class Engine(ABC):
 
     @property
     @abstractmethod
-    def detail(self) -> str:
-        """The model as `status` shows it."""
-
-    @property
-    @abstractmethod
     def pinned_image(self) -> ImageRef:
         """The image the defaults pin for this engine."""
 

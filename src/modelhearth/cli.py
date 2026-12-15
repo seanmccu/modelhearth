@@ -84,6 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--activity", action="store_true", help="model: one line per request with its speed")
     c = cmd("restart", "recreate one part, e.g. after changing the model list")
     c.add_argument("part", choices=PARTS)
+    c = cmd("use", "switch to another local model in the model list (no name: list them)")
+    c.add_argument("name", nargs="?", metavar="MODEL", help="its name in the model list, like local/qwen4-35b-a3b; "
+                   "downloads it if needed, sets [model] use in your config.toml, restarts the local model and LiteLLM")
     c = cmd("key", "print a client's LiteLLM key (several names: one name=key line each)")
     c.add_argument("names", nargs="+", metavar="name", help="a client, as in [litellm.keys.<name>]")
     cmd("sync-keys", "make the missing client keys and apply each key's models (start does it too)")
@@ -170,6 +173,16 @@ def _print_config(settings: Settings, as_json: bool, out: TextIO) -> None:
                 shown = " ".join(map(str, item)) if isinstance(item, list) else ("" if item is None else item)
                 print(f"{lead}{key}: {shown}".rstrip(), file=out)
     walk(data, "")
+
+
+def _print_local_models(settings: Settings, out: TextIO) -> None:
+    """Every local model in the model list, the one in use marked."""
+    local = [m for m in settings.litellm.models if not m.cloud]
+    if not local:
+        print(f"{settings.litellm.models_file} has no local model (cloud-only)", file=out)
+    for m in local:
+        print(f"{'*' if m == settings.local_model else ' '} {m.name:32} {m.title} on {m.engine}, context {m.context}",
+              file=out)
 
 
 def _opencode(settings: Settings, key: str | None, path: Path | None, out: TextIO) -> int:
@@ -283,6 +296,9 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
     if args.command == "config":
         _print_config(settings, args.json, out)
         return 0
+    if args.command == "use" and args.name is None:
+        _print_local_models(settings, out)
+        return 0
     if args.command == "opencode":
         return _opencode(settings, args.key, args.out, out)
     if args.command in SAY_SETTINGS and not args.quiet and not getattr(args, "json", False):
@@ -328,6 +344,8 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
             for line in stack.logs(args.part, follow=args.follow, tail=args.tail, activity=args.activity):
                 print(line, file=out, flush=True)
             return 0
+        case "use":
+            report = stack.use(args.name, on_line=show)
         case "restart":
             report = stack.restart(args.part, on_line=show)
         case "key":

@@ -1,0 +1,172 @@
+"""modelhearth use: switching between the model list's local models."""
+
+from __future__ import annotations
+
+import io
+import json
+import shutil
+import tomllib
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from conftest import MINE
+from stackworld import World, cloud_only, lines, make
+
+from modelhearth import Settings, SettingsError, Stack, _use, load_settings
+from modelhearth._litellm import SecretStore
+from modelhearth._report import Report
+from modelhearth.cli import main
+
+A, B = "local/qwen4-35b-a3b", "local/qwen4-small"
+
+
+def two_models(folder: Path) -> Settings:
+    """The test settings with a second local model, in a folder of their own."""
+    folder.mkdir()
+    shutil.copyfile(MINE, folder / "config.toml")
+    text = (MINE.parent / "models.toml").read_text(encoding="utf-8")
+    entry = text[text.index("[[model]]"):text.index("[model.expert_cache]")]
+    (folder / "models.toml").write_text(f"{text}\n{entry.replace(A, B)}", encoding="utf-8")
+    return load_settings(folder / "config.toml", environ={})
+
+
+def booted(tmp_path: Path, **state: object) -> tuple[World, Stack]:
+    """A stack that runs the first model, with LiteLLM up."""
+    world = World()
+    world.vllm_up, world.boot_after = False, 3
+    stack = make(tmp_path / "data", world, two_models(tmp_path / "mine"))
+    stack._environ = {}
+    assert stack.start(skip={"openwebui"}).ok
+    world.calls.clear()
+    for name, value in state.items():
+        setattr(world, name, value)
+    return world, stack
+
+
+def in_use(stack: Stack) -> str:
+    model = stack.settings.local_model
+    assert model is not None
+    return model.name
+
+
+def test_use_switches_the_model_and_litellm(tmp_path: Path) -> None:
+    world, stack = booted(tmp_path)
+    report = stack.use(B)
+    text = "\n".join(lines(report))
+    assert report.ok, text
+    config = tmp_path / "mine" / "config.toml"
+    assert tomllib.loads(config.read_text(encoding="utf-8"))["model"]["use"] == B
+    assert in_use(stack) == B and in_use(Stack(load_settings(config, environ={}))) == B
+    stopped = next(i for i, c in enumerate(world.calls) if c[-2:] == ("stop", "model"))
+    started = next(i for i, c in enumerate(world.calls) if "up" in c and c[-1] == "model")
+    gateway = next(i for i, c in enumerate(world.calls) if "up" in c and c[-1] == "litellm")
+    assert stopped < started < gateway
+    # LiteLLM offers the new one and local/default, not the old one
+    services = json.loads(world.inputs[-1])
+    offered = [m["model_name"] for m in json.loads(
+        next(iter(services["configs"].values()))["content"])["model_list"]]
+    assert offered[:2] == ["local/default", B] and A not in offered
+    assert {s.part.value: s for s in stack.status()}["model"].detail == f"{B} on vLLM"
+
+
+def test_the_old_settings_say_another_model_runs(tmp_path: Path) -> None:
+    """Switched by hand in config.toml: start and status say what runs, and don't restart it by themselves."""
+    world, stack = booted(tmp_path)
+    other = replace(stack.settings, model=replace(stack.settings.model, use=B))
+    later = make(tmp_path / "data", world, other)
+    detail = {s.part.value: s for s in later.status()}["model"].detail
+    assert detail == f"{A}, not {B}, the model in use (modelhearth restart model)"
+    started = "\n".join(lines(later.start(skip={"litellm", "openwebui"})))
+    assert f"{A} runs, not {B}, the model in use" in started
+    assert not any("up" in c and c[-1] == "model" for c in world.calls)
+
+
+def test_a_failed_download_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from modelhearth._vllm import VllmEngine
+    world, stack = booted(tmp_path)
+    before = (tmp_path / "mine" / "config.toml").read_bytes()
+    monkeypatch.setattr(VllmEngine, "setup_files", lambda self, place, r, skip_model: r.bad("no network"))
+    report = stack.use(B)
+    assert not report.ok and f"nothing changed: {A} stays in use" in "\n".join(lines(report))
+    assert (tmp_path / "mine" / "config.toml").read_bytes() == before and in_use(stack) == A
+    assert not any(c[-2:] == ("stop", "model") for c in world.calls)
+
+
+def test_a_model_that_does_not_start_says_how_to_go_back(tmp_path: Path) -> None:
+    _, stack = booted(tmp_path, vllm_dies=True, boot_after=99)
+    report = stack.use(B)
+    text = "\n".join(lines(report))
+    assert not report.ok and "the container stopped" in text and f"to go back: modelhearth use {A}" in text
+
+
+def test_use_leaves_a_stopped_litellm_alone(tmp_path: Path) -> None:
+    world, stack = booted(tmp_path)
+    world.running.discard("litellm")
+    assert stack.use(B).ok and "litellm" not in world.running
+
+
+def test_use_refuses_what_it_can_not_run(tmp_path: Path) -> None:
+    _, stack = booted(tmp_path)
+    with pytest.raises(SettingsError, match=f"local/nope isn't a local model in .*it has {A}, {B}"):
+        stack.use("local/nope")
+    with pytest.raises(SettingsError, match="cloud/glm-5.3 isn't a local model"):
+        stack.use("cloud/glm-5.3")
+    stack._environ = {"MODELHEARTH_MODEL_USE": A}
+    with pytest.raises(SettingsError, match=f"MODELHEARTH_MODEL_USE is {A}, which wins over"):
+        stack.use(B)
+    with pytest.raises(SettingsError, match="it has none"):
+        make(tmp_path / "cloud", World(), cloud_only()).use(B)
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("", f'[model]\nuse = "{B}"\n'),
+    ('[wsl]\nmemory = "8GB"\n', f'[wsl]\nmemory = "8GB"\n\n[model]\nuse = "{B}"\n'),
+    ("[model]\nport = 8001   # mine\n\n[wsl]\n", f'[model]\nuse = "{B}"\nport = 8001   # mine\n\n[wsl]\n'),
+    (f'[model]   # one\nport = 1\nuse = "{A}"   # two\n[wsl]\n',
+     f'[model]   # one\nport = 1\nuse = "{B}"   # two\n[wsl]\n'),
+    ("[model]\nuse = ''\n", f'[model]\nuse = "{B}"\n'),
+    ("[model]", f'[model]\nuse = "{B}"'),
+    (f'model.use = "{A}"\n', None),                 # written another way: left for the user
+    ('model = {port = 1}\n', None),
+])
+def test_the_setting_goes_in_and_the_rest_stays(text: str, expected: str | None) -> None:
+    assert _use.with_use(text, B) == expected
+
+
+def test_write_makes_the_file_and_keeps_its_line_endings(tmp_path: Path) -> None:
+    config = tmp_path / "new" / "config.toml"
+    _use.write(config, A)
+    assert tomllib.loads(config.read_text(encoding="utf-8")) == {"model": {"use": A}}
+    config.write_bytes(b"[model]\r\nport = 1\r\n")
+    _use.write(config, B)
+    assert config.read_bytes() == f'[model]\r\nuse = "{B}"\r\nport = 1\r\n'.encode()
+    config.write_text(f'model.use = "{A}"\n', encoding="utf-8")
+    with pytest.raises(SettingsError, match="can't change .* safely"):
+        _use.write(config, B)
+
+
+def test_use_without_a_name_lists_them(tmp_path: Path) -> None:
+    two_models(tmp_path / "mine")
+    out = io.StringIO()
+    assert main(["--config", str(tmp_path / "mine" / "config.toml"), "use"], out=out) == 0
+    first, second = out.getvalue().splitlines()
+    assert first.startswith(f"* {A}") and "on vllm, context 131072" in first and second.startswith(f"  {B}")
+
+
+def test_local_default_needs_a_local_model(tmp_path: Path) -> None:
+    (tmp_path / "models.toml").write_text('[[model]]\nname = "cloud/x"\nopenrouter = "a/b"\ncontext = 1\n'
+                                          "output = 1\n", encoding="utf-8")
+    (tmp_path / "config.toml").write_text("", encoding="utf-8")   # the default key names local/default
+    with pytest.raises(SettingsError, match="names local/default, but .* has no local model"):
+        load_settings(tmp_path / "config.toml", environ={})
+
+
+def test_the_secret_store_is_untouched(tmp_path: Path) -> None:
+    """Switching keeps every client's key."""
+    _, stack = booted(tmp_path)
+    store = SecretStore(tmp_path / "data")
+    store.ensure(Report())
+    before = {c.name: store.key(c.name) for c in stack.settings.litellm.clients}
+    assert stack.use(B).ok
+    assert {c.name: store.key(c.name) for c in stack.settings.litellm.clients} == before and all(before.values())

@@ -386,10 +386,6 @@ class VllmEngine(Engine):
         self._vm = served(settings)[1]
 
     @property
-    def detail(self) -> str:
-        return self._vm.folder
-
-    @property
     def pinned_image(self) -> ImageRef:
         return self.settings.vllm.image
 
