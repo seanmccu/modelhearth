@@ -349,6 +349,7 @@ def test_bench(tmp_path: Path) -> None:
     assert "--- decode, run 2 (warm)" in text and "SUMMARY decode_single_avg=" in text
     assert "SUMMARY prefill_16k_avg=" in text and "engine.hit_rate=0.84" in text
     assert "NVIDIA GeForce RTX 5070 Ti" in text and "bank_active=56" in text
+    assert "decode_2stream=" in text and "decode_4stream=" in text and set(result.at_once_tok_s) == {2, 4}
     assert len(result.decode_tok_s) == 4 and result.prefill_tok_s and result.vram_mib == 400
     assert result.cache["bank_slots"] == 56
 

@@ -105,7 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("images", nargs="*", metavar="IMAGE", help="vllm, litellm, postgres or openwebui "
                    "(default: all four)")
     c.add_argument("--dry-run", action="store_true", help="print the digests, don't write them")
-    c = cmd("bench", "benchmark the running local model")
+    c = cmd("bench", "benchmark the running local model: writing speed with one, two and four requests at once, and "
+            "prompt reading")
     c.add_argument("kind", nargs="?", choices=["all", "decode", "prefill"], default="all")
     c = cmd("config", "print the settings this tool reads, checked")
     c.add_argument("--json", action="store_true", help="as JSON")
