@@ -36,12 +36,18 @@ def models(tmp_path: Path, text: str) -> tuple[tuple[GatewayModel, ...], list[st
     return read_models(path, problems.append), problems
 
 
-def test_the_default_list_has_only_the_local_model() -> None:
-    """One entry describes the local model, how vLLM serves it included."""
+def test_the_default_list_has_one_model_on_either_engine() -> None:
+    """One entry describes a local model, how its engine serves it included. Basalt's comes first: the default."""
     s = load_settings()
     assert s.litellm.models_file == DEFAULTS.parent / "models.toml"
-    assert [(m.name, m.context, m.output) for m in s.litellm.models] == [("local/qwen4-35b-a3b", 131072, 32768)]
-    vm = s.litellm.models[0].vllm
+    assert [(m.name, m.engine, m.context, m.output) for m in s.litellm.models] == [
+        ("local/qwen4-35b-a3b", "basalt", 131072, 32768), ("local/qwen4-35b-a3b-vllm", "vllm", 131072, 32768)]
+    assert s.local_model == s.litellm.models[0]
+    b = s.litellm.models[0].basalt
+    assert b is not None
+    assert (b.repo, b.file, b.served_name, b.kv, b.max_running, b.vision, b.args) == (
+        "jesdga/Qwen4-35B-A3B-Basalt", "Qwen4-35B-A3B-NVFP4.basalt", "qwen4", "nvfp4", 4, False, ())
+    vm = s.litellm.models[1].vllm
     assert vm is not None and vm.args[0] == "--trust-remote-code"
     assert vm == VllmModel("local-inference-lab/Qwen4-35B-A3B-NVFP4", "2dcbb0bfb2aa3144d979d588ed01c97732aa5bee",
                            "Qwen4-35B-A3B-NVFP4", ("qwen4", "qwen4-35b-a3b"), 1400000000, 2048, False, vm.args,

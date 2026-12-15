@@ -99,10 +99,11 @@ def flag_values(command: list[str]) -> list[tuple[str, ...]]:
 
 @pytest.mark.parametrize("models", ["stack", "settings"])
 def test_the_default_model_list_gives_the_same_command_as_before(models: str) -> None:
-    """src/modelhearth/defaults/models.toml (no config.toml) and the one beside the test config.toml, which copies
-    it."""
+    """The vLLM entry in src/modelhearth/defaults/models.toml (no config.toml) and the one beside the test config.toml,
+    which copies it."""
     from modelhearth import load_settings
-    settings = load_settings() if models == "stack" else SETTINGS
+    settings = SETTINGS if models == "settings" else load_settings(
+        environ={"MODELHEARTH_MODEL_USE": "local/qwen4-35b-a3b-vllm"})
     assert _vllm.expert_cache(settings)
     assert flag_values(_vllm.args(settings, None)) == flag_values(OLD_COMMAND)
 

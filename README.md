@@ -3,9 +3,10 @@
 Paths and commands below are from this project's folder, the top of its repo.
 
 Reproducible setup for running **Qwen4-35B-A3B (NVFP4)** on a **16 GB RTX 5070 Ti** under
-**Windows 11 + WSL2**, using vLLM with the
-[vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache) extension, fronted by
-**Open WebUI** and shared over **Tailscale**. A pinned **LiteLLM** gateway in front of vLLM gives each
+**Windows 11 + WSL2**, using [Basalt](https://github.com/jesdga95/basalt), fronted by
+**Open WebUI** and shared over **Tailscale**. The model and the program that runs it can be swapped: the model list
+also has the same model on **vLLM** with the [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache)
+extension, and takes others ([Switching](#switching)). A pinned **LiteLLM** gateway in front of it gives each
 client (Open WebUI, OpenCode, ZeroClaw, tailnet users) its own key and budget, and adds optional
 cloud models through OpenRouter. Coding agents (such as the agent platform's sandboxes) are clients of LiteLLM
 too, each with its own key. Linux runs the same stack without WSL. **A Mac can't run local models**: it runs
@@ -17,11 +18,11 @@ checkout: see [Python package](#python-package)). `src/modelhearth/defaults/conf
 the pins; your own values go in your `config.toml` (`%USERPROFILE%\.modelhearth\config.toml`), read on top (see
 [Your settings](#your-settings)). The model, the expert-cache extension, vLLM's compile
 cache, Basalt's home folder, LiteLLM's database and Open WebUI's data are Docker volumes of the compose project `modelhearth` (in WSL's
-Docker, on its own disk). LiteLLM's secrets and client keys, Open WebUI's secret key, benchmark reports and vLLM's
-optional API key are in `modelhearth`'s home folder on Windows (`~\.modelhearth`). `modelhearth setup` is
+Docker, on its own disk). LiteLLM's secrets and client keys, Open WebUI's secret key, benchmark reports and the model
+server's optional API key are in `modelhearth`'s home folder on Windows (`~\.modelhearth`). `modelhearth setup` is
 idempotent: it checks each piece and only changes what's missing, so you can re-run it at any point.
 
-vLLM, LiteLLM, Open WebUI and the tailnet shares are run by `modelhearth`, the Python package in this folder. From a
+The local model, LiteLLM, Open WebUI and the tailnet shares are run by `modelhearth`, the Python package in this folder. From a
 checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands for that.
 
 ## What's captured
@@ -47,19 +48,20 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 ## Requirements
 
 - Windows 11, NVIDIA driver with WSL support, an RTX 5070 Ti (or another 16 GB Blackwell card)
-- 48 GB+ RAM recommended (the cache pins ~17 GiB; Windows caps pinned memory near 50% of RAM)
-- ~110 GB free disk (vLLM image ~20 GB, model ~43 GB, plus headroom)
-- The GPU on a CPU-attached PCIe x16 slot (cache misses are PCIe-bound)
+- 48 GB+ RAM recommended (the experts that don't fit on the card are pinned in RAM, ~17 GiB; Windows caps pinned memory near 50% of RAM)
+- ~60 GB free disk on an SSD (Basalt's image ~6 GB, its model ~34 GB, plus headroom). To run the model on vLLM too, ~110 GB
+  more (its image ~20 GB, its model ~43 GB, plus headroom)
+- The GPU on a CPU-attached PCIe x16 slot (experts that aren't on the card come over PCIe)
 - [uv](https://docs.astral.sh/uv/) for `modelhearth`: `winget install --id=astral-sh.uv -e`, and git
 - On Linux: the same, without WSL (`modelhearth setup` installs Docker Engine with get.docker.com and the NVIDIA
   Container Toolkit with apt). Without an NVIDIA GPU, only LiteLLM (cloud models) and Open WebUI run: start with
   `modelhearth start --skip model`
-- **On a Mac: no local models.** The local model runs in vLLM, which needs an NVIDIA GPU, and a Mac has none, so a
+- **On a Mac: no local models.** Basalt and vLLM need an NVIDIA GPU, and a Mac has none, so a
   Mac runs cloud models only, through LiteLLM and Open WebUI. Install Docker Desktop and uv (`brew install uv`)
   first. A first `modelhearth setup` sets up cloud models without asking ([Cloud only](#cloud-only)), and `start`,
   `test` and `status` leave the local model out without `--skip model`. Local models on a Mac are
   [issue #15](https://github.com/seanmccu/modelhearth/issues/15)
-- **Cloud models only** (no GPU, no 43 GB model): put a `models.toml` without the local model, only cloud ones,
+- **Cloud models only** (no GPU, no model to download): put a `models.toml` without the local model, only cloud ones,
   beside your `config.toml`, and point the client keys' `models` at them (see [Cloud only](#cloud-only)). Then none of
   the GPU, RAM and disk needs above apply
 - [Tailscale](https://tailscale.com/download/windows), only if you share over the tailnet
@@ -91,24 +93,25 @@ script. On a Mac it doesn't ask: a Mac can't run the local model, so it takes cl
   beside it): a model list of two OpenRouter models (DeepSeek V4.1 Flash, GLM 5.3), and Open WebUI's key
   (`[litellm.keys.openwebui]`) allowed to use them. It then asks for your OpenRouter API key without showing it
   (Enter skips it; `modelhearth openrouter-key` adds it later), and sets up without the GPU, WSL's NVIDIA tools, the
-  vLLM image or the model ([Cloud only](#cloud-only)). It never replaces a file that's already there. Every
+  engine's image or the model ([Cloud only](#cloud-only)). It never replaces a file that's already there. Every
   command finds the home folder's files by itself; a file named with `--config` needs `--config` on every command,
   or `MODELHEARTH_CONFIG` set to it (`setx MODELHEARTH_CONFIG "<file>"` and a new terminal), as it says.
 
 With a local model, `modelhearth setup` checks the NVIDIA driver, RAM and Tailscale, writes `.wslconfig` (`wsl.memory`, `wsl.swap`), then
 in WSL installs what's missing (systemd, git, Docker Engine, the NVIDIA Container Toolkit; sudo asks for your Linux
-password), checks the GPU in containers, runs the pinned-memory probe once per driver, pulls the pinned images, and
-puts the extension at `vllm.extension.commit` and the model at its `revision` into the `modelhearth` project's volumes. It
+password), builds Basalt's image, checks the card and the GPU in containers, pulls the other pinned images, and puts the
+model into the `modelhearth` project's volumes. For a model on vLLM it pulls vLLM's image instead, runs the pinned-memory
+probe once per driver, and puts the extension at `vllm.extension.commit` into its volume too. It
 restarts WSL itself when systemd or the docker group needs it, and stops with a clear message where you have to
 act: when Ubuntu isn't installed, run `wsl --install -d Ubuntu`, create your Linux user, then run it again.
 
-On first run it downloads about 63 GB (image plus model). `--skip-model` leaves the model out. Cloud only, it
+On first run it downloads about 36 GB (what Basalt's image is built from, and the model), or 63 GB for vLLM. `--skip-model` leaves the model out. Cloud only, it
 installs Docker in WSL and pulls the LiteLLM, Postgres and Open WebUI images.
 
 Then bring up the rest, in this order:
 
 ```powershell
-uv run modelhearth start            # vLLM (~10 min the first time, with its milestones), LiteLLM + Postgres,
+uv run modelhearth start            # the local model (~1 min, with its milestones), LiteLLM + Postgres,
                                                  # secrets, client keys, Open WebUI on http://localhost:3000 (pointed at LiteLLM)
 uv run modelhearth test
 ```
@@ -136,41 +139,41 @@ To share it on your tailnet: `modelhearth share`.
 ## Daily use
 
 From the checkout (`cd $HOME\git\modelhearth`), `modelhearth` starts, stops and checks the whole stack, or the parts
-`--skip` leaves in: `model` (the local model, in vLLM), `litellm` (with its Postgres) and `openwebui`.
+`--skip` leaves in: `model` (the local model), `litellm` (with its Postgres) and `openwebui`.
 
 ```powershell
-modelhearth start                         # all three; waits for the local model, "ready" after ~3 min (10+ on the very first boot)
+modelhearth start                         # all three; waits for the local model, "ready" after ~1 min (on vLLM ~3, and 10+ on its very first boot)
 modelhearth stop                          # all three; the data stays in the volumes
 modelhearth status                        # one line per part, plus every tailnet share on this PC (--json for scripts)
 modelhearth test                          # local model: health, models, a chat; LiteLLM: gateway, keys, local chat and tool call,
                                        # cloud calls; Open WebUI: health, image, its connection to LiteLLM
 modelhearth logs model --activity          # live activity: prefill and decode speed per request (below)
-modelhearth logs model --follow            # vLLM's whole log (or litellm, openwebui); --tail N for the last N lines (200)
+modelhearth logs model --follow            # its whole log (or litellm, openwebui); --tail N for the last N lines (200)
 modelhearth --quiet test                  # any command: print only the !! and FAIL lines
 modelhearth use                           # the model list's local models, the one in use marked
 modelhearth use local/<name>              # switch to another one (below)
 modelhearth restart model                 # after changing the local model in the model list (or litellm, openwebui)
 modelhearth share                         # once; persists across reboots; shares LiteLLM's /v1 and Open WebUI (--no-openwebui to skip)
 modelhearth share --stop                  # stop sharing them (--status lists them)
-modelhearth bench                         # decode + prefill; report saved in ~\.modelhearth\benchmarks
+modelhearth bench                         # writing and reading speed; report saved in ~\.modelhearth\benchmarks
 modelhearth backup                        # Open WebUI's accounts, chats and settings as a zip in ~\openwebui-backups
 ```
 
 No window has to stay open. WSL shuts down a while after its last session ends, which would stop Docker, so
 `modelhearth start` keeps a hidden WSL session open until `modelhearth stop` stops all three parts (it does nothing when
 Docker isn't in WSL). LiteLLM, Postgres and Open WebUI restart with Docker, so they come back on their own
-whenever WSL does; vLLM waits for `modelhearth start`. Open WebUI, OpenCode and ZeroClaw all go through LiteLLM.
+whenever WSL does; the local model waits for `modelhearth start`. Open WebUI, OpenCode and ZeroClaw all go through LiteLLM.
 
-While vLLM boots, `modelhearth start` prints each milestone (extension loaded, weights loaded, compile, CUDA graph
-capture, API up) and a status line every 15 s with the current phase, VRAM and RAM. If the container dies, it
-shows the last log lines. Ctrl+C stops watching, not vLLM. Before it starts vLLM it waits (up to `model.start_wait_minutes`)
+While the local model loads, `modelhearth start` prints each milestone (weights loaded, slots ready; on vLLM also the
+extension, compile and CUDA graph capture) and a status line every 15 s with the current phase, VRAM and RAM. If the container dies, it
+shows the last log lines. Ctrl+C stops watching, not the model. Before it starts the model it waits (up to `model.start_wait_minutes`)
 until other programs hold less than `model.start_max_used_mib` of the GPU's memory. It starts LiteLLM and Open WebUI
-first, so the gateway and the cloud models are up even when vLLM has to wait or can't start. If a container that
+first, so the gateway and the cloud models are up even when the local model has to wait or can't start. If a container that
 isn't this stack's holds the local model's port (for example the `vllm` container the PowerShell scripts before `modelhearth` made,
 which Docker starts again after a reboot), `start` names it and the commands that stop it for good, and `status`
 shows the local model as "not this stack's container".
 
-`modelhearth logs model --activity` is a live activity view, fed by vLLM's `/metrics`:
+`modelhearth logs model --activity` is a live activity view (here of vLLM, fed by its `/metrics`):
 
 ```
 [23:48:46] request started  (running 1, waiting 0)
@@ -186,10 +189,10 @@ the same `generating` and `done` lines, with the share of drafted tokens it acce
 
 Changing a setting takes effect on the next start after a stop, or right away with `modelhearth restart
 model` (or `litellm`, `openwebui`). A new model (`repo`, `revision`, `folder`, `file`) or `vllm.extension.commit` needs `modelhearth setup`
-first, which downloads it. `modelhearth start` leaves a vLLM that is already running alone.
+first, which downloads it. `modelhearth start` leaves a model server that is already running alone.
 
 Clients on the tailnet use **`http://<pc>.<tailnet>.ts.net:4000/v1`** (LiteLLM, model `local/qwen4-35b-a3b`, their
-own key from `modelhearth key <name>`). vLLM's port 8000 is not published on the tailnet, so
+own key from `modelhearth key <name>`). The model server's port 8000 is not published on the tailnet, so
 nothing there can skip LiteLLM's keys and budgets. If an older setup still publishes it, remove that
 share with `tailscale serve --http=8000 off` and move those clients from `:8000/v1` and `qwen4` to
 `:4000/v1`, `local/qwen4-35b-a3b` and a key.
@@ -252,13 +255,13 @@ A `models.toml` beside your `config.toml` replaces `src/modelhearth/defaults/mod
 
 ## LiteLLM gateway
 
-LiteLLM runs next to vLLM in WSL's Docker (the compose project `modelhearth`, with Postgres for keys and spend; it
-reaches vLLM and Postgres on the project's network) and serves the
-local model as `local/qwen4-35b-a3b` at `http://localhost:4000/v1` (vLLM itself still serves it as `qwen4`), and as
+LiteLLM runs next to the model server in WSL's Docker (the compose project `modelhearth`, with Postgres for keys and spend; it
+reaches both on the project's network) and serves the
+local model as `local/qwen4-35b-a3b` at `http://localhost:4000/v1` (the model server itself calls it `qwen4`), and as
 `local/default`, the local model in use, whichever that is.
 Model names follow `<local|cloud>/<model name with version>`.
 Each client gets its own key, limited to the `models` in its `[litellm.keys.<name>]` table, with a 30-day `budget`, so
-nothing shares the master key. vLLM still listens on `127.0.0.1:8000` for tools on this PC (the live
+nothing shares the master key. The model server still listens on `127.0.0.1:8000` for tools on this PC (the live
 monitor, benchmarks), but only LiteLLM is published on the tailnet.
 
 LiteLLM shipped malware twice in 2026 (1.82.7/1.82.8 in March, 1.107.0 in October), so both images
@@ -366,27 +369,30 @@ Clients that name `local/default` go on working across a switch; a client that n
 another runs. So give a client's key `local/default` in its `models`, and that name in the client's own settings. The
 defaults do that for Open WebUI's key.
 
-<a id="basalt"></a>**Basalt** is the other engine a local model can run on: `engine = "basalt"` in its entry.
+<a id="basalt"></a>**Basalt** is the engine the default local model runs on: `engine = "basalt"` in its entry. vLLM is the other.
 [Basalt](https://github.com/jesdga95/basalt) is one program with hand-made kernels for NVIDIA Blackwell cards (RTX 50
 series, driver 580 or newer). It runs only the models it has kernels for, from model files of its own (`.basalt`):
 [its list](https://github.com/jesdga95/basalt/blob/v0.7.3/docs/models/index.md) has Qwen4 35B-A3B, Qwen3.8 27B, Gemma 4
-and others, with their files on Hugging Face. An entry for one:
+and others, with their files on Hugging Face. The default model is one of them. An entry for another:
 
 ```
 [[model]]
-name = "local/qwen4-35b-a3b-basalt"
-title = "Qwen4 35B-A3B (Basalt)"
+name = "local/gemma-4-26b-a4b"
+title = "Gemma 4 26B-A4B"
 engine = "basalt"
-repo = "jesdga/Qwen4-35B-A3B-Basalt"
-revision = "fde27ca96fb02865c677d689a453ae23e826ddfb"
-file = "Qwen4-35B-A3B-NVFP4.basalt"
-sha256 = "09bc931b1a7b8e2544fcc2b9d8c567f72e778fd4b4cbad0d7c21f7a74e3d07c0"
-served_names = ["qwen4"]
+repo = "jesdga/Gemma-4-Basalt"
+revision = "cb6c5e5d400c0a0640bc64974449ac3cb367bb8e"
+file = "Gemma-4-26B-A4B-it-NVFP4-F8.basalt"
+sha256 = "47b5c5a4fcabee663544a4a6b1f7551bfe780b4925b02b6f1cd0ff5ae8e2db9d"
+served_names = ["gemma4"]
 context = 131072
 output = 32768
-kv = "nvfp4"
+kv = "fp8"
 max_running = 4
 ```
+
+Some need a larger card than 16 GB: each model's page there says what it takes. Basalt can keep the experts of some in RAM
+(Qwen4 35B-A3B and Gemma 4 26B-A4B, for example). Others, like Qwen3.6 35B-A3B, must fit on the card whole.
 
 `modelhearth setup` (or `use`) builds Basalt's image, reads the start of the model's file over the network and stops if
 this Basalt can't run the model, before it downloads the rest. A download that stopped goes on where it was, and the
@@ -397,7 +403,7 @@ network. It refuses requests for any other host name.
 <a id="cloud-only"></a>**Cloud only:** a model list with no model that has an `engine` has no local model.
 `modelhearth setup --models cloud` writes such a list for you (above). `modelhearth setup` then skips the GPU check, the NVIDIA tools, the engine's image and the model download, on any
 computer, and `modelhearth start`, `test` and `status` leave the local model out without `--skip model` (`status` shows it as
-`off`; `stop` still stops a model server left from before). A Mac leaves vLLM out the same way, whatever its model list
+`off`; `stop` still stops a model server left from before). A Mac leaves the local model out the same way, whatever its model list
 says. Each client key's `models` in your `config.toml` has to name
 models from your list, Open WebUI's too, since the defaults name the local one. For example, side by side:
 
@@ -500,11 +506,12 @@ Open WebUI's web search runs in Native mode: the model gets `search_web` and `fe
 decides when to call them, and can search, then open a result page, then answer. (Legacy mode
 searched once up front and pasted the results into the prompt.) Three pieces make it work:
 
-- **vLLM** parses the model's tool calls: `--enable-auto-tool-choice --tool-call-parser qwen4` in the local
+- **The local model's engine** parses its tool calls. Basalt does by itself, for every model it runs; vLLM needs
+  `--enable-auto-tool-choice --tool-call-parser qwen4` in the
   model's `args` (`src/modelhearth/defaults/models.toml`), matching `--reasoning-parser qwen4`. (`--enable-prompt-tokens-details`,
   which modelhearth always adds, puts the prefix-cache hits into each response's usage, so OpenCode's token counts
   show them.)
-- **LiteLLM** passes `tools` and `tool_choice` through to vLLM unchanged. `modelhearth test` checks
+- **LiteLLM** passes `tools` and `tool_choice` through to it unchanged. `modelhearth test` checks
   it with a real tool call to the local model.
 - **Open WebUI**: `modelhearth` passes the global model defaults from its settings to its container: Function
   Calling `openwebui.function_calling` (`native`), plus the Web Search capability and Web Search on under
@@ -559,27 +566,29 @@ existing logins stay valid. It contains private data: keep it out of git.
 
 ## Tuning (the local model's entry in the model list, then `modelhearth restart model` and `modelhearth restart litellm`)
 
-The local model's entry in the model list describes it whole: where it comes from, how vLLM
-serves it and what it needs from your card; `src/modelhearth/defaults/models.toml` describes each field. Its defaults are tuned for
-Qwen4 35B-A3B NVFP4 on a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+ of RAM, following
+The local model's entry in the model list describes it whole: where it comes from, how its engine
+serves it and what it needs from your card; `src/modelhearth/defaults/models.toml` describes each field. Its defaults are for
+Qwen4 35B-A3B NVFP4 on a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+ of RAM. Basalt fits itself to the card:
+it keeps as many of the model's experts there as fit and the rest in RAM. The vLLM entry's numbers are set by hand, following
 [Nick Pape's onboarding guide](https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md) for that card ("the guide"). On another card, start from the guide's
 "How to: change the suggested config".
 
 A `models.toml` beside your `config.toml` replaces `src/modelhearth/defaults/models.toml` whole, so copy the local model's entry from it
 and change what you need there. Another model (`repo`, `revision`, `folder`) needs `modelhearth setup`, which downloads
-it, before `modelhearth restart model`; another vLLM image (`vllm.image`) is a reviewed edit of `src/modelhearth/defaults/config.toml`,
+it, before `modelhearth restart model`; another engine version (`vllm.image`, `[basalt]`) is a reviewed edit of `src/modelhearth/defaults/config.toml`,
 since it's a pin.
 
 | In the entry | Effect |
 |---|---|
-| `context`, `kv_cache_bytes` | Context length (vLLM's `--max-model-len`) and the KV pool behind it; change them together. 64k = `65536` / `920000000`; 128k = `131072` / `1400000000` and lower the expert cache's `active` by ~7 slots. The pool is shared, so one very long session leaves less room for a second request. |
-| `max_batched_tokens` | Prefill chunk size. 2048 (default here) takes long-prompt prefill from ~1.2k to ~3k t/s in the guide's emulation for ~0.7 GB of GPU memory; 512 is the guide's base config. |
-| `vision` | `false` (default here) passes `--language-model-only`: text only, frees ~850 MiB to pay for the 2048 chunks. If you need image input: `vision = true` with `max_batched_tokens = 1024`. |
-| `served_names` | Model IDs clients may ask vLLM for: the first is the one LiteLLM uses, the rest are aliases. After changing the first, also `modelhearth restart litellm`. |
+| `context` | Context length, for Basalt and vLLM alike. A longer one takes room on the card from the model's experts, which makes it slower. |
+| `context`, `kv_cache_bytes` | On vLLM, the context (`--max-model-len`) and the KV pool behind it; change them together. 64k = `65536` / `920000000`; 128k = `131072` / `1400000000` and lower the expert cache's `active` by ~7 slots. The pool is shared, so one very long session leaves less room for a second request. |
+| `max_batched_tokens` | vLLM only: prefill chunk size. 2048 (default here) takes long-prompt prefill from ~1.2k to ~3k t/s in the guide's emulation for ~0.7 GB of GPU memory; 512 is the guide's base config. |
+| `vision` | `false` (default here) is text only. On Basalt, `true` takes room on the card only while it reads an image. On vLLM, `false` passes `--language-model-only`, which frees ~850 MiB to pay for the 2048 chunks. If you need image input: `vision = true` with `max_batched_tokens = 1024`. |
+| `served_names` | Model IDs clients may ask the engine for: the first is the one LiteLLM uses, the rest are aliases (Basalt takes one name). After changing the first, also `modelhearth restart litellm`. |
 | `image` | The engine's image for this model only, with its digest (`repo/name@sha256:...`), for a model that needs another version than the one `config.toml` pins. |
-| `args` | Its engine's other flags. The default's: Qwen4's reasoning and tool parsers, the NVFP4 KV cache, 20 GB of experts offloaded to RAM, one speculative token, two requests at once. |
-| `kv`, `max_running` | Basalt only: the KV cache's format (`int8` or the smaller `nvfp4`), and how many requests run at once. They share one KV pool, which always holds one conversation of the whole `context`. |
-| `[model.expert_cache]` | Runs the vllm-expert-cache extension (`[vllm.extension]` in the defaults), for the mixture-of-experts models it supports. Without it, the extension, its volume and `modelhearth setup`'s pinned-memory probe stay out. |
+| `args` | Its engine's other flags. The default vLLM entry's: Qwen4's reasoning and tool parsers, the NVFP4 KV cache, 20 GB of experts offloaded to RAM, one speculative token, two requests at once. |
+| `kv`, `max_running` | Basalt only: the KV cache's format (for Qwen `int8` or the smaller `nvfp4`, for Gemma 4 `fp8`), and how many requests run at once. They share one KV pool, which always holds one conversation of the whole `context`. |
+| `[model.expert_cache]` | vLLM only: runs the vllm-expert-cache extension (`[vllm.extension]` in the defaults), for the mixture-of-experts models it supports. Without it, the extension, its volume and `modelhearth setup`'s pinned-memory probe stay out. |
 | its `active` | Expert bank slots per layer. 56 (default here) pays for 128k context; 64 leaves room for a monitor on the card; 72 is the guide's default. Each 8 slots costs ~0.53 GiB. |
 | its `slots` | Slots reserved, so the bank can grow live with `ec_resize` (default 96). |
 | its `host_rows` | Host pool: system RAM holds only experts not in the bank. `"auto"` = `256 - active + 6`, ~4.4 GB less RAM once warm for ~1.5% speed; `256` = off. Boot peak RAM is unchanged. |
@@ -587,12 +596,12 @@ since it's a pin.
 `model.start_max_used_mib` (`[model] start_max_used_mib` in your `config.toml`) is the start-up guard: how much VRAM other
 apps may hold before the local model waits.
 
-The 2048-chunk and vision-off defaults follow the guide (addendum, 2026-12-06), which marks them as estimates until
+On vLLM, the 2048-chunk and vision-off defaults follow the guide (addendum, 2026-12-06), which marks them as estimates until
 validated on a real 16 GB card. After a few requests the bank must still hold `active` slots: `modelhearth logs model
 --activity` shows `bank N slots` with the hit rate and warns if the bank is empty, in which case lower `active` by 8.
 With vision off, image uploads (for example in Open WebUI) fail with an error.
 
-You can resize the bank live: `curl -s -X POST localhost:8000/collective_rpc -d '{"method":"ec_resize","args":["72"]}'` (in WSL, or
+You can resize vLLM's bank live: `curl -s -X POST localhost:8000/collective_rpc -d '{"method":"ec_resize","args":["72"]}'` (in WSL, or
 `curl.exe` on Windows).
 
 ## Benchmarks
@@ -603,7 +612,7 @@ modelhearth bench decode          # writing only; or prefill, reading only
 ```
 
 Each run is saved to `~\.modelhearth\benchmarks\<timestamp>.txt` (the PowerShell version's are in
-`~/vllm/benchmarks` in WSL), with the extension commit, bank size and VRAM recorded alongside, so you can
+`~/vllm/benchmarks` in WSL), with the engine, its settings and VRAM recorded alongside, so you can
 compare before and after a change. Each section ends with a `SUMMARY` line. Pause other clients (Open WebUI,
 tailnet users, the agents) first; they skew the numbers.
 
@@ -611,7 +620,7 @@ It is the same benchmark on either engine: four prompts one at a time, then with
 engine set to fewer makes the rest wait), then prompts of up to 16,000 words. Measured on an RTX 5070 Ti (PCIe Gen4 x16, 64 GB
 RAM, a desktop running on the card) on 2026-12-15, with Qwen4 35B-A3B at 128k context, in tokens a second:
 
-| | Basalt 0.7.3, the README's entry | vLLM, the default entry |
+| | Basalt 0.7.3 (the default) | vLLM (`local/qwen4-35b-a3b-vllm`) |
 |---|---|---|
 | One request | 201 to 215 | 65 |
 | Two at once, together | 247 to 268 | 81 |
@@ -726,7 +735,7 @@ To make CI a gate, protect the default branch with a ruleset that requires a pul
 `modelhearth: all checks` job. Requiring that one rather than each job means a job added, renamed or skipped needs no
 change to the ruleset.
 
-**On this PC**, with the stack running: `modelhearth test` checks vLLM's health, models and a chat, LiteLLM, and Open
+**On this PC**, with the stack running: `modelhearth test` checks the local model's health, models and a chat, LiteLLM, and Open
 WebUI's health and its connection to LiteLLM (`--skip openwebui` leaves a part out), and exits with code 1 if one
 fails. The checks CI runs, from a checkout (uv installs Python and the pinned tools):
 

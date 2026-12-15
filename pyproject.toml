@@ -3,7 +3,7 @@
 [project]
 name = "modelhearth"
 version = "0.1.0"
-description = "A local AI stack: vLLM, LiteLLM and Open WebUI in Docker, shared on a tailnet"
+description = "A local AI stack: a model server (Basalt or vLLM), LiteLLM and Open WebUI in Docker, shared on a tailnet"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = []

@@ -62,8 +62,8 @@ class ModelServer:
         if c is not None and c.state == "running" and not recreate:
             running = self._other_model(c.id)
             if running:
-                r.warn(f"{running} runs, not {self._engine.model.name}, the model in use: modelhearth restart model "
-                       "switches")
+                r.warn(f"{running} runs, not {self._engine.runs}, the model in use: modelhearth restart "
+                       "model switches")
                 return False
             if self.client.healthy():
                 r.good(f"already running on {self.client.base}/v1")
@@ -89,10 +89,11 @@ class ModelServer:
         return True
 
     def _other_model(self, container: str) -> str:
-        """The model this stack's container runs when it isn't the one in use; "" when it is (or doesn't say)."""
+        """What this stack's container runs when that isn't the model in use on its engine; "" when it is (or the
+        container doesn't say)."""
         info = self._docker.inspect("container", container) or {}
         name = str((info.get("Config", {}).get("Labels") or {}).get(MODEL_LABEL) or "")
-        return "" if name == self._engine.model.name else name
+        return "" if name == self._engine.runs else name
 
     def _other_on_port(self, port: int) -> str | None:
         """A container outside this stack that publishes the port, running or restarting, e.g. a vLLM from before
@@ -222,10 +223,10 @@ class ModelServer:
         other = self._other_model(c.id)
         if other:
             return PartStatus(Part.MODEL, "running" if up else "starting", url,
-                              f"{other}, not {self._engine.model.name}, the model in use (modelhearth restart model)")
+                              f"{other}, not {self._engine.runs}, the model in use (modelhearth restart model)")
         if not up:
             return PartStatus(Part.MODEL, "starting", url, f"loading (modelhearth logs {MODEL_SERVICE} --follow)")
-        return PartStatus(Part.MODEL, "running", url, f"{self._engine.model.name} on {self._engine.title}")
+        return PartStatus(Part.MODEL, "running", url, self._engine.runs)
 
     def test(self, r: Report) -> None:
         """Health, the model list and one short chat."""

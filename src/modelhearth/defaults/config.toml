@@ -6,7 +6,7 @@
 # Format: TOML. "" leaves an optional setting empty.
 # A '# renovate: ...' comment marks a pin Renovate updates by PR (renovate.json, README "Updates").
 # Keep it directly above its line(s), and keep the pairs it spans (image_tag then image) together.
-# The local model, what it needs from the card and how vLLM serves it are in the model list (models.toml beside
+# The local models, what each needs from the card and how its engine serves it are in the model list (models.toml beside
 # this file, or beside your config.toml).
 
 # ---- The local model, whatever engine runs it ------------------------------------------------
@@ -23,7 +23,7 @@ port = 8000
 start_max_used_mib = 1600
 start_wait_minutes = 15
 
-# ---- vLLM (pinned for reproducibility) ------------------------------------------------------
+# ---- vLLM (pinned for reproducibility; used by the local models whose engine is "vllm") --------
 [vllm]
 # Docker Hub tag image was pinned from. Renovate proposes its new digests together with [vllm.extension] commit, on
 # approval only. To apply: modelhearth setup (pulls the image, updates the extension's volume), then

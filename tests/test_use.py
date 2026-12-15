@@ -76,9 +76,9 @@ def test_the_old_settings_say_another_model_runs(tmp_path: Path) -> None:
     other = replace(stack.settings, model=replace(stack.settings.model, use=B))
     later = make(tmp_path / "data", world, other)
     detail = {s.part.value: s for s in later.status()}["model"].detail
-    assert detail == f"{A}, not {B}, the model in use (modelhearth restart model)"
+    assert detail == f"{A} on vLLM, not {B} on vLLM, the model in use (modelhearth restart model)"
     started = "\n".join(lines(later.start(skip={"litellm", "openwebui"})))
-    assert f"{A} runs, not {B}, the model in use" in started
+    assert f"{A} on vLLM runs, not {B} on vLLM, the model in use" in started
     assert not any("up" in c and c[-1] == "model" for c in world.calls)
 
 

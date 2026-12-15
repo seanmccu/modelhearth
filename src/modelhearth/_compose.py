@@ -106,7 +106,7 @@ def render(settings: Settings, litellm_env: Mapping[str, str], db_password: str,
                 # Its old name still works on the network, for a connection Open WebUI's database keeps
                 "networks": {"default": {"aliases": [OLD_MODEL_SERVICE]}},
                 # Which model it runs, for modelhearth status: the settings may name another by now
-                "labels": {_project.MODEL_LABEL: settings.local_model.name if settings.local_model else ""},
+                "labels": {_project.MODEL_LABEL: engine.runs if engine else ""},
                 **runs,
             },
             "openwebui": {
