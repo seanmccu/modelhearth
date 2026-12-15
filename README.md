@@ -652,7 +652,7 @@ fails. The checks CI runs, from a checkout (uv installs Python and the pinned to
 ```powershell
 python3 ci/check_repo.py     # the rules; any Python 3.11+
 uv sync --locked
-uv run pytest                # --cov for coverage
+uv run pytest                # in parallel (-n 0: one at a time); --cov for coverage
 uv run ruff check
 uv run mypy
 ```
