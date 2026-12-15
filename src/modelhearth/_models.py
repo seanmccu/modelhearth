@@ -35,6 +35,8 @@ DEFAULT_MODELS = Path(__file__).resolve().parent / "defaults" / MODELS_NAME
 # ci/check_repo.py, which checks the two are the same.
 CHINA_PROVIDERS = ("baidu", "alibaba", "deepseek", "z-ai", "streamlake", "stepfun", "siliconflow", "moonshotai",
                    "minimax", "tencent", "xiaomi", "novita", "nex-agi")
+# What clients can always ask for, whichever local model runs. The gateway adds it; a model list can't define it.
+DEFAULT_LOCAL = "local/default"
 FP8_OR_BETTER = ("fp8", "fp16", "bf16", "fp32")
 _NAME = re.compile(r"(local|cloud)/[a-z0-9][a-z0-9._-]*")
 _OPENROUTER_ID = re.compile(r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._:-]*")
@@ -94,6 +96,11 @@ class GatewayModel:
     @property
     def cloud(self) -> bool:
         return bool(self.openrouter)
+
+    @property
+    def engine(self) -> str:
+        """What runs a local model, by its name in the model list; "" for a cloud model."""
+        return "vllm" if self.vllm else ""
 
     @property
     def served_name(self) -> str:
@@ -210,6 +217,10 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
             problem(f"{where}: unknown {', '.join(others)} (known: {', '.join(sorted(_KEYS))})")
         if not isinstance(name, str) or not _NAME.fullmatch(name):
             problem(f"{where}: name must be <local|cloud>/<model name with version>, like cloud/glm-5.3")
+            continue
+        if name == DEFAULT_LOCAL:
+            problem(f"{where}: {DEFAULT_LOCAL} is the gateway's name for the local model in use; give this one a name "
+                    "of its own")
             continue
         engine, openrouter = entry.get("engine"), entry.get("openrouter", "")
         if set(entry) & set(_OLD_KEYS):

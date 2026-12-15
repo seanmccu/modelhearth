@@ -19,7 +19,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from . import _models, _openwebui
+from . import _models, _openwebui, _project
 from ._engines import engine_for
 from ._project import (
     DB_VOLUME,
@@ -105,6 +105,8 @@ def render(settings: Settings, litellm_env: Mapping[str, str], db_password: str,
                 "ports": loopback(settings.model.port, MODEL_PORT),
                 # Its old name still works on the network, for a connection Open WebUI's database keeps
                 "networks": {"default": {"aliases": [OLD_MODEL_SERVICE]}},
+                # Which model it runs, for modelhearth status: the settings may name another by now
+                "labels": {_project.MODEL_LABEL: settings.local_model.name if settings.local_model else ""},
                 **runs,
             },
             "openwebui": {

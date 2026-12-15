@@ -63,6 +63,7 @@ class World:
         self.owui_reaches_litellm = True
         self.python: list[tuple[tuple[str, ...], str]] = []   # docker run ... python3 - and the script it got
         self.started_at = "0001-01-01T00:00:00Z"   # what docker inspect says (Docker's zero time: never started)
+        self.labels: dict[str, str] = {}    # the model container's, from the compose file it was made from
         self.log_since: list[str] = []      # docker logs --since, as asked
         self.on_8000: list[str] = []        # containers outside the project that publish port 8000
 
@@ -143,7 +144,8 @@ class World:
                 self.inspect_failures -= 1
                 return self._done(args, code=1)
             return self._done(args, json.dumps([{"Image": f"sha256:{service}", "State": {
-                "Running": service in self.running, "StartedAt": self.started_at}}]))
+                "Running": service in self.running, "StartedAt": self.started_at},
+                "Config": {"Labels": self.labels if service == "model" else {}}}]))
         if d[:2] == ("image", "inspect"):
             return self._done(args, json.dumps([{"RepoDigests": self.image_digests}]))
         if d[:2] == ("volume", "inspect"):
@@ -160,6 +162,10 @@ class World:
             return self._logs(d, args)
         if d[0] == "exec" and "pg_dump" in d:
             return self._done(args, "CREATE TABLE x;\n-- PostgreSQL database dump complete\n")
+        if d[0] == "run" and "--gpus" in d:
+            return self._done(args, "GPU 0: NVIDIA GeForce RTX 5070 Ti (UUID: GPU-x)\n")
+        if d[0] == "run" and "du -sh" in d[-1]:
+            return self._done(args, "43G\n")
         if d[0] == "run" and "model-ok" in d[-1]:   # the volumes' check (without the extension's HEAD when it's off)
             head = self.ext_head if "cat /ext/.git/HEAD" in d[-1] else ""
             return self._done(args, f"{head}\n" + ("model-ok\n" if self.model_in_volume else ""))
@@ -196,6 +202,7 @@ class World:
                 self.running |= set(services)
                 if "model" in services:
                     self.log_reads = 0
+                    self.labels = json.loads(self.inputs[-1])["services"]["model"]["labels"]
         elif sub[0] == "stop":
             self.running -= set(sub[1:])
         elif sub[0] == "ps":

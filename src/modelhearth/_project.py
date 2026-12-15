@@ -9,6 +9,7 @@ PROJECT = "modelhearth"
 # its container. LiteLLM and Open WebUI reach it as http://model:8000; model.port is where this computer does.
 MODEL_SERVICE = "model"
 MODEL_PORT = 8000
+MODEL_LABEL = "modelhearth.model"   # the container's label with the name of the model it runs
 MODEL_URL = f"http://{MODEL_SERVICE}:{MODEL_PORT}"
 # What the service was called when vLLM was the only engine: its container is removed when a new one starts
 OLD_MODEL_SERVICE = "vllm"

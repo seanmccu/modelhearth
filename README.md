@@ -147,7 +147,9 @@ modelhearth test                          # local model: health, models, a chat;
 modelhearth logs model --activity          # live activity: prefill and decode speed per request (below)
 modelhearth logs model --follow            # vLLM's whole log (or litellm, openwebui); --tail N for the last N lines (200)
 modelhearth --quiet test                  # any command: print only the !! and FAIL lines
-modelhearth restart model                  # after changing the local model in the model list (or litellm, openwebui)
+modelhearth use                           # the model list's local models, the one in use marked
+modelhearth use local/<name>              # switch to another one (below)
+modelhearth restart model                 # after changing the local model in the model list (or litellm, openwebui)
 modelhearth share                         # once; persists across reboots; shares LiteLLM's /v1 and Open WebUI (--no-openwebui to skip)
 modelhearth share --stop                  # stop sharing them (--status lists them)
 modelhearth bench                         # decode + prefill; report saved in ~\.modelhearth\benchmarks
@@ -251,7 +253,8 @@ A `models.toml` beside your `config.toml` replaces `src/modelhearth/defaults/mod
 
 LiteLLM runs next to vLLM in WSL's Docker (the compose project `modelhearth`, with Postgres for keys and spend; it
 reaches vLLM and Postgres on the project's network) and serves the
-local model as `local/qwen4-35b-a3b` at `http://localhost:4000/v1` (vLLM itself still serves it as `qwen4`).
+local model as `local/qwen4-35b-a3b` at `http://localhost:4000/v1` (vLLM itself still serves it as `qwen4`), and as
+`local/default`, the local model in use, whichever that is.
 Model names follow `<local|cloud>/<model name with version>`.
 Each client gets its own key, limited to the `models` in its `[litellm.keys.<name>]` table, with a 30-day `budget`, so
 nothing shares the master key. vLLM still listens on `127.0.0.1:8000` for tools on this PC (the live
@@ -310,7 +313,7 @@ models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]   # applied to the
   setup keeps its connection: run `modelhearth key openwebui`, then in Admin Panel > Settings > Connections edit the
   existing OpenAI connection: URL `http://litellm:4000/v1` (LiteLLM's name on the compose project's network;
   `localhost` is the container itself), Auth `Bearer`, key = that value. Edit it rather than adding a second
-  connection. Through LiteLLM the model is named `local/qwen4-35b-a3b`, so check its web search settings again
+  connection. Through LiteLLM the model is named as in its key's `models` (`local/default` with the defaults), so check its web search settings again
   (see [Web search](#web-search-native-function-calling)). `modelhearth test` fails while a connection points at
   `localhost`.
 - Agent sandboxes (`sandcrew`): a key each, added like the other clients. `modelhearth key` with several names
@@ -351,6 +354,16 @@ provider entries for it (`--key <name>`: only that key's models; `--out <file>`:
 another version than the pinned one, its own engine `image` (with its digest). The card runs one at a time: the one
 `[model] use` names in your `config.toml`, or the list's first. `modelhearth setup` downloads that one, LiteLLM offers
 it and the cloud models, and a client key may name the others too, for when they run.
+
+<a id="switching"></a>**Switching between them:** `modelhearth use local/<name>` downloads the model if it isn't here
+(the running one goes on meanwhile), writes `[model] use` to your `config.toml` (making the file if there is none),
+stops the old one, starts the new one, recreates LiteLLM and checks it with a chat and a tool call. The local model is
+away while the new one loads; the cloud models only for the seconds LiteLLM takes to restart. If the new one doesn't
+start, it says the command that goes back.
+
+Clients that name `local/default` go on working across a switch; a client that names one model gets an error while
+another runs. So give a client's key `local/default` in its `models`, and that name in the client's own settings. The
+defaults do that for Open WebUI's key.
 
 <a id="cloud-only"></a>**Cloud only:** a model list with no model that has an `engine` has no local model.
 `modelhearth setup --models cloud` writes such a list for you (above). `modelhearth setup` then skips the GPU check, the NVIDIA tools, the vLLM image and the model download, on any
@@ -463,7 +476,7 @@ searched once up front and pasted the results into the prompt.) Three pieces mak
   which modelhearth always adds, puts the prefix-cache hits into each response's usage, so OpenCode's token counts
   show them.)
 - **LiteLLM** passes `tools` and `tool_choice` through to vLLM unchanged. `modelhearth test` checks
-  it with a real tool call to `local/qwen4-35b-a3b`.
+  it with a real tool call to the local model.
 - **Open WebUI**: `modelhearth` passes the global model defaults from its settings to its container: Function
   Calling `openwebui.function_calling` (`native`), plus the Web Search capability and Web Search on under
   Default Features, for every model. Web search is on, and searches use `openwebui.web_search_engine`.
@@ -695,6 +708,7 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   defaults/models.toml             the default model list: the local model only
   _config.py, _settings.py         reading the settings: the defaults, your config.toml, MODELHEARTH_* variables; checked
   _setup.py                        modelhearth setup: .wslconfig, the distro, Docker, the GPU, the probe, images, extension, model
+  _use.py                          modelhearth use: writes [model] use to your config.toml
   _starter.py                      the starter config.toml and models.toml modelhearth setup --models cloud writes
   _docker.py, _compose.py          Docker natively or in WSL ([docker] mode); the compose project modelhearth, rendered
   _engine.py, _engines.py          what an engine (the program that runs the local model) tells the rest; which one is used

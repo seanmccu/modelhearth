@@ -12,8 +12,8 @@
 # ---- The local model, whatever engine runs it ------------------------------------------------
 [model]
 # Which local model in the model list (models.toml) runs, by its name there, like local/qwen4-35b-a3b; "" for the
-# first one. After changing it: modelhearth setup (downloads it), modelhearth restart model, then modelhearth
-# restart litellm.
+# first one. modelhearth use <name> switches: it downloads the model, writes this setting to your config.toml and
+# restarts what needs it.
 use = ""
 # Its port on this computer's loopback (on Windows, WSL forwards it, so nothing else may use it). LiteLLM and
 # Open WebUI reach it inside the compose project, not through this port. Apply with modelhearth restart model.
@@ -144,11 +144,12 @@ db_port = 5433
 # created; change an existing key's in LiteLLM's admin UI.
 # models: the models the key may call. modelhearth start and modelhearth sync-keys apply them to existing keys, so this
 # is the source of truth for model access. Names are <local|cloud>/<model name with version>, as in the model list
-# (models.toml beside this file, or beside your config.toml). The defaults have no cloud models, so the key gets
-# the local one.
+# (models.toml beside this file, or beside your config.toml). The defaults have no cloud models.
+# local/default is the local model in use, whichever that is: a client that names it goes on working when you switch
+# (modelhearth use). A key that names a local model gets it only while that one runs.
 [litellm.keys.openwebui]
 budget = 10
-models = ["local/qwen4-35b-a3b"]
+models = ["local/default"]
 
 # Postgres for LiteLLM's keys and spend: the major version, then its image by digest (modelhearth pin postgres).
 # A new major version can't read the old one's data files, so moving to one needs a dump and restore.

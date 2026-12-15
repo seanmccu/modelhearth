@@ -280,7 +280,7 @@ def test_restart_status_and_test(tmp_path: Path) -> None:
     assert statuses["model"].state == "missing"
     assert stack.start(skip={"openwebui", "litellm"}).ok
     vllm = {s.part.value: s for s in stack.status()}["model"]
-    assert (vllm.state, vllm.detail) == ("running", f"{SERVED.folder} on vLLM")
+    assert (vllm.state, vllm.detail) == ("running", "local/qwen4-35b-a3b on vLLM")
 
     tested = stack.test(skip={"openwebui", "litellm"})
     text = "\n".join(lines(tested))

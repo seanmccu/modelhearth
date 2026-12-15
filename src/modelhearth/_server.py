@@ -10,7 +10,7 @@ from ._docker import Compose, Docker
 from ._engine import Engine
 from ._errors import CommandFailed, ModelhearthError, NotRunning
 from ._http import Http
-from ._project import MODEL_SERVICE, OLD_MODEL_SERVICE, PROJECT
+from ._project import MODEL_LABEL, MODEL_SERVICE, OLD_MODEL_SERVICE, PROJECT
 from ._report import Report
 from ._settings import Part, Settings
 from ._types import PartStatus
@@ -60,6 +60,11 @@ class ModelServer:
         remove_old_container(self._docker, compose, r)
         c = compose.container(MODEL_SERVICE)
         if c is not None and c.state == "running" and not recreate:
+            running = self._other_model(c.id)
+            if running:
+                r.warn(f"{running} runs, not {self._engine.model.name}, the model in use: modelhearth restart model "
+                       "switches")
+                return False
             if self.client.healthy():
                 r.good(f"already running on {self.client.base}/v1")
                 return False
@@ -82,6 +87,12 @@ class ModelServer:
         compose.up([MODEL_SERVICE], recreate=recreate)
         r.good(self._engine.launched(self._key))
         return True
+
+    def _other_model(self, container: str) -> str:
+        """The model this stack's container runs when it isn't the one in use; "" when it is (or doesn't say)."""
+        info = self._docker.inspect("container", container) or {}
+        name = str((info.get("Config", {}).get("Labels") or {}).get(MODEL_LABEL) or "")
+        return "" if name == self._engine.model.name else name
 
     def _other_on_port(self, port: int) -> str | None:
         """A container outside this stack that publishes the port, running or restarting, e.g. a vLLM from before
@@ -208,9 +219,13 @@ class ModelServer:
                 return PartStatus(Part.MODEL, "running", url,
                                   "not this stack's container (modelhearth start says which)")
             return PartStatus(Part.MODEL, "stopped", url, "stopped (modelhearth start)")
+        other = self._other_model(c.id)
+        if other:
+            return PartStatus(Part.MODEL, "running" if up else "starting", url,
+                              f"{other}, not {self._engine.model.name}, the model in use (modelhearth restart model)")
         if not up:
             return PartStatus(Part.MODEL, "starting", url, f"loading (modelhearth logs {MODEL_SERVICE} --follow)")
-        return PartStatus(Part.MODEL, "running", url, f"{self._engine.detail} on {self._engine.title}")
+        return PartStatus(Part.MODEL, "running", url, f"{self._engine.model.name} on {self._engine.title}")
 
     def test(self, r: Report) -> None:
         """Health, the model list and one short chat."""
