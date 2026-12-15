@@ -1,4 +1,4 @@
-"""Shared fixtures: the package's defaults, an owner's config.toml, and fakes for programs and HTTP."""
+"""Shared fixtures: the package's defaults, a user's config.toml, and fakes for programs and HTTP."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from modelhearth._config import Key, read
 from modelhearth._settings import DEFAULTS
 
 # DEFAULTS is the package's own: src/modelhearth/defaults/config.toml.
-# A folder like an owner's home folder: its config.toml (MINE) is read on top of DEFAULTS by the tests that need more
+# A folder like a user's home folder: its config.toml (MINE) is read on top of DEFAULTS by the tests that need more
 # than the defaults, and its models.toml replaces the defaults' model list
 SETTINGS = Path(__file__).resolve().parent / "settings"
 MINE = SETTINGS / "config.toml"

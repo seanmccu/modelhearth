@@ -45,7 +45,7 @@ models = ["cloud/deepseek-v4.1-flash", "cloud/glm-5.3"]
 
 
 def write_starter(config: Path) -> list[Path]:
-    """Writes config (the owner's config.toml) and models.toml beside it for cloud models only, and returns what it
+    """Writes config (the user's config.toml) and models.toml beside it for cloud models only, and returns what it
     wrote: nothing when both are there already (setup run again). SettingsError, and nothing written, when only one
     is."""
     files = {config: STARTER_CONFIG, config.parent / MODELS_NAME: STARTER_MODELS}

@@ -1,4 +1,4 @@
-"""The local AI stack's settings: the package's defaults/config.toml, the owner's config.toml on top
+"""The local AI stack's settings: the package's defaults/config.toml, the user's config.toml on top
 and MODELHEARTH_* environment variables over both (_config.py says how), for vLLM, LiteLLM, Open WebUI, the tailnet and
 Docker, typed and checked.
 
@@ -23,7 +23,7 @@ APP_NAME = "modelhearth"
 # The package's defaults and pins, shipped in the package, so an installed tool finds them too. pin
 # writes them in a checkout of the project.
 DEFAULTS = Path(__file__).resolve().parent / "defaults" / _config.CONFIG_NAME
-# The owner's config.toml, when it isn't the home folder's (~/.modelhearth/config.toml)
+# The user's config.toml, when it isn't the home folder's (~/.modelhearth/config.toml)
 CONFIG_ENV_VAR = "MODELHEARTH_CONFIG"
 # Moves the home folder
 HOME_ENV_VAR = "MODELHEARTH_HOME"
@@ -102,7 +102,7 @@ class LiteLLMSettings:
     db_port: int
     clients: tuple[ClientKey, ...]
     models: tuple[GatewayModel, ...] = ()   # the model list, from models_file
-    models_file: Path | None = None          # models.toml beside the owner's config.toml, else the defaults'
+    models_file: Path | None = None          # models.toml beside the user's config.toml, else the defaults'
 
     def client(self, name: str) -> ClientKey | None:
         return next((c for c in self.clients if c.name == name), None)
@@ -146,7 +146,7 @@ class Settings:
     openwebui: OpenWebUISettings
     tailnet: TailnetSettings
     docker: DockerSettings
-    config: Path | None = None        # the owner's config.toml read on top of the defaults, if any
+    config: Path | None = None        # the user's config.toml read on top of the defaults, if any
 
 
 def _image(v: _config.Values, key: str, repo: str, tag: str, fix: str) -> ImageRef:
@@ -166,7 +166,7 @@ def _vllm(v: _config.Values) -> VllmSettings:
 
 
 def _clients(v: _config.Values) -> tuple[ClientKey, ...]:
-    """One key per [litellm.keys.<name>] table: the defaults' first, then the owner's."""
+    """One key per [litellm.keys.<name>] table: the defaults' first, then the user's."""
     clients = []
     names = v.children("litellm.keys")
     if not names:
@@ -185,7 +185,7 @@ def _clients(v: _config.Values) -> tuple[ClientKey, ...]:
 
 
 def models_file(defaults: Path, config: Path | None) -> Path:
-    """The model list: models.toml beside the owner's config.toml when there is one, else the defaults'."""
+    """The model list: models.toml beside the user's config.toml when there is one, else the defaults'."""
     if config is not None and (config.parent / MODELS_NAME).is_file():
         return config.parent / MODELS_NAME
     return defaults.parent / MODELS_NAME
@@ -231,7 +231,7 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
                          personal: frozenset[_config.Key] = frozenset(),
                          environ: Mapping[str, str] | None = None) -> Settings:
     """Settings from already-read values (what load_settings does after reading the files). defaults: the defaults
-    file they came from; config: the owner's config.toml, if any, whose settings are personal: each must be one these
+    file they came from; config: the user's config.toml, if any, whose settings are personal: each must be one these
     settings read. environ: the MODELHEARTH_* environment variables that win over both (None: none)."""
     v = _config.Values(values, defaults, ENV_PREFIX, environ)
     mode = v.choice("docker.mode", ("auto", "native", "wsl"), required=False, default="auto")
@@ -271,7 +271,7 @@ def load_settings(config: Path | str | None = None, *, defaults: Path = DEFAULTS
                   environ: Mapping[str, str] | None = None) -> Settings:
     """Reads and checks the local AI stack's settings.
 
-    config: the owner's config.toml, read on top of the defaults. When None: the file MODELHEARTH_CONFIG names, else
+    config: the user's config.toml, read on top of the defaults. When None: the file MODELHEARTH_CONFIG names, else
     config.toml in the home folder when there is one, else none (the defaults alone).
     defaults: the defaults and pins (the package's own; another for tests and maintainers).
     home: the home folder (default: the one MODELHEARTH_HOME names, else ~/.modelhearth).
