@@ -80,7 +80,7 @@
       "matchPackageNames": ["docker.io/library/postgres"],
       "allowedVersions": "/^16$/",
       "prBodyNotes": [
-        "**Apply:** `uv run modelhearth start --skip vllm,openwebui` (recreates Postgres on the new digest), then `uv run modelhearth test`."
+        "**Apply:** `uv run modelhearth start --skip model,openwebui` (recreates Postgres on the new digest), then `uv run modelhearth test`."
       ]
     },
     {
@@ -90,7 +90,7 @@
       "dependencyDashboardApproval": true,
       "minimumReleaseAge": null,
       "prBodyNotes": [
-        "**Apply:** `uv run modelhearth setup` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume), then `uv run modelhearth restart vllm`, `uv run modelhearth test` and `uv run modelhearth bench`. Check Nick's guide for changed flags first."
+        "**Apply:** `uv run modelhearth setup` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume), then `uv run modelhearth restart model`, `uv run modelhearth test` and `uv run modelhearth bench`. Check Nick's guide for changed flags first."
       ]
     },
     {

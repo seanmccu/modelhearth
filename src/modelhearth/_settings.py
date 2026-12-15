@@ -1,6 +1,6 @@
 """The local AI stack's settings: the package's defaults/config.toml, the user's config.toml on top
-and MODELHEARTH_* environment variables over both (_config.py says how), for vLLM, LiteLLM, Open WebUI, the tailnet and
-Docker, typed and checked.
+and MODELHEARTH_* environment variables over both (_config.py says how), for the local model, LiteLLM, Open WebUI, the
+tailnet and Docker, typed and checked.
 
 Every problem is reported at once, as one SettingsError.
 """
@@ -27,7 +27,7 @@ DEFAULTS = Path(__file__).resolve().parent / "defaults" / _config.CONFIG_NAME
 CONFIG_ENV_VAR = "MODELHEARTH_CONFIG"
 # Moves the home folder
 HOME_ENV_VAR = "MODELHEARTH_HOME"
-# MODELHEARTH_<TABLE>_<KEY> sets one setting, like MODELHEARTH_VLLM_PORT
+# MODELHEARTH_<TABLE>_<KEY> sets one setting, like MODELHEARTH_MODEL_PORT
 ENV_PREFIX = "MODELHEARTH"
 _DIGEST = r"sha256:[0-9a-f]{64}"
 _VERSION = r"\d+(\.\d+)*[0-9A-Za-z.+-]*"
@@ -38,7 +38,7 @@ DockerMode = Literal["auto", "native", "wsl"]
 class Part(StrEnum):
     """What the stack runs. LITELLM includes its Postgres database."""
 
-    VLLM = "vllm"
+    MODEL = "model"          # the local model, on whichever engine runs it
     LITELLM = "litellm"
     OPENWEBUI = "openwebui"
 
@@ -62,20 +62,26 @@ class ExtensionRef:
 
 @dataclass(frozen=True)
 class VramGuard:
-    """vLLM starts only when the GPU has at most max_used_mib in use, waiting up to wait_minutes."""
+    """The local model starts only when the GPU has at most max_used_mib in use, waiting up to wait_minutes."""
 
     max_used_mib: int
     wait_minutes: int
 
 
 @dataclass(frozen=True)
+class ModelSettings:
+    """Where the local model answers on this computer and when it may start, whatever engine runs it."""
+
+    port: int
+    vram: VramGuard
+
+
+@dataclass(frozen=True)
 class VllmSettings:
-    """vLLM's pins, port and start-up guard; the model it serves is in the model list (GatewayModel.vllm)."""
+    """vLLM's pins; the model it serves is in the model list (GatewayModel.vllm)."""
 
     image: ImageRef
-    port: int
     extension: ExtensionRef
-    vram: VramGuard
 
 
 @dataclass(frozen=True)
@@ -123,7 +129,7 @@ class LiteLLMSettings:
 
     @property
     def local_model(self) -> GatewayModel | None:
-        """The model this stack's vLLM serves; None for a cloud-only stack, which leaves vLLM out."""
+        """The model this stack runs itself; None for a cloud-only stack."""
         return next((m for m in self.models if m.vllm), None)
 
 
@@ -152,7 +158,8 @@ class DockerSettings:
 @dataclass(frozen=True)
 class Settings:
     defaults: Path                    # the package's defaults/config.toml
-    vllm: VllmSettings                # vLLM's pins, port and guard; the local model is in the model list
+    model: ModelSettings              # the local model's port and start-up guard; the model is in the model list
+    vllm: VllmSettings                # vLLM's pins
     litellm: LiteLLMSettings
     openwebui: OpenWebUISettings
     tailnet: TailnetSettings
@@ -170,11 +177,27 @@ def _image(v: _config.Values, key: str, repo: str, tag: str, fix: str) -> ImageR
 def _vllm(v: _config.Values) -> VllmSettings:
     return VllmSettings(
         image=_image(v, "vllm.image", "", v.text("vllm.image_tag"), "see README, Updates"),
-        port=v.port("vllm.port"),
         extension=ExtensionRef(v.text("vllm.extension.repo"),
                                v.match("vllm.extension.commit", r"[0-9a-f]{40}", "a full commit hash")),
-        vram=VramGuard(v.integer("vllm.start_max_used_mib"), v.integer("vllm.start_wait_minutes")),
     )
+
+
+# Settings that have another name now: naming the new one beats "isn't one of these settings"
+MOVED = {f"vllm.{name}": f"model.{name}" for name in ("port", "start_max_used_mib", "start_wait_minutes")}
+
+
+def _moved(v: _config.Values, personal: frozenset[_config.Key], config: Path | None) -> frozenset[_config.Key]:
+    """A problem for each setting of the user's that has another name now; returns the others."""
+    old = {_config.key_of(name): new for name, new in MOVED.items()}
+    for key in sorted(personal & set(old)):
+        v.problem(f"{config} sets {_config.dotted(key)}, which is called {old[key]} now")
+    for key, new in old.items():
+        env = _config.env_name(v.prefix, key)
+        if env in v.environ:
+            v.env_used.add(env)
+            v.problem(f"the environment variable {env} is called "
+                      f"{_config.env_name(v.prefix, _config.key_of(new))} now")
+    return personal - set(old)
 
 
 def _basalt(v: _config.Values) -> BasaltSettings:
@@ -258,13 +281,14 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
     settings read. environ: the MODELHEARTH_* environment variables that win over both (None: none)."""
     v = _config.Values(values, defaults, ENV_PREFIX, environ)
     mode = v.choice("docker.mode", ("auto", "native", "wsl"), required=False, default="auto")
-    vllm = _vllm(v)
     path = models_file(defaults, config)
     models = read_models(path, v.problem)
     settings = Settings(
         defaults=defaults,
         config=config,
-        vllm=vllm,
+        model=ModelSettings(v.port("model.port"),
+                            VramGuard(v.integer("model.start_max_used_mib"), v.integer("model.start_wait_minutes"))),
+        vllm=_vllm(v),
         litellm=_litellm(v, models, path),
         openwebui=_openwebui(v),
         tailnet=TailnetSettings(v.optional_port("tailnet.litellm_http_port"),
@@ -277,13 +301,14 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
         ),
         basalt=_basalt(v),
     )
-    ports = {"vllm.port": settings.vllm.port, "litellm.port": settings.litellm.port,
+    ports = {"model.port": settings.model.port, "litellm.port": settings.litellm.port,
              "litellm.db_port": settings.litellm.db_port, "openwebui.port": settings.openwebui.port}
     seen: dict[int, str] = {}
     for key, port in ports.items():
         if port and port in seen:
             v.problem(f"{v.name(key)} and {v.name(seen[port])} are both {port}")
         seen.setdefault(port, key)
+    personal = _moved(v, personal, config)
     if config is not None:
         v.unused(personal, config)
     v.unused_env(frozenset({CONFIG_ENV_VAR, HOME_ENV_VAR}))

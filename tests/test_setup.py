@@ -306,11 +306,11 @@ def test_windows_skips_the_probe_while_vllm_runs(tmp_path: Path) -> None:
 
     def docker(d: tuple[str, ...], args: tuple[str, ...]) -> Completed:
         if d[0] == "ps":
-            return world._done(args, "modelhearth-vllm-1\nmodelhearth-litellm-1\n")
+            return world._done(args, "modelhearth-model-1\nmodelhearth-litellm-1\n")
         return original(d, args)
     world._docker = docker   # type: ignore[method-assign]
     t = text(stack.setup())
-    assert "skipped: vLLM is running" in t
+    assert "skipped: the local model is running" in t
 
 
 def test_windows_pulls_missing_images_and_fills_the_volumes(tmp_path: Path) -> None:
@@ -381,9 +381,9 @@ def test_linux_without_a_gpu_sets_up_the_rest(tmp_path: Path) -> None:
     report = setup_stack(tmp_path, world).setup()
     t = text(report)
     assert report.ok, t
-    assert "no NVIDIA GPU (nvidia-smi): vLLM can't run here" in t
+    assert "no NVIDIA GPU (nvidia-smi): the local model can't run here" in t
     assert world.sudo == [("sudo", "sh", "/tmp/tmp.setup", "me", "0", "0")]   # no toolkit
-    assert "next: modelhearth start --skip vllm" in t
+    assert "next: modelhearth start --skip model" in t
     assert "vllm-expert-cache" not in t and "Model " not in t
 
 
@@ -405,9 +405,9 @@ def test_mac_sets_up_litellm_and_open_webui(tmp_path: Path) -> None:
     report = setup_stack(tmp_path, world, platform="darwin").setup()
     t = text(report)
     assert report.ok, t
-    assert "a Mac has no NVIDIA GPU, so it can't run the local model (vLLM)" in t
+    assert "a Mac has no NVIDIA GPU, so it can't run the local model" in t
     assert world.pulls == [SETTINGS.litellm.image.pinned]
-    assert not world.sudo and "next: modelhearth start (see" in t and "--skip vllm" not in t
+    assert not world.sudo and "next: modelhearth start (see" in t and "--skip model" not in t
 
 
 def test_mac_without_docker_desktop(tmp_path: Path) -> None:
@@ -426,6 +426,6 @@ def test_a_cloud_only_stack_needs_no_gpu(tmp_path: Path) -> None:
     t = text(report)
     assert report.ok, t
     assert "no local model in the model list" in t and "no GPU needed" in t
-    assert "next: modelhearth start (see" in t and "--skip vllm" not in t
+    assert "next: modelhearth start (see" in t and "--skip model" not in t
     assert world.downloads == 0
     assert not any(VLLM_PINNED in " ".join(c) for c in world.calls)

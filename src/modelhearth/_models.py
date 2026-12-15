@@ -230,9 +230,9 @@ def litellm_entry(model: GatewayModel) -> dict[str, Any]:
     if model.vllm:
         return {"model_name": model.name,
                 "litellm_params": {"model": f"hosted_vllm/{model.vllm.served_names[0]}",
-                                   "api_base": "os.environ/VLLM_API_BASE",
-                                   # "none" unless vLLM has a key (modelhearth passes it through)
-                                   "api_key": "os.environ/VLLM_API_KEY", "timeout": 600},
+                                   "api_base": "os.environ/MODEL_API_BASE",
+                                   # "none" unless the model server has a key (modelhearth passes it through)
+                                   "api_key": "os.environ/MODEL_API_KEY", "timeout": 600},
                 "model_info": limits}
     return {"model_name": model.name,
             "litellm_params": {"model": f"openrouter/{model.openrouter}", "api_key": "os.environ/OPENROUTER_API_KEY",

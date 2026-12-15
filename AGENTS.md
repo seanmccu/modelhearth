@@ -77,7 +77,7 @@ Then search the README and the commands' `--help` for the old name or value befo
 
 ## Other things worth knowing
 
-- On Windows, `localhost:8000` is vLLM (WSL forwards it), so nothing else may use port 8000 there.
+- On Windows, `localhost:8000` is the local model (WSL forwards it), so nothing else may use port 8000 there.
 - `SubprocessRunner` passes input as bytes: in text mode Windows turns each `\n` into `\r\n`, which breaks a
   script sent to bash in WSL or a container.
 - The package keeps what it makes in its home folder, `~/.modelhearth`, not under `%LOCALAPPDATA%`: some apps that run
