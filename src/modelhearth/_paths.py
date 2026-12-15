@@ -1,4 +1,4 @@
-"""Where a tool keeps its own files on this computer: its home folder, ~/.<tool>. It holds the owner's
+"""Where a tool keeps its own files on this computer: its home folder, ~/.<tool>. It holds the user's
 config.toml and everything the tool makes: keys, secrets, rendered files and reports.
 
 A copy of this file is in both packages (the projects share no code); tests/check_repo.py keeps them the same.

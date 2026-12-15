@@ -14,4 +14,4 @@
 - [ ] New pins are by digest or exact version, at least 14 days old
 - [ ] No secrets, keys or private data
 - [ ] A change to a command, a switch or `--json` output is called out here and in the README
-- [ ] What the owner has to run to apply it is noted (`modelhearth restart <part>`, `modelhearth setup`)
+- [ ] What the maintainer has to run to apply it is noted (`modelhearth restart <part>`, `modelhearth setup`)

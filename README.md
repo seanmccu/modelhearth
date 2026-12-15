@@ -303,7 +303,7 @@ models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]   # applied to the
   `uv run modelhearth opencode --key opencode --out $env:USERPROFILE\.config\opencode\opencode.json`
   (its entries for the models that key may use), then `setx LITELLM_API_KEY (uv run modelhearth key opencode)`
   and restart OpenCode.
-- Your other clients (the owner's ZeroClaw, say): a `[litellm.keys.<name>]` table each, as above; keep their own
+- Your other clients (the maintainer's ZeroClaw, say): a `[litellm.keys.<name>]` table each, as above; keep their own
   provider entries with your settings too.
 - Open WebUI: a fresh install starts out pointed at the gateway with its own key. One restored from an older
   setup keeps its connection: run `modelhearth key openwebui`, then in Admin Panel > Settings > Connections edit the
@@ -370,7 +370,7 @@ models = ["cloud/deepseek-v4.1-flash"]
 
 The provider filters apply to every cloud model all the same. Add OpenRouter's key as described below.
 
-**Cloud models (OpenRouter):** for example the owner's:
+**Cloud models (OpenRouter):** for example the maintainer's:
 
 | Model | Role | Price with the filters below (per 1M tokens, in / out) |
 |---|---|---|
@@ -677,12 +677,12 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
                                    filters, and OpenCode's entries
   payload/host-setup.sh            what setup installs as root on Linux or in WSL (Docker Engine, the NVIDIA toolkit)
   payload/ec_probe.py              WSL2 pinned-memory go/no-go (no downloads), run by setup
-tests/                             its pytest tests (settings/: an owner's config.toml and models.toml for them)
+tests/                             its pytest tests (settings/: a user's config.toml and models.toml for them)
 ci/render_compose.py               renders the compose file from the defaults for CI
 ci/check_repo.py                   checks the project's rules (AGENTS.md): pins, Renovate comments, the provider filters, ...
 renovate.json                      Renovate's rules for this project, written for its own repo (the top renovate.json is built from it)
 .gitleaks.toml                     the secret scan's settings for this folder
 .gitattributes, .gitignore         line endings, and what git leaves out (backups, secrets, logs, uv's caches)
 .github/                           CI (ci.yml), releases to PyPI (release.yml), the pull request checklist and
-                                   CODEOWNERS (the owner's approval is the one that counts)
+                                   CODEOWNERS (the maintainer's approval is the one that counts)
 ```

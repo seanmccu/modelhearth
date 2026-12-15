@@ -1,4 +1,4 @@
-# The test config.toml's model list: the local model and three cloud ones, like an owner's.
+# The test config.toml's model list: the local model and three cloud ones, like a user's.
 
 [[model]]
 name = "local/qwen4-35b-a3b"

@@ -20,10 +20,10 @@ Paths below are from this folder, the top of the repo; docs and messages name fi
 - `src/modelhearth/defaults/config.toml` is the single source of truth for the settings. The package reads it in place
   (`load_settings`, through `_config.py`); don't hard-code ports, versions, paths or names that belong there. A new
   setting gets a comment above it saying what it does and what to run after changing it.
-- The defaults work for anyone: never the owner's own values (their keys and budgets, their folders and memory
-  sizes). Those live in the owner's `config.toml`, outside this repo, read on top (`~/.modelhearth/config.toml`, or
+- The defaults work for anyone: never one user's own values (their keys and budgets, their folders and memory
+  sizes). Those live in that user's `config.toml`, outside this repo, read on top (`~/.modelhearth/config.toml`, or
   `--config`, or `MODELHEARTH_CONFIG`), with environment variables (`MODELHEARTH_<TABLE>_<KEY>`) above both. Pins stay in
-  the defaults: neither can change them. Test the defaults: CI renders the compose file from them, without an owner's
+  the defaults: neither can change them. Test the defaults: CI renders the compose file from them, without a user's
   file.
 - Pin everything: container images by sha256 digest, packages and CLIs by exact version, each at least 14 days old
   when chosen. Upgrades happen through `modelhearth pin` or a reviewed edit.
@@ -47,7 +47,7 @@ Then search the README and the commands' `--help` for the old name or value befo
 - Commit secrets, keys, tokens or private data (Open WebUI backups, LiteLLM keys). Secrets live in the package's home
   folder (`~\.modelhearth\`) and in Docker volumes, never in the repo. Check `.gitignore` covers any new generated file
   that could hold one.
-- Push, or commit to `main`. Commit on the working branch; the owner pushes after testing.
+- Push, or commit to `main`. Commit on the working branch; the maintainer pushes after testing.
 - Loosen a security boundary without saying so in the commit and the README: vLLM stays off the tailnet (clients go
   through LiteLLM keys).
 - Add a cloud model or model provider that may keep or train on prompts, or that can route them to a China-based
@@ -98,7 +98,7 @@ what you can before pushing, and say plainly what you couldn't run:
 | anything | `python3 ci/check_repo.py` (the rules in this file that a script can check) |
 | code, tests, payload, `ci/` | `uv run pytest`, `uv run ruff check`, `uv run mypy` (CI runs them on Linux, Windows and macOS, and `pytest --cov` on Linux against the coverage floor in `pyproject.toml`) |
 | `*.sh` | `bash -n` and `shellcheck -S warning` |
-| the running stack | `modelhearth test` on the owner's PC (GPU and WSL aren't in CI); put the result in the PR |
+| the running stack | `modelhearth test` on the maintainer's PC (GPU and WSL aren't in CI); put the result in the PR |
 
 New logic goes through the `Runner` and `Http` the package is given, so the tests can pass fakes. CI tool versions
 live in the workflow's `env:` block (shellcheck and docker compose are the runner image's), actions are pinned by
@@ -107,13 +107,13 @@ commit.
 ## Feature branches
 
 Work that takes several PRs and has to be tested as a whole goes into a `feature/<name>` branch off `main`. Each PR
-targets that branch, and the last one takes it to `main` once the owner has tested it. Rules for `main` apply to it
-too: changes land through PRs the owner merges. The exception is keeping it current: merge `main` into it (never
+targets that branch, and the last one takes it to `main` once the maintainer has tested it. Rules for `main` apply to it
+too: changes land through PRs the maintainer merges. The exception is keeping it current: merge `main` into it (never
 rebase or force-push it, open PRs build on it). GitHub requires CI only for `main`, so check that a PR into a
 feature branch is green before it's merged.
 
 ## Commits
 
 One logical change per commit. Subject line says what changed; the body says why, what was verified, and what the
-owner has to run to apply it (`modelhearth restart <part>`, `modelhearth setup`). Write docs and messages in plain, direct
-language, without em dashes.
+maintainer has to run to apply it (`modelhearth restart <part>`, `modelhearth setup`). Write docs and messages in plain,
+direct language, without em dashes.

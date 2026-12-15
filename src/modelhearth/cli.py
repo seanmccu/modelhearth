@@ -138,7 +138,7 @@ def plain(value: Any) -> Any:
     return value
 
 
-# The commands that say first which settings they run with: on the owner's PC, the defaults alone would be wrong
+# The commands that say first which settings they run with: on the user's PC, the defaults alone would be wrong
 SAY_SETTINGS = ("setup", "start", "status", "test")
 
 
@@ -222,7 +222,7 @@ def _defaults(args: argparse.Namespace) -> Path:
 
 def _setup_settings(args: argparse.Namespace, out: TextIO) -> tuple[Settings, bool]:
     """setup's question: the local model, or cloud models only with a starter config.toml and
-    models.toml. Asked only on a first setup (no config.toml of the owner's found) in a terminal; --models answers it
+    models.toml. Asked only on a first setup (no config.toml of the user's found) in a terminal; --models answers it
     ahead. On a Mac, which can't run the local model (vLLM needs an NVIDIA GPU), cloud is the answer without asking.
     Returns the settings to set up with, and whether to ask for OpenRouter's key."""
     choice = args.models

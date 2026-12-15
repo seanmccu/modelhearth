@@ -1,11 +1,11 @@
 # CI for the local AI stack (modelhearth). Nothing here touches the GPU or WSL; modelhearth test checks them on the
-# owner's PC. The Windows and Linux jobs run on the owner's PC when it's on and the macOS job on the owner's Mac when
-# it's awake (runshed: a fresh Windows Sandbox, sbx sandbox or Tart VM per job, the pick job below), else on
-# GitHub's runners. Actions are pinned by commit, the tools we install by exact version (env:, below); shellcheck
-# and docker compose are the runner image's.
+# maintainer's PC. The Windows and Linux jobs run on the maintainer's PC when it's on and the macOS job on the
+# maintainer's Mac when it's awake (runshed: a fresh Windows Sandbox, sbx sandbox or Tart VM per job, the pick job
+# below), else on GitHub's runners. Actions are pinned by commit, the tools we install by exact version (env:, below);
+# shellcheck and docker compose are the runner image's.
 #
-# PROJECT is the folder the project lives in, the one setting that changes when it becomes a repo of its own
-# (then "."). Every path below starts there.
+# PROJECT is the folder the project lives in, the one setting that changes when it becomes a repo of its own (then
+# "."). Every path below starts there.
 name: modelhearth
 
 on:
@@ -31,7 +31,7 @@ env:
   GITLEAKS_SHA256: 5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
 
 jobs:
-  # Where each system's jobs run: [self-hosted, runshed-<system>] while a machine of the owner's serves that
+  # Where each system's jobs run: [self-hosted, runshed-<system>] while a machine of the maintainer's serves that
   # system (its heartbeat, the repo variable RUNSHED_<SYSTEM>_SEEN, is under 3 minutes old), else GitHub's
   # runner named here. github.com/seanmccu/runshed, pinned by commit (main: no release yet).
   pick:

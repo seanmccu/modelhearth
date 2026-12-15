@@ -1,4 +1,4 @@
-"""load_settings against the package's defaults, an owner's config.toml and MODELHEARTH_* variables, and its checks."""
+"""load_settings against the package's defaults, a user's config.toml and MODELHEARTH_* variables, and its checks."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def test_reads_the_defaults_and_mine(config_values: dict[Key, Any]) -> None:
     assert s.litellm.image.tag == config_values[("litellm", "version")]
     assert s.litellm.postgres_image.pinned == config_values[("postgres", "image")]
     assert s.litellm.postgres_image.tag == "16"
-    # The defaults' key first, then the owner's, in their order
+    # The defaults' key first, then the user's, in their order
     assert [c.name for c in s.litellm.clients] == ["openwebui", "opencode", "zeroclaw", "brother", "sandbox",
                                                    "review", "plan"]
     opencode = s.litellm.client("opencode")
@@ -43,7 +43,7 @@ def test_reads_the_defaults_and_mine(config_values: dict[Key, Any]) -> None:
 
 
 def test_the_defaults_alone_work_for_anyone() -> None:
-    """Without the owner's config.toml: the gateway's own key only, and nothing set for this PC."""
+    """Without the user's config.toml: the gateway's own key only, and nothing set for this PC."""
     s = load_settings()
     assert (s.defaults, s.config) == (DEFAULTS, None)
     assert [c.name for c in s.litellm.clients] == ["openwebui"]   # the agents' keys go in your config.toml

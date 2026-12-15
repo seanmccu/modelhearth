@@ -1,4 +1,4 @@
-# An owner's config.toml for the tests (README.md, "Your settings"): more client keys than the defaults, and
+# A user's config.toml for the tests (README.md, "Your settings"): more client keys than the defaults, and
 # WSL's memory set. The models.toml beside it replaces the defaults' model list. Tests that need the defaults alone
 # load src/modelhearth/defaults/config.toml without it.
 [wsl]
@@ -17,7 +17,7 @@ models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]
 budget = 1
 models = ["local/qwen4-35b-a3b"]
 
-# Three keys for agent sandboxes, like an owner's
+# Three keys for agent sandboxes, like a user's
 [litellm.keys.sandbox]
 budget = 15
 models = ["local/qwen4-35b-a3b"]

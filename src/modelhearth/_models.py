@@ -1,4 +1,4 @@
-"""The stack's model list: models.toml beside the owner's config.toml, else the package's own
+"""The stack's model list: models.toml beside the user's config.toml, else the package's own
 (DEFAULT_MODELS).
 
 Each model is defined there once, with its limits. LiteLLM's config and OpenCode's provider entries are made from it,
