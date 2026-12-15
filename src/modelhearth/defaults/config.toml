@@ -32,6 +32,35 @@ start_wait_minutes = 15
 repo = "https://github.com/nick-pape/vllm-expert-cache"
 commit = "5ea32b9490524517bf4b0f3fbc9941d49f39028b"
 
+# ---- Basalt's image (pinned; nothing runs it yet) ------------------------------------------------
+# Basalt is an inference server for the local model. It publishes no image, so modelhearth builds one from
+# payload/basalt.Dockerfile and the pins below: each change of one makes a new image, under a tag of its own.
+[basalt]
+# The release (github.com/jesdga95/basalt) and the sha256 of its basalt-v<version>-linux-x64.tar.gz. 0.7.3 came out on
+# 2026-12-11, so it was under 14 days old when pinned (2026-12-15): the maintainer approved the exception.
+# Renovate doesn't track it: a new version needs its own checksum, and maybe new Python packages. Bump it by hand
+# (README, "Updates").
+version = "0.7.3"
+release_sha256 = "800395a6520157e02096d9397548e8da0f492077e13b4c8fbc409659132852a3"
+
+# What the image is built on: CUDA 13's runtime libraries, with the cuBLAS the engine loads, on Ubuntu 24.04, which
+# the release is built for.
+[basalt.base]
+# renovate: datasource=docker
+image_tag = "13.4.3-runtime-ubuntu24.04"
+image = "nvidia/cuda@sha256:f58bd7a0701fae3a2160f22e1d451b77b349bd9ef83dad76f5529aa413c149a8"
+
+# uv, which installs Python and the server's packages during the build and isn't in the image.
+[basalt.uv]
+# renovate: datasource=docker
+image_tag = "0.13.10"
+image = "ghcr.io/astral-sh/uv@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f"
+
+# The Python that runs Basalt's server: one the uv above knows (it carries each download's sha256), and 3.12, which the
+# package hashes in payload/basalt.Dockerfile are for. Bump it by hand.
+[basalt.python]
+version = "3.12.16"
+
 # ---- Docker and WSL -----------------------------------------------------------------------
 [docker]
 # Which Docker modelhearth uses: auto (Docker on this computer when one answers, else on Windows Docker
