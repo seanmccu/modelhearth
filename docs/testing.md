@@ -17,11 +17,10 @@ so it checks everything else:
 | secret scan | gitleaks over the whole history (`.gitleaks.toml`) |
 | all checks | passes when every other job passed: the one check to require |
 
-**Where it runs:** the `pick` job sends each system's jobs to self-hosted runners
-([runshed](https://github.com/seanmccu/runshed)) while their heartbeat (the repo variables
-`RUNSHED_WINDOWS_SEEN`, `RUNSHED_LINUX_SEEN`, `RUNSHED_MACOS_SEEN`) is under 3 minutes old, else to
-GitHub's `windows-latest`, `ubuntu-latest` or `macos-latest`. On a pull request whose jobs went to GitHub's runners,
-`pick` says so in a comment; that comment is the only reason it has `pull-requests: write`.
+**Where it runs:** on GitHub's runners (`ubuntu-latest`, `windows-latest` and `macos-latest`), never on a computer of the
+maintainer's: a pull request runs its author's code. Each job has a time limit, a token that can only read the repo, and no
+secrets. A pull request from outside waits for the maintainer's approval first:
+[CONTRIBUTING.md](../CONTRIBUTING.md#what-ci-runs).
 
 To make CI a gate, protect the default branch with a ruleset that requires a pull request and the
 `modelhearth: all checks` job. Requiring that one rather than each job means a job added, renamed or skipped needs no

@@ -1,6 +1,6 @@
 # modelhearth
 
-**Run a fast AI model on your own RTX 50 series card, use cloud models next to it, and give every app its own key.**
+**Run a fast AI model on your own RTX 50 series graphics card, use cloud models next to it, and give every app its own key.**
 
 Engines like Basalt and vLLM get the most out of a graphics card, but setting one up by hand takes Docker, WSL, drivers, a
 model that fits, and a page of flags. Cloud models are a second setup in each app, with another address and key, and
@@ -8,13 +8,15 @@ it is hard to see which app spends what.
 
 modelhearth sets all of that up with one command, and runs it:
 
-- **Fast on your card,** thanks to [Basalt](https://github.com/jesdga95/basalt), the open-source engine that runs the default
-  model. On an RTX 5070 Ti with 16 GB, Qwen4 35B-A3B writes over 200 tokens a second: about three times as fast as our vLLM
+- **Fast on your graphics card,** thanks to [Basalt](https://github.com/jesdga95/basalt), the open-source engine that runs the
+  default model. On an RTX 5070 Ti with 16 GB, Qwen4 35B-A3B writes over 200 tokens a second: about three times as fast as our vLLM
   setup for the same model ([benchmarks](https://github.com/seanmccu/modelhearth/blob/main/docs/models.md#benchmarks)).
-- **Little to set up.** `modelhearth setup` checks your card, installs what is missing, and downloads an engine and a model
-  with settings that were tested together.
+- **Mixture-of-experts models that exceed your graphics card's VRAM.** The experts that don't fit stay in RAM. Basalt does
+  this automatically. vLLM offloads experts with [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache).
+- **Little to set up.** `modelhearth setup` checks your graphics card, installs what is missing, and downloads an engine and a
+  model with settings that were tested together.
 - **Local and cloud models at one address,** through [LiteLLM](https://github.com/BerriAI/litellm), the open-source gateway
-  in front of them. Any app that can use an OpenAI-compatible API works. Cloud models come from
+  in front of them. Any app that can use an OpenAI-compatible API works. Optional cloud models come from
   [OpenRouter](https://openrouter.ai), and switching to another local model changes nothing in your apps.
 - **A key for each app.** Each app, device or person gets its own, with the models it may use and a monthly budget for cloud
   models. You see who spends what.
@@ -27,9 +29,9 @@ modelhearth sets all of that up with one command, and runs it:
 
 | Your computer | Local models | Cloud models |
 |---|---|---|
-| Windows 11 or Ubuntu, with an NVIDIA RTX 50 series card | yes | yes |
-| Windows 11 or Ubuntu, with an older NVIDIA card | [planned](https://github.com/seanmccu/modelhearth/issues/34) | yes |
-| Windows 11 or Ubuntu, with an AMD card | [planned](https://github.com/seanmccu/modelhearth/issues/35) | yes |
+| Windows 11 or Ubuntu, with an NVIDIA RTX 50 series graphics card | yes | yes |
+| Windows 11 or Ubuntu, with an older NVIDIA graphics card | [planned](https://github.com/seanmccu/modelhearth/issues/34) | yes |
+| Windows 11 or Ubuntu, with an AMD graphics card | [planned](https://github.com/seanmccu/modelhearth/issues/35) | yes |
 | Mac | [planned](https://github.com/seanmccu/modelhearth/issues/15) | yes |
 
 **What it's not:** a chat app. It serves the apps you already use. If you don't have one, `modelhearth setup` can install
@@ -49,9 +51,10 @@ modelhearth sets all of that up with one command, and runs it:
 | RAM | 48 GB or more | no special need |
 | Free disk space | about 60 GB, on an SSD | about 5 GB |
 
-- **The card:** the defaults are made for an RTX 5070 Ti with 16 GB, the one card this was tested on. It should work on any
-  RTX 50 series card, since the engine fits the model to the memory it finds: a smaller card keeps more of the model in RAM,
-  which is slower. [Tell us how yours does](https://github.com/seanmccu/modelhearth/blob/main/CONTRIBUTING.md#what-is-welcome).
+- **The graphics card:** the defaults are made for an RTX 5070 Ti with 16 GB, the one graphics card this was tested on. It
+  should work on any RTX 50 series graphics card, since the engine fits the model to the memory it finds: a smaller one
+  keeps more of the model in RAM, which is slower.
+  [Tell us how yours does](https://github.com/seanmccu/modelhearth/blob/main/CONTRIBUTING.md#what-is-welcome).
 - **On Windows** it runs in WSL 2. When you don't have that yet, run `wsl --install -d Ubuntu`, restart, and create your
   Linux user when it asks.
 - **On a Mac,** install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first.
@@ -115,14 +118,14 @@ After you restart the computer, run `modelhearth start`. No window has to stay o
 ```
 apps on this computer ──────────────┐
                                     ▼
-your other devices ── Tailscale ──► the gateway ──► the local model, on your card
+your other devices ── Tailscale ──► the gateway ──► the local model, on your graphics card
                                     │
                                     └────────────► OpenRouter ──► cloud models
 ```
 
 - **The local model** runs on [Basalt](https://github.com/jesdga95/basalt), or on
   [vLLM](https://github.com/vllm-project/vllm) for models that Basalt doesn't have. Qwen4 35B-A3B is a mixture-of-experts
-  model: the parts that don't fit on the card stay in RAM.
+  model: the experts that don't fit on the graphics card stay in RAM.
 - **The gateway** is [LiteLLM](https://github.com/BerriAI/litellm). It checks each key, counts what it spends, and passes the
   request on.
 - **Everything runs in Docker,** on Windows inside WSL 2. Why it's built this way: [docs/design.md](https://github.com/seanmccu/modelhearth/blob/main/docs/design.md#decisions).
