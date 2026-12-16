@@ -144,7 +144,7 @@ class Values:
         return self.values.get(key, MISSING), dotted(key)
 
     def children(self, path: str | Key) -> tuple[str, ...]:
-        """The names in a table, like the client keys in keys, in order."""
+        """The names in a table, like the names in keys, in order."""
         key = key_of(path)
         names: dict[str, None] = {}
         for k in self.values:

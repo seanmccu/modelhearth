@@ -28,6 +28,25 @@ class Share:
 
 
 @dataclass(frozen=True)
+class KeyStatus:
+    name: str
+    models: tuple[str, ...]
+    budget: float | None     # USD a month; None: config.toml has no table for it any more, but the key still works
+    made: bool
+    spent: float | None      # this month, when LiteLLM runs
+
+
+@dataclass(frozen=True)
+class NewKey:
+    """What an app needs to use the models."""
+
+    name: str
+    key: str
+    url: str                 # as apps on this computer reach LiteLLM
+    models: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class BenchResult:
     decode_tok_s: list[float] = field(default_factory=list)          # one request at a time
     at_once_tok_s: dict[int, float] = field(default_factory=dict)    # by requests at once: their total

@@ -15,7 +15,7 @@ STARTER_MODELS = """\
 # Your model list, written by modelhearth setup --models cloud. The default one, defaults/models.toml in the modelhearth
 # package, describes each field.
 # Cloud models only: there is no model with an engine, so modelhearth leaves the GPU out.
-# Add a model here, then name it in a client key's models in config.toml ([keys.<name>]) and run:
+# Add a model here, then name it in the models of the keys that should use it ([keys.<name>] in config.toml) and run:
 # modelhearth restart litellm
 
 [[model]]
@@ -39,11 +39,8 @@ STARTER_CONFIG = """\
 # Your settings, read on top of the defaults (defaults/config.toml in the modelhearth package; its comments describe
 # each one), written by modelhearth setup --models cloud.
 #
-# Each app that uses the models needs a key of its own. Take the # off these lines to make one (budget: USD per 30
-# days), then run modelhearth start, and modelhearth key myapp prints it:
-# [keys.myapp]
-# budget = 10
-# models = ["cloud/deepseek-v4.1-flash", "cloud/glm-5.3"]
+# Each app that uses the models needs a key of its own. With LiteLLM running, modelhearth key add NAME makes one, saves
+# what it may use here, and prints it.
 """
 
 

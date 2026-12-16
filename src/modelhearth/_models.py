@@ -37,7 +37,7 @@ CHINA_PROVIDERS = ("baidu", "alibaba", "deepseek", "z-ai", "streamlake", "stepfu
                    "minimax", "tencent", "xiaomi", "novita", "nex-agi")
 # What clients can always ask for, whichever local model runs. The gateway adds it; a model list can't define it.
 DEFAULT_LOCAL = "local/default"
-# In a client key's models: the local model in use, by its own name
+# In a key's models: the local model in use, by its own name
 ANY_LOCAL = "local/*"
 FP8_OR_BETTER = ("fp8", "fp16", "bf16", "fp32")
 _NAME = re.compile(r"(local|cloud)/[a-z0-9][a-z0-9._-]*")

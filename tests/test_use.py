@@ -73,7 +73,7 @@ def test_use_switches_the_model_and_litellm(tmp_path: Path) -> None:
     assert offered[:2] == ["local/default", B] and A not in offered
     assert {s.part.value: s for s in stack.status()}["model"].detail == f"{B} on vLLM"
     # A key for local/* has it by its own name
-    assert "key for chat exists (models: " + B + ")" in text
+    assert "chat: $10 a month, models: " + B + "" in text
     assert [B] in world.keys.values() and [A, B] not in world.keys.values()
 
 

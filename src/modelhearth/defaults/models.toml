@@ -1,5 +1,5 @@
 # The models the stack's LiteLLM offers: each one once, with its limits. modelhearth makes LiteLLM's config from it.
-# A models.toml beside your config.toml replaces this file; apply a change with modelhearth restart litellm, then modelhearth sync-keys.
+# A models.toml beside your config.toml replaces this file; apply a change with modelhearth restart litellm.
 #
 # There can be several local models. The card runs one at a time: the one [model] use names in config.toml, or the
 # first one here. LiteLLM offers that one and the cloud models.

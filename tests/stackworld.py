@@ -3,6 +3,7 @@ vLLM and LiteLLM answering on localhost."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -46,6 +47,11 @@ class World:
         self.image_tags: list[str] = []     # of an image built here
         self.ready = True
         self.keys: dict[str, list[str]] = {}  # key -> models LiteLLM has for it
+        self.budgets: dict[str, float] = {}   # key -> its max_budget
+        self.spent: dict[str, float] = {}     # key -> what it has spent, when not nothing
+        self.suffix = ""                      # what the next keys made end with
+        self.generate_fails = False
+        self.urls: list[str] = []             # every URL asked for
         self.made = 0
         self.vllm_up = True                  # something answers on :8000 (before PR 6: the script's vLLM)
         self.boot_after: int | None = None   # vLLM in the project answers after this many log reads
@@ -212,6 +218,7 @@ class World:
     def request(self, method: str, url: str, *, json: Any = None, headers: Mapping[str, str] | None = None,
                 timeout: float = 30) -> Response:
         auth = (headers or {}).get("Authorization", "")
+        self.urls.append(url)
         if url.startswith("http://localhost:8000"):
             return self._vllm(method, url[len("http://localhost:8000"):], json)
         assert url.startswith("http://localhost:4000"), url
@@ -222,16 +229,29 @@ class World:
             return self._answer(200 if self.ready else 503, {})
         if path == "/key/generate":
             assert auth.startswith("Bearer sk-")
+            if self.generate_fails or any(_alias(key) == json["key_alias"] for key in self.keys):
+                return self._answer(400, {"error": "Key with this alias already exists"})
             self.made += 1
-            key = f"sk-made-{json['key_alias']}"
-            self.keys[key] = list(json["models"])
+            key = f"sk-made-{json['key_alias']}{self.suffix}"
+            self.keys[key], self.budgets[key] = list(json["models"]), json["max_budget"]
             return self._answer(200, {"key": key})
         if path == "/key/update":
-            self.keys[json["key"]] = list(json["models"])
+            if json["key"] not in self.keys:
+                return self._answer(404, {"error": "Key not found"})
+            self.keys[json["key"]], self.budgets[json["key"]] = list(json["models"]), json["max_budget"]
             return self._answer(200, {})
+        if path == "/key/delete":
+            gone = [key for key in self.keys if _alias(key) in json["key_aliases"]]
+            for key in gone:
+                del self.keys[key]
+            return self._answer(200 if gone else 404, {"deleted_keys": gone})
         if path.startswith("/key/info?key="):
-            key = path.split("=", 1)[1]
-            return self._answer(200, {"info": {"models": self.keys.get(key, [])}})
+            hashed = path.split("=", 1)[1]
+            for key, models in self.keys.items():
+                if hashlib.sha256(key.encode()).hexdigest() == hashed:
+                    return self._answer(200, {"info": {"models": models, "max_budget": self.budgets[key],
+                                                       "spend": self.spent.get(key, 0.0), "status": "active"}})
+            return self._answer(404, {"error": "Key not found"})
         if path == "/v1/models":
             return self._answer(401, {"error": "no key"})
         if path == "/v1/chat/completions":
@@ -271,6 +291,11 @@ class World:
 
     def _answer(self, status: int, body: Any) -> Response:
         return Response(status, json.dumps(body).encode())
+
+
+def _alias(key: str) -> str:
+    """The name a key was made with: sk-made-chat-2 is chat's second one."""
+    return key.removeprefix("sk-made-").removesuffix("-2")
 
 
 def wsl_path(path: str) -> str:

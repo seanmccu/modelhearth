@@ -117,21 +117,18 @@ version = "16"
 image = "docker.io/library/postgres@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
 
 # ---- Keys ------------------------------------------------------------------------------------
-# The keys LiteLLM makes for your apps, devices and people, one table each: [keys.<name>] (a-z, 0-9, _ and -). A table
-# says what its key may use, and never holds the key itself. Add yours in your config.toml (README.md, "LiteLLM
-# gateway"). Keys are made by modelhearth start (or modelhearth sync-keys) and kept in litellm/keys in modelhearth's
-# home folder (~\.modelhearth on Windows).
-# budget: USD per 30 days. Local models cost $0, so it only bites with cloud models. It applies when a key is
-# created; change an existing key's in LiteLLM's admin UI.
-# models: the models the key may call. modelhearth start and modelhearth sync-keys apply them to existing keys, so this
-# is the source of truth for model access. Names are <local|cloud>/<model name with version>, as in the model list
-# (models.toml beside this file, or beside your config.toml). The defaults have no cloud models.
-# Two names stand for the local model in use, whichever that is (modelhearth use switches):
-#   local/*        under its own name, for a client that lists the models to pick from, like a chat app
-#   local/default  under that fixed name, for a client whose own settings name one model: it goes on working when you
+# What each app, device, person or script that uses the models may use, one table each: [keys.<name>] (a-z, 0-9, _ and
+# -). A table never holds the key itself: LiteLLM makes it, and it is kept in litellm/keys in modelhearth's home folder
+# (~\.modelhearth on Windows). The tables go in your config.toml: modelhearth key add NAME writes one there and prints
+# the key. After a change by hand: modelhearth start litellm.
+# budget: USD a month; LiteLLM starts it again on the 1st. Local models are free, so it only counts for cloud models.
+# models: the models the key may use, by name in the model list (models.toml beside this file, or beside your
+# config.toml). Two names stand for the local model in use, whichever that is (modelhearth use switches):
+#   local/default  under that fixed name, for an app whose own settings name one model: it goes on working when you
 #                  switch
+#   local/*        under its own name, for an app that lists the models to pick from, like a chat app
 # A key that names a local model gets it only while that one runs.
-# The defaults make none: each app you connect gets its own, like this one.
+# The defaults have none. One looks like this:
 #   [keys.myapp]
 #   budget = 10
 #   models = ["local/default"]

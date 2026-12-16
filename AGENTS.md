@@ -81,8 +81,8 @@ Then search the README and the commands' `--help` for the old name or value befo
 - The package keeps what it makes in its home folder, `~/.modelhearth`, not under `%LOCALAPPDATA%`: some apps that run
   agents keep their own copy of `%LOCALAPPDATA%` (the Claude desktop app does), and what a tool stored there from
   such an app was invisible to a real terminal. Keep new files there too.
-- LiteLLM key budgets (`budget` in `[keys.<name>]`) apply only when the key is created; existing keys are
-  changed in the LiteLLM admin UI.
+- A key's models and budget in `[keys.<name>]` win over what LiteLLM's admin UI has: every `start` applies them. Keys
+  never go in a URL or a log: look one up by its sha256 (`LiteLLMAdmin.info`).
 
 ## Checking your work
 

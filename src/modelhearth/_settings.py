@@ -1,5 +1,5 @@
 """The local AI stack's settings: the package's defaults/config.toml and the user's config.toml on top (_config.py says
-how), for the local model, LiteLLM, the client keys, the tailnet and Docker, typed and checked.
+how), for the local model, LiteLLM, the keys, the tailnet and Docker, typed and checked.
 
 Every problem is reported at once, as one SettingsError.
 """
@@ -29,7 +29,7 @@ CONFIG_ENV_VAR = "MODELHEARTH_CONFIG"
 HOME_ENV_VAR = "MODELHEARTH_HOME"
 _DIGEST = r"sha256:[0-9a-f]{64}"
 _VERSION = r"\d+(\.\d+)*[0-9A-Za-z.+-]*"
-_NAME = r"[a-z0-9][a-z0-9_-]*"
+KEY_NAME = r"[a-z0-9][a-z0-9_-]*"
 DockerMode = Literal["auto", "native", "wsl"]
 
 
@@ -96,10 +96,10 @@ class BasaltSettings:
 
 @dataclass(frozen=True)
 class ClientKey:
-    """A LiteLLM key for one client (an app, a person, an agent sandbox)."""
+    """What a LiteLLM key may use (an app's, a device's, a person's), never the key itself."""
 
     name: str
-    budget: float                   # USD; applied only when the key is created
+    budget: float                   # USD a month
     models: tuple[str, ...]
 
 
@@ -159,7 +159,7 @@ class Settings:
         return (*named, *(m for m in self.litellm.models if m.cloud))
 
     def key_models(self, client: ClientKey) -> tuple[str, ...]:
-        """The models a client's key may call, local/* as the name of the local model in use."""
+        """The models a key may use, local/* as the name of the local model in use."""
         local = self.local_model
         names = [local.name if name == ANY_LOCAL and local else name for name in client.models]
         return tuple(dict.fromkeys(names))
@@ -197,7 +197,7 @@ def _keys(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> tu
         known |= {DEFAULT_LOCAL, ANY_LOCAL}
     found = []
     for name in v.children("keys"):
-        if not re.fullmatch(_NAME, name):
+        if not re.fullmatch(KEY_NAME, name):
             v.problem(f"keys: '{name}' can't be a key name (a-z, 0-9, _ and -)")
             continue
         key = ("keys", name)
