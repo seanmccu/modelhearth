@@ -11,9 +11,9 @@ modelhearth sets all of that up with one command, and runs it:
 - **Fast on your card,** thanks to [Basalt](https://github.com/jesdga95/basalt), the open-source engine that runs the default
   model. On an RTX 5070 Ti with 16 GB, Qwen4 35B-A3B writes over 200 tokens a second: about three times as fast as our vLLM
   setup for the same model ([benchmarks](https://github.com/seanmccu/modelhearth/blob/main/docs/models.md#benchmarks)).
-- **Models larger than your card, on vLLM too,** thanks to [Nick Pape](https://github.com/nick-pape), who helped with the
-  tuning and wrote [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache), the open-source extension that makes
-  this possible for some mixture-of-experts models.
+- **Models bigger than your card.** With some models, the parts that don't fit on the card can stay in RAM. Basalt does that
+  by itself. vLLM does it with [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache), an open-source extension
+  by [Nick Pape](https://github.com/nick-pape), who also helped with the tuning.
 - **Little to set up.** `modelhearth setup` checks your card, installs what is missing, and downloads an engine and a model
   with settings that were tested together.
 - **Local and cloud models at one address,** through [LiteLLM](https://github.com/BerriAI/litellm), the open-source gateway
