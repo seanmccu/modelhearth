@@ -28,9 +28,9 @@ modelhearth sets all of that up with one command, and runs it:
 | Your computer | Local models | Cloud models |
 |---|---|---|
 | Windows 11 or Ubuntu, with an NVIDIA RTX 50 series card | yes | yes |
-| Windows 11 or Ubuntu, with an older NVIDIA card | [planned](https://github.com/seanmccu/modelhearth/issues/34); today with [a model list entry you write](https://github.com/seanmccu/modelhearth/blob/main/docs/models.md#a-model-on-vllm) | yes |
+| Windows 11 or Ubuntu, with an older NVIDIA card | [planned](https://github.com/seanmccu/modelhearth/issues/34) | yes |
 | Windows 11 or Ubuntu, with an AMD card | [planned](https://github.com/seanmccu/modelhearth/issues/35) | yes |
-| a Mac | [planned](https://github.com/seanmccu/modelhearth/issues/15) | yes |
+| Mac | [planned](https://github.com/seanmccu/modelhearth/issues/15) | yes |
 
 **What it's not:** a chat app. It serves the apps you already use. If you don't have one, `modelhearth setup` can install
 [Open WebUI](https://github.com/seanmccu/modelhearth/blob/main/docs/apps.md#open-webui), a chat page in your browser.
