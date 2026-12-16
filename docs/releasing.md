@@ -94,4 +94,6 @@ What the project needs that the repo doesn't hold, so it has to be set up again 
 - **The environment `pypi`** on GitHub, which only `main` and `v*` tags can use (the workflow itself runs only on a tag).
 - **The rulesets** on GitHub: `main` takes pull requests only, with CI passed and the maintainer's approval, and only an
   admin makes `v*` tags.
+- **The approval for CI on pull requests from outside,** on GitHub under Settings, Actions, General: "Require approval for
+  all external contributors". GitHub offers it only on a public repo.
 - **Renovate's GitHub App,** installed on this repo. `renovate.json` holds its settings.

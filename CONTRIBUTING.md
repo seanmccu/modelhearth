@@ -45,6 +45,16 @@ uv run pytest
 updated with it, every version pinned, and no secrets or values of your own in the defaults. The pull request says what you
 tested and what you couldn't.
 
+## What CI runs
+
+Every pull request gets the same checks on GitHub's runners, on Linux, Windows and macOS, and a scan for secrets:
+[docs/testing.md](docs/testing.md#ci). All of them have to pass before it can be merged.
+
+When you aren't a collaborator on this repo, CI waits until the maintainer has looked at your change and approved the run,
+and again after each push. So checks that say they are waiting for approval are normal, and you don't have to do anything. The
+checks run without secrets and can't change the repo. CI has no graphics card, so say in the pull request what you tested on
+yours.
+
 ## More
 
 | Page | What's in it |
