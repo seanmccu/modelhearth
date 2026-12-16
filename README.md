@@ -2,7 +2,7 @@
 
 Run a local AI model on your own graphics card, use cloud models next to it, and give every app its own key.
 
-**It supports Windows 11 and Linux.** A Mac runs cloud models only, for now.
+**It supports Windows 11, Ubuntu and Debian.** A Mac runs cloud models only, for now.
 
 modelhearth sets up and runs three things on one computer:
 
@@ -26,13 +26,14 @@ It is not a chat app. You connect the apps you already use: [docs/apps.md](docs/
 
 | | A local model and cloud models | Cloud models only |
 |---|---|---|
-| Computer | x86-64, Windows 11 or Linux (Debian or Ubuntu) | Windows 11, Linux, or a Mac |
+| Computer | x86-64, with Windows 11, Ubuntu or Debian | Windows 11, Ubuntu, Debian, or a Mac |
 | Graphics card | NVIDIA RTX 50 series with 16 GB or more, driver 580 or newer | none |
 | RAM | 48 GB or more | no special need |
 | Free disk space | about 60 GB, on an SSD | about 5 GB |
 
 - **On Windows** it runs in WSL 2. When you don't have that yet, run `wsl --install -d Ubuntu`, restart, and create your
   Linux user when it asks.
+- **On Linux,** Ubuntu and Debian are supported. Others aren't tested: [docs/setup.md](docs/setup.md#linux-distributions).
 - **On a Mac,** install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first. A Mac has no NVIDIA card,
   so it runs cloud models only ([#15](https://github.com/seanmccu/modelhearth/issues/15)).
 - **For cloud models** you need an [OpenRouter](https://openrouter.ai) account with some credit, and an API key from it.
@@ -50,7 +51,7 @@ winget install --id=astral-sh.uv -e
 winget install --id=Git.Git -e
 ```
 
-On Linux (Debian or Ubuntu):
+On Ubuntu or Debian:
 
 ```sh
 sudo apt update && sudo apt install -y curl git
