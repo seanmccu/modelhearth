@@ -133,4 +133,4 @@ To update modelhearth: [docs/setup.md](docs/setup.md#updating).
 | [docs/cli.md](docs/cli.md) | every command, exit codes, `--json` |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | what `setup` and `start` can stop on, and what to do |
 | [docs/design.md](docs/design.md) | what can reach what, what is pinned, where everything is kept |
-| [docs/development.md](docs/development.md) | work on modelhearth: layout, tests, CI, updates, releases |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | report a problem, or work on modelhearth |

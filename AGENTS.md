@@ -43,11 +43,12 @@ Update them when a change makes them wrong or incomplete, in the same change. Ch
 - `docs/setup.md` and `docs/troubleshooting.md`, when `setup` or `start` does something else or can stop on something new
 - `docs/models.md`, `docs/gateway.md` and `docs/apps.md`, for the models, the keys and the cloud models, and the apps
 - `docs/design.md`, when the change affects what can reach what, what is pinned, or where something is kept
-- `docs/development.md` for new or moved files ("Layout"), CI, updates and releases
+- `docs/project-structure.md` for new or moved files, `docs/testing.md` for CI and the tests, `docs/releasing.md` for pins
+  and releases, and `CONTRIBUTING.md` for what a contributor does
 - `CHANGELOG.md`: a line under Unreleased for a change a user would notice, with what to run to apply it
 
 Then search them and the commands' `--help` for the old name or value before calling it done. Users' pages say
-`modelhearth`; only `docs/development.md` says `uv run modelhearth`.
+`modelhearth`; only `CONTRIBUTING.md`, `docs/testing.md` and `docs/releasing.md` say `uv run modelhearth`.
 
 ## Never
 
@@ -96,7 +97,7 @@ Then search them and the commands' `--help` for the old name or value before cal
 
 ## Checking your work
 
-CI (`docs/development.md`, "Testing and CI") runs on every pull request, whatever branch it goes into, and on every push to
+CI (`docs/testing.md`) runs on every pull request, whatever branch it goes into, and on every push to
 `main` and `feature/*`: the project's rules, shellcheck, actionlint, the compose file as `modelhearth` renders it, ruff, mypy and pytest on
 Linux, Windows and macOS (on Linux with coverage, and again on the newest Python), a run of the tool installed from its
 wheel, and a gitleaks scan. A change isn't done until CI passes. Run what you can before pushing, and say plainly what
