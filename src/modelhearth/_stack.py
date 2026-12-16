@@ -69,13 +69,11 @@ class Stack:
 
     # Lifecycle
 
-    def start(self, *, skip: Collection[Part | str] = (), wait: bool = True, on_line: OnLine | None = None) -> Report:
-        """Starts the parts not skipped. The first start makes LiteLLM's secrets and the client keys.
+    def start(self, *names: Part | str, wait: bool = True, on_line: OnLine | None = None) -> Report:
+        """Starts the parts named, or every one. The first start makes LiteLLM's secrets and the client keys.
         wait: until the local model answers, reporting its startup milestones."""
         r = Report(on_line)
-        chosen = self._in_use(self._chosen(skip, r), r)
-        if not chosen:
-            return r
+        chosen = self._chosen(names, r)
         self._docker_ready(r)
         server = self._model_server() if Part.MODEL in chosen else None
         # LiteLLM first: it doesn't need the GPU, so a model that has to wait for VRAM or can't start (its port
@@ -86,12 +84,10 @@ class Stack:
             server.wait(r)
         return r
 
-    def stop(self, *, skip: Collection[Part | str] = (), on_line: OnLine | None = None) -> Report:
-        """Stops the parts not skipped. Their data stays."""
+    def stop(self, *names: Part | str, on_line: OnLine | None = None) -> Report:
+        """Stops the parts named, or every one. Their data stays."""
         r = Report(on_line)
-        chosen = self._chosen(skip, r)
-        if not chosen:
-            return r
+        chosen = parts(names) or set(Part)
         self._docker.check(self._sleep)
         compose = self._compose()
         if Part.LITELLM in chosen:
@@ -178,10 +174,11 @@ class Stack:
         """One status per part."""
         return [self._model_status(), self._gateway.status()]
 
-    def test(self, *, skip: Collection[Part | str] = (), on_line: OnLine | None = None) -> Report:
-        """Each part's checks: answers, pinned images, cloud models through LiteLLM, the client keys' limits."""
+    def test(self, *names: Part | str, on_line: OnLine | None = None) -> Report:
+        """The checks of the parts named, or of every one: it answers, runs the pinned image, the cloud models work
+        through LiteLLM, and the client keys have their limits."""
         r = Report(on_line)
-        chosen = self._in_use(self._chosen(skip, r), r)
+        chosen = self._chosen(names, r)
         if Part.MODEL in chosen:
             self._test_model(r)
         if Part.LITELLM in chosen:
@@ -228,13 +225,19 @@ class Stack:
 
     # Tailnet
 
-    def share(self) -> list[Share]:
-        """Shares LiteLLM's /v1 on the tailnet."""
-        return _tailnet.share(self._runner, self._settings)
+    def share(self, *, on_line: OnLine | None = None) -> Report:
+        """Shares LiteLLM's /v1 on the tailnet. LiteLLM doesn't have to run for it."""
+        r = Report(on_line)
+        _tailnet.share(self._runner, self._settings, r)
+        if r.ok and not answers(self._http, f"{self._gateway.url}/health/liveliness"):
+            r.warn("LiteLLM isn't running, so nothing answers there yet: modelhearth start")
+        return r
 
-    def unshare(self) -> None:
+    def unshare(self, *, on_line: OnLine | None = None) -> Report:
         """Stops this stack's tailnet share. Other projects' shares stay."""
-        _tailnet.unshare(self._runner, self._settings)
+        r = Report(on_line)
+        _tailnet.unshare(self._runner, self._settings, r)
+        return r
 
     def shares(self) -> list[Share]:
         """Every tailnet share on this computer, this stack's and other projects'."""
@@ -264,9 +267,6 @@ class Stack:
 
     # Docker, and the parts' compose services
 
-    def _chosen(self, skip: Collection[Part | str], r: Report) -> set[Part]:
-        return set(Part) - parts(skip)
-
     @property
     def _engine(self) -> Engine | None:
         """The local model with its engine; None for a cloud-only stack."""
@@ -283,13 +283,17 @@ class Stack:
             return "a Mac can't run the local model (it needs an NVIDIA GPU), so this stack runs without one"
         return None
 
-    def _in_use(self, chosen: set[Part], r: Report) -> set[Part]:
-        """The parts this stack uses, without --skip for the others: a cloud-only stack, or one on a Mac, leaves the
-        local model out."""
-        if Part.MODEL in chosen and self._no_model is not None:
+    def _chosen(self, names: Collection[Part | str], r: Report) -> set[Part]:
+        """The parts named, or every part this stack uses: a cloud-only stack, or one on a Mac, has no local model.
+        SettingsError when the local model is named there."""
+        chosen = parts(names)
+        if self._no_model is None:
+            return chosen or set(Part)
+        if Part.MODEL in chosen:
+            raise SettingsError([self._no_model])
+        if not chosen:
             r.say(self._no_model)
-            chosen = chosen - {Part.MODEL}
-        return chosen
+        return {Part.LITELLM}
 
     def _docker_ready(self, r: Report) -> None:
         r.section("Docker")

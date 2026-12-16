@@ -22,7 +22,7 @@ def mac_stack(tmp_path: Path, world: World) -> Stack:
     return stack
 
 
-def test_start_and_test_leave_vllm_out_without_skip(tmp_path: Path) -> None:
+def test_start_and_test_leave_vllm_out(tmp_path: Path) -> None:
     world = World(wsl=False)
     world.vllm_up = False
     world.model_in_volume = False
@@ -47,3 +47,11 @@ def test_status_says_vllm_is_off(tmp_path: Path) -> None:
 def test_restart_vllm_explains(tmp_path: Path) -> None:
     with pytest.raises(SettingsError, match="a Mac can't run the local model"):
         mac_stack(tmp_path, World(wsl=False)).restart("model")
+
+
+def test_naming_the_local_model_is_an_error(tmp_path: Path) -> None:
+    """Left out it is skipped, but a script that asks for it should hear that it isn't there."""
+    s = mac_stack(tmp_path, World(wsl=False))
+    for command in (s.start, s.test):
+        with pytest.raises(SettingsError, match="a Mac can't run the local model"):
+            command("model")

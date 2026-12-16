@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 from conftest import DEFAULTS, MINE, FakeHttp, FakeRunner
 
-from modelhearth._errors import NotRunning
+from modelhearth._errors import NoTailscale
+from modelhearth._report import OnLine, Report
 from modelhearth._settings import Part, Settings
 from modelhearth._stack import Stack
 from modelhearth._types import PartStatus, Share
@@ -37,11 +38,32 @@ def test_help_lists_every_command(capsys: pytest.CaptureFixture[str]) -> None:
         assert f"\n    {command} " in text
 
 
-def test_skip_parts() -> None:
+@pytest.mark.parametrize("command", ["start", "stop", "test"])
+def test_parts_are_named(command: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """None named: every part."""
+    named: list[tuple[str, ...]] = []
+
+    def record(self: Stack, *names: str, on_line: object = None) -> Report:
+        named.append(names)
+        return Report()
+    monkeypatch.setattr(Stack, command, record)
+    for argv in ([], ["litellm"], ["model", "litellm"]):
+        assert run(command, *argv)[0] == 0
+    assert named == [(), ("litellm",), ("model", "litellm")]
+    with pytest.raises(SystemExit) as e:
+        build_parser().parse_args([command, "postgres"])
+    assert e.value.code == 2
+
+
+def test_config_and_quiet_work_after_a_command_too() -> None:
     p = build_parser()
-    assert p.parse_args(["start", "--skip", "model,litellm"]).skip == ["model", "litellm"]
-    with pytest.raises(SystemExit):
-        p.parse_args(["start", "--skip", "postgres"])
+    for argv in (["--config", "c.toml", "--quiet", "status"], ["status", "--quiet", "--config", "c.toml"],
+                 ["--quiet", "status", "--config", "c.toml"], ["share", "list", "--quiet", "--config", "c.toml"],
+                 ["share", "--quiet", "list", "--config", "c.toml"]):
+        args = p.parse_args(argv)
+        assert (args.config, args.quiet) == (Path("c.toml"), True), argv
+    args = p.parse_args(["status"])
+    assert (args.config, args.quiet, args.defaults) == (None, False, None)
 
 
 def test_config_prints_the_settings() -> None:
@@ -111,14 +133,14 @@ def test_status_json(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Stack, "status", lambda self: [status])
 
     def no_tailscale(self: Stack) -> list[Share]:
-        raise NotRunning("tailscale isn't running")
+        raise NoTailscale("Tailscale isn't running", "Start it")
     monkeypatch.setattr(Stack, "shares", no_tailscale)
     code, out, _ = run("status", "--json")
     assert code == 0
     data = json.loads(out)   # nothing but JSON: no settings line first
     assert data["parts"] == [{"part": "litellm", "state": "running", "url": "http://localhost:4000",
                               "detail": "pinned digest"}]
-    assert data["shares"] == [] and data["shares_error"] == "tailscale isn't running"
+    assert data["shares"] == [] and data["shares_error"] == "Tailscale isn't running"
 
 
 def test_ctrl_c_says_what_keeps_running(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -147,28 +169,35 @@ def test_openrouter_key_from_a_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "stored OpenRouter's key" in out and "sk-or" not in out
 
 
-def test_share_lists_what_it_published(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_share_start_stop_and_list(monkeypatch: pytest.MonkeyPatch) -> None:
     ours = Share("http://pc.ts.net:4000/v1/", "http://127.0.0.1:4000/v1/", True)
     theirs = Share("https://pc.ts.net:8444/", "http://127.0.0.1:8100", False)
-    calls: list[str] = []
+    shares = [ours, theirs]
 
-    def share(self: Stack) -> list[Share]:
-        calls.append("share")
-        return [ours, theirs]
+    def share(self: Stack, *, on_line: OnLine) -> Report:
+        r = Report(on_line)
+        r.good("shared")
+        return r
 
-    def unshare(self: Stack) -> None:
-        calls.append("unshare")
+    def unshare(self: Stack, *, on_line: OnLine) -> Report:
+        r = Report(on_line)
+        r.bad("still shared")
+        return r
     monkeypatch.setattr(Stack, "share", share)
     monkeypatch.setattr(Stack, "unshare", unshare)
-    monkeypatch.setattr(Stack, "shares", lambda self: [theirs])
-    code, out, _ = run("share")
-    assert code == 0 and calls == ["share"]
-    assert out.splitlines()[-2:] == ["http://pc.ts.net:4000/v1/ -> http://127.0.0.1:4000/v1/",
-                                     "https://pc.ts.net:8444/ -> http://127.0.0.1:8100 (not ours)"]
-    code, out, _ = run("share", "--status")
-    assert code == 0 and calls == ["share"] and "(not ours)" in out
-    code, _, _ = run("share", "--stop")
-    assert code == 0 and calls[-1] == "unshare"
+    monkeypatch.setattr(Stack, "shares", lambda self: shares)
+    monkeypatch.setattr(Stack, "status", lambda self: [])
+    assert run("share", "start")[:2] == (0, "    ok shared\n")
+    assert run("share", "stop")[:2] == (1, "    FAIL still shared\n")
+    assert run("share", "list")[:2] == (0, "http://pc.ts.net:4000/v1/ -> http://127.0.0.1:4000/v1/\n"
+                                           "https://pc.ts.net:8444/ -> http://127.0.0.1:8100 (not ours)\n")
+    assert "not shared" not in run("status")[1]
+    shares.remove(ours)
+    assert "tailnet    not shared\ntailnet    https://pc.ts.net:8444/" in run("status")[1]
+    shares.clear()
+    assert run("share", "list")[:2] == (0, "nothing is shared\n")
+    with pytest.raises(SystemExit):   # no action
+        run("share")
 
 
 def test_status_says_when_tailscale_doesnt_answer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,13 +205,13 @@ def test_status_says_when_tailscale_doesnt_answer(monkeypatch: pytest.MonkeyPatc
                                                                   "compose project modelhearth")])
 
     def no_tailscale(self: Stack) -> list[Share]:
-        raise NotRunning("Tailscale CLI not found. Install Tailscale first.")
+        raise NoTailscale("Tailscale isn't installed", "It is optional")
     monkeypatch.setattr(Stack, "shares", no_tailscale)
     code, out, _ = run("status")
-    assert code == 0 and "litellm    running" in out and "tailnet    Tailscale CLI not found" in out
+    assert code == 0 and "litellm    running" in out and "tailnet    not shared (Tailscale isn't installed)\n" in out
     code, out, _ = run("status", "--json")
     data = json.loads(out)
-    assert data["shares"] == [] and data["shares_error"].startswith("Tailscale CLI not found")
+    assert data["shares"] == [] and data["shares_error"] == "Tailscale isn't installed"
 
 
 def test_output_to_a_file_on_windows_survives_characters_cp1252_lacks() -> None:

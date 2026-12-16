@@ -85,9 +85,9 @@ swap = ""
 # ---- Tailscale ----------------------------------------------------------------------------
 # The local model's port is never published on the tailnet: tailnet clients go through LiteLLM (litellm_http_port, below)
 [tailnet]
-# Tailnet port that publishes LiteLLM's /v1 over HTTP (modelhearth share; WireGuard encrypts the tailnet, and each
-# client brings its own key); the admin UI stays local. "": not shared. To change it: modelhearth share --stop
-# first, then change it and run modelhearth share.
+# Tailnet port that publishes LiteLLM's /v1 over HTTP (modelhearth share start; WireGuard encrypts the tailnet, and each
+# client brings its own key); the admin UI stays local. "": not shared. To change it: modelhearth share stop
+# first, then change it and run modelhearth share start.
 litellm_http_port = 4000
 
 # ---- LiteLLM gateway + Postgres (pinned) ---------------------------------------------------
@@ -102,11 +102,11 @@ version = "1.108.15"
 # builds proxy, UI and migrations). The older -non_root variant isn't covered there.
 image_repo = "ghcr.io/berriai/litellm"
 image = "ghcr.io/berriai/litellm@sha256:431c1cc770b6b324cc7458ca842fd0c02c28ba86838ac3e2d013c6cf421696cf"
-# LiteLLM's port on loopback. After changing it: modelhearth restart litellm, modelhearth share again, and
+# LiteLLM's port on loopback. After changing it: modelhearth restart litellm, modelhearth share start, and
 # the address in your apps.
 port = 4000
 # Postgres for LiteLLM's virtual keys and spend, on loopback only, for admin tools (LiteLLM itself uses db:5432).
-# Apply with modelhearth stop --skip model, then modelhearth start --skip model.
+# Apply with modelhearth stop litellm, then modelhearth start litellm.
 db_port = 5433
 
 # Postgres for LiteLLM's keys and spend: the major version, then its image by digest (tools/pin.py postgres).

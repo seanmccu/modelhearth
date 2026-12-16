@@ -102,7 +102,7 @@ def test_the_old_settings_say_another_model_runs(tmp_path: Path) -> None:
     later = make(tmp_path / "data", world, other)
     detail = {s.part.value: s for s in later.status()}["model"].detail
     assert detail == f"{A} on vLLM, not {B} on vLLM, the model in use (modelhearth restart model)"
-    started = "\n".join(lines(later.start(skip={"litellm"})))
+    started = "\n".join(lines(later.start("model")))
     assert f"{A} on vLLM runs, not {B} on vLLM, the model in use" in started
     assert not any("up" in c and c[-1] == "model" for c in world.calls)
 
