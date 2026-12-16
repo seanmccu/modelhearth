@@ -82,15 +82,20 @@ def _read(config: Path) -> tuple[str, bool]:
     return raw.replace("\r\n", "\n"), "\r\n" in raw
 
 
-def write(config: Path, table: str, key: str, value: str | bool, then: str) -> None:
-    """Sets [table] key in the user's config.toml, which is made when it isn't there. then: what to run after setting
-    it by hand, for the error when the file can't be changed safely."""
+def setting(config: Path, table: str, key: str, value: str | bool, then: str) -> Change:
+    """The user's config.toml with [table] key set. then: what to run after setting it by hand, for the error when the
+    file can't be changed safely."""
     before, crlf = _read(config)
     text = with_setting(before, table, key, value)
     if text is None:
         raise SettingsError([f"can't change {config} safely: set {line(key, value)} under [{table}] in it, then "
                              f"{then}"])
-    Change(config, text, crlf).save()
+    return Change(config, text, crlf)
+
+
+def write(config: Path, table: str, key: str, value: str | bool, then: str) -> None:
+    """Sets [table] key in the user's config.toml, which is made when it isn't there."""
+    setting(config, table, key, value, then).save()
 
 
 def with_table(config: Path, table: str, values: Mapping[str, Any]) -> Change:

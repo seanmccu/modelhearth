@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from conftest import MINE
-from stackworld import SERVED, World, cloud_only, lines, make
+from stackworld import CARD, SERVED, World, cloud_only, lines, make
 from test_basalt import NAME, SHA, BasaltWorld, settings
 from test_mac import mac_stack
 from test_use import A, B, booted
@@ -106,10 +106,11 @@ def test_what_stops_a_download_before_any_question(tmp_path: Path) -> None:
     stack._free = lambda: 41 * GB
     report = stack.download_model(NAME, ask=nothing)
     assert not report.ok and "not enough disk space: this needs 40 GB, and 41 GB is free" in said(report)
-    world.card = "8.9, 610.88"
+    assert "nothing downloaded" not in said(report)
+    world.card = {**CARD, "compute_cap": "8.9"}
     report = stack.download_model(NAME, ask=nothing)
-    assert not report.ok and "Basalt needs a Blackwell card" in said(report)
-    world.card = "12.0, 610.88"
+    assert not report.ok and "Basalt, which runs local/basalt, needs a Blackwell card" in said(report)
+    world.card = dict(CARD)
     world.refused = "its model's architecture is x, which this Basalt doesn't run"
     with pytest.raises(ModelhearthError, match="X.basalt: its model's architecture is x"):
         stack.download_model(NAME, ask=nothing)

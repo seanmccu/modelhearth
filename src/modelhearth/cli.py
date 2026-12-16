@@ -18,7 +18,7 @@ from . import _config, _starter
 from ._errors import ModelhearthError, NoTailscale, SettingsError
 from ._keys import DEFAULT_BUDGET
 from ._keys import unknown as unknown_key
-from ._local import Ask
+from ._local import Ask, nobody
 from ._paths import home_dir
 from ._report import Level, Line, Report
 from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, HOME_ENV_VAR, Part, Settings, as_tables, load_settings
@@ -82,11 +82,14 @@ def build_parser() -> argparse.ArgumentParser:
         _everywhere(parser, argparse.SUPPRESS)
         return parser
 
-    c = cmd("setup", "check and install what this computer needs, pull the images, download the model")
-    c.add_argument("--skip-model", action="store_true", help="don't download the model")
+    c = cmd("setup", "check and install what this computer needs, and download the local model after asking")
     c.add_argument("--models", choices=["local", "cloud"],
-                   help="local: the local model (an NVIDIA GPU); cloud: cloud models only, with a starter "
-                        "config.toml and models.toml. Asked on a first setup in a terminal when left out")
+                   help="local: the local model (it needs an NVIDIA card); cloud: cloud models only, which switches "
+                        "your settings to them. Asked on a first setup in a terminal when left out")
+    either = c.add_mutually_exclusive_group()
+    either.add_argument("--yes", action="store_true", help="for a script: don't ask before the downloads and "
+                        "before WSL restarts")
+    either.add_argument("--skip-model", action="store_true", help="leave the local model and its engine out")
     _parts(cmd("start", "start the parts and wait until they answer"))
     _parts(cmd("stop", "stop the parts (their data stays)"))
     c = cmd("status", "one line per part, and the tailnet shares")
@@ -240,7 +243,16 @@ def _share(share: Share) -> str:
 
 
 def _interactive() -> bool:
-    return sys.stdin is not None and sys.stdin.isatty()
+    """Whether someone can answer a question."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    if sys.platform == "win32":
+        # isatty says yes for NUL too, which is what a script or a scheduled task may have as its input
+        import ctypes
+        import msvcrt
+        console = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
+        return bool(ctypes.windll.kernel32.GetConsoleMode(console, ctypes.byref(ctypes.c_ulong())))
+    return True
 
 
 def _on_a_mac() -> bool:
@@ -269,7 +281,7 @@ def _ask(question: str, prompt: str, answers: dict[str, str], out: TextIO) -> st
 
 
 def _yes_or_no(yes: bool, out: TextIO) -> Ask:
-    """How a command asks before a download or a deletion: --yes answers, else the terminal, else nobody."""
+    """How a command asks before something large or final: --yes answers, else the terminal, else nobody."""
     def ask(question: str) -> bool | None:
         if yes:
             return True
@@ -277,38 +289,59 @@ def _yes_or_no(yes: bool, out: TextIO) -> Ask:
     return ask
 
 
-def _setup_settings(args: argparse.Namespace, out: TextIO) -> tuple[Settings, bool]:
-    """setup's question, asked only on a first setup (no config.toml of the user's found) in a terminal: the local
-    model, or cloud models only with a starter config.toml and models.toml. --models answers it ahead. On a Mac, which
-    can't run the local model (it needs an NVIDIA GPU), cloud is the answer without asking.
-    Returns the settings to set up with, and whether to ask for OpenRouter's key."""
+def _first_choice(stack: Stack, out: TextIO) -> str:
+    """What a first setup sets up, local or cloud. The card is looked at first: a computer that can't run the default
+    local model is offered cloud models only."""
+    if _on_a_mac():
+        print("A Mac can't run the local model (it needs an NVIDIA GPU): setting up cloud models only (through "
+              "OpenRouter)", file=out)
+        return "cloud"
+    report = Report()
+    can = stack.runs_local(report)
+    for line in report.lines:
+        # Not a failure: there is something else to set up
+        print(f"    {'ok' if line.level is Level.OK else '!!'} {line.text}", file=out)
+    if not _interactive():
+        if not can:
+            print("    Setting up cloud models only (through OpenRouter)", file=out)
+        return "local" if can else "cloud"
+    if can:
+        return _ask("Run a local model on this card, or cloud models only (through OpenRouter)?", "local or cloud: ",
+                    {"local": "local", "cloud": "cloud"}, out)
+    if _ask("So this computer can't run the local model. Set up cloud models only (through OpenRouter)?",
+            "yes or no: ", YES_NO, out) == "yes":
+        return "cloud"
+    raise SettingsError(["nothing was set up. When the card is ready, run modelhearth setup again"])
+
+
+def _setup_settings(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack],
+                    out: TextIO) -> tuple[Settings, bool]:
+    """Which models setup is for: the ones --models names, else the user's settings, else (a first setup, with no
+    config.toml of the user's yet) the choice above. Cloud writes or changes the user's settings.
+    Returns the settings to set up with, and whether they were just switched to cloud models."""
     # Where the user's config.toml is, or will be: the file named may not be there yet
     named = args.config or (Path(os.environ[CONFIG_ENV_VAR]) if os.environ.get(CONFIG_ENV_VAR) else None)
     config = named or home_dir(APP_NAME, HOME_ENV_VAR) / _config.CONFIG_NAME
     models = args.models
-    settings = None if models == "cloud" else load_settings(args.config, defaults=_defaults(args))
-    if _interactive() and not config.is_file():
-        if models is None and _on_a_mac():
-            print("A Mac can't run the local model (it needs an NVIDIA GPU): setting up cloud models only "
-                  "(through OpenRouter)", file=out)
-            models = "cloud"
-        elif models is None:
-            models = _ask("Run a local model on this computer's NVIDIA GPU, or cloud models only (through "
-                          "OpenRouter)?", "local or cloud: ", {"local": "local", "cloud": "cloud"}, out)
-    ask_key = False
-    if models == "cloud":
-        written = _starter.write_starter(config)
-        for path in written:
-            print(f"    ok wrote {path}", file=out)
-        if not written:
-            print(f"    ok {config} and its model list are already there; kept them", file=out)
-        if args.config is not None:
-            print(f"    Your settings are in {config}: give --config {config} to every modelhearth command, or set "
-                  f"{CONFIG_ENV_VAR} to it", file=out)
-        settings = load_settings(config, defaults=_defaults(args))
-        ask_key = bool(written) and _interactive()
-    assert settings is not None
-    return settings, ask_key
+    if models != "cloud":
+        # A file that is named and isn't there fails here, unless it's to be written
+        settings = load_settings(args.config, defaults=_defaults(args))
+        if models is None and not config.is_file():
+            models = _first_choice(stack_factory(settings), out)
+        if models == "local" and settings.local_model is None:
+            raise SettingsError([f"{settings.litellm.models_file} has no local model: add one, or rename the file to "
+                                 "use the default list, which has"])
+        if models != "cloud":
+            return settings, False
+    done = _starter.switch_to_cloud(config, _defaults(args))
+    for line in done:
+        print(f"    ok {line}", file=out)
+    if not done:
+        print(f"    ok {config} and its model list are for cloud models already", file=out)
+    if args.config is not None:
+        print(f"    Your settings are in {config}: give --config {config} to every modelhearth command, or set "
+              f"{CONFIG_ENV_VAR} to it", file=out)
+    return load_settings(config, defaults=_defaults(args)), bool(done)
 
 
 def _ask_openrouter_key(stack: Stack, out: TextIO) -> None:
@@ -321,9 +354,9 @@ def _ask_openrouter_key(stack: Stack, out: TextIO) -> None:
 
 
 def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], out: TextIO) -> int:
-    asked_key = False
+    to_cloud = False
     if args.command == "setup":
-        settings, asked_key = _setup_settings(args, out)
+        settings, to_cloud = _setup_settings(args, stack_factory, out)
     else:
         settings = load_settings(args.config, defaults=_defaults(args))
     if args.command == "config":
@@ -336,9 +369,11 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
     report: Report | None = None
     match args.command:
         case "setup":
-            if asked_key:
+            if to_cloud and _interactive() and not stack.has_openrouter_key():
                 _ask_openrouter_key(stack, out)
-            report = stack.setup(skip_model=args.skip_model, on_line=show)
+            # --yes is for the downloads and WSL's restart: a script starts the stack itself
+            report = stack.setup(skip_model=args.skip_model, ask=_yes_or_no(args.yes, out),
+                                 ask_start=nobody if args.yes else _yes_or_no(False, out), on_line=show)
         case "openrouter-key":
             stack.set_openrouter_key(_read_secret("OpenRouter API key"))
             print("    ok stored OpenRouter's key in LiteLLM's secrets", file=out)
@@ -461,6 +496,9 @@ def main(argv: Sequence[str] | None = None, stack_factory: Callable[[Settings], 
     except ModelhearthError as e:
         for line in str(e).splitlines():
             print(f"FAIL {line}", file=err)
+        return 1
+    except EOFError:
+        print("\nFAIL no answer, so it stopped there", file=err)
         return 1
     except KeyboardInterrupt:
         print("\nstopped watching; what was started keeps running (modelhearth status)", file=err)

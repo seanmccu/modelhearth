@@ -313,10 +313,10 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
                        f"{client.budget:g}). Apply it with modelhearth start litellm")
 
     local_check(settings, http, url, keys, model_up, report)
-    if not secrets_.has_cloud_key:
-        report.warn("no OPENROUTER_API_KEY in litellm.env yet, so no cloud check")
-        return
     cloud = sorted({m.name for m in settings.litellm.models if m.cloud})
+    if cloud and not secrets_.has_cloud_key:
+        report.warn("no OpenRouter key yet, so no cloud check (modelhearth openrouter-key stores it)")
+        return
     # Every cloud model a client may call: each has its own OpenRouter provider filters, and a filter that leaves
     # no host shows up here as "No endpoints found"
     for model in cloud:

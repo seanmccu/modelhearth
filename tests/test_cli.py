@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 from pathlib import Path
 
 import pytest
 from conftest import DEFAULTS, MINE, FakeHttp, FakeRunner
 
+from modelhearth import cli
 from modelhearth._errors import NoTailscale
 from modelhearth._report import OnLine, Report
 from modelhearth._settings import Part, Settings
@@ -243,3 +245,22 @@ def test_output_to_a_file_on_windows_survives_characters_cp1252_lacks() -> None:
     assert raw.getvalue() == b"loading ?? 50%\n"
     utf8 = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="backslashreplace")
     assert safe_stream(utf8).errors == "backslashreplace"     # a choice already made stays
+
+
+def test_no_input_is_not_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows calls NUL a terminal, and a script that has it as its input must not be asked anything."""
+    with open(os.devnull, encoding="utf-8") as nothing:
+        monkeypatch.setattr("sys.stdin", nothing)
+        assert not cli._interactive()
+    monkeypatch.setattr("sys.stdin", None)
+    assert not cli._interactive()
+
+
+def test_input_that_ends_at_a_question_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    def ended(prompt: str) -> str:
+        raise EOFError
+    monkeypatch.setattr("modelhearth.cli._interactive", lambda: True)
+    monkeypatch.setattr("modelhearth.cli._on_a_mac", lambda: False)
+    monkeypatch.setattr("builtins.input", ended)
+    code, _, err = run("setup")
+    assert code == 1 and "FAIL no answer" in err

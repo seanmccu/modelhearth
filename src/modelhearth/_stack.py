@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import _bench, _compose, _config, _disk, _litellm, _project, _setup, _tailnet, _userconfig
+from ._card import this_card
 from ._docker import Compose, Docker
 from ._engine import Engine, Place
 from ._engines import engine_for
@@ -76,6 +77,10 @@ class Stack:
         """Starts the parts named, or every one. The first start makes LiteLLM's secrets and the missing keys.
         wait: until the local model answers, reporting its startup milestones."""
         r = Report(on_line)
+        self._start(names, wait, r)
+        return r
+
+    def _start(self, names: Sequence[Part | str], wait: bool, r: Report) -> None:
         chosen = self._chosen(names, r)
         self._docker_ready(r)
         server = self._model_server() if Part.MODEL in chosen else None
@@ -85,7 +90,10 @@ class Stack:
             self._gateway.start(r)
         if server is not None and server.launch(r) and wait:
             server.wait(r)
-        return r
+        if r.ok and Part.LITELLM in chosen:
+            r.section("Ready")
+            r.good(f"address for the apps on this computer: {self._gateway.url}/v1")
+            r.say("each app needs a key of its own: modelhearth key add NAME makes one, and prints what the app needs")
 
     def stop(self, *names: Part | str, on_line: OnLine | None = None) -> Report:
         """Stops the parts named, or every one. Their data stays."""
@@ -254,6 +262,10 @@ class Stack:
         """Stores OpenRouter's API key for the cloud models. A running LiteLLM needs restart("litellm")."""
         self._gateway.set_openrouter_key(key)
 
+    def has_openrouter_key(self) -> bool:
+        secrets = self._secrets.load()
+        return secrets is not None and secrets.has_cloud_key
+
     def litellm_running(self) -> bool:
         """Whether LiteLLM answers."""
         return answers(self._http, f"{self._gateway.url}/health/liveliness")
@@ -310,13 +322,22 @@ class Stack:
 
     # Setup and upgrades
 
-    def setup(self, *, skip_model: bool = False, on_line: OnLine | None = None) -> Report:
-        """Checks and installs what this computer needs (Docker, GPU support, WSL on Windows), pulls the images,
-        and downloads the model and the expert-cache extension. Safe to run again."""
+    def setup(self, *, skip_model: bool = False, ask: Ask = nobody, ask_start: Ask = nobody,
+              on_line: OnLine | None = None) -> Report:
+        """Checks and installs what this computer needs (Docker, GPU support, WSL on Windows), pulls LiteLLM's images,
+        and gets the local model with its engine, asking first. Safe to run again. ask_start: whether to start what was
+        set up, at the end."""
         r = Report(on_line)
-        _setup.Setup(self._settings, self._runner, self._http, self._docker, self._data_dir, home=self._home,
-                     which=self._which, ram=self._ram, sleep=self._sleep).run(r, skip_model=skip_model)
+        ready = _setup.Setup(self._settings, self._runner, self._docker, self._local, home=self._home,
+                             which=self._which, ram=self._ram, sleep=self._sleep).run(r, ask, skip_model=skip_model)
+        if ready and ask_start("Start it now?"):
+            self._start(ready, True, r)
         return r
+
+    def runs_local(self, r: Report) -> bool:
+        """Whether this computer can run the local model in use. Reports what it found."""
+        engine = self._engine
+        return engine is not None and engine.check_card(this_card(self._runner, self._docker.platform), r)
 
     def bench(self, kind: _bench.Kind = "all", *, on_line: OnLine | None = None) -> BenchResult:
         """Benchmarks the running local model and writes a report to the home folder's benchmarks folder."""

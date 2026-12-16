@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
+from ._card import Card, this_card
 from ._docker import Docker
 from ._errors import ModelhearthError, NotRunning
 from ._http import Http
@@ -93,6 +94,9 @@ class Place:
     data_dir: Path
     in_wsl: bool         # Docker Engine in WSL, on Windows
 
+    def card(self) -> Card | None:
+        return this_card(self.runner, self.docker.platform)
+
 
 class Engine(ABC):
     """One local model with the engine that runs it, from the settings."""
@@ -171,8 +175,8 @@ class Engine(ABC):
         """The model's folder in the models volume."""
 
     @abstractmethod
-    def check_card(self, docker: Docker, r: Report) -> bool:
-        """Whether this computer's card and driver can run the engine. Reports what it found."""
+    def check_card(self, card: Card | None, r: Report) -> bool:
+        """Whether this card and its driver can run the engine. Reports what it found."""
 
     def installed(self, docker: Docker) -> bool:
         """Whether its image is on this computer."""
@@ -200,7 +204,7 @@ class Engine(ABC):
         failed."""
 
     @abstractmethod
-    def setup_files(self, place: Place, r: Report, *, skip_model: bool) -> None:
+    def setup_files(self, place: Place, r: Report) -> None:
         """Puts the model, and whatever else the engine needs, into their volumes."""
 
     # The benchmark report
@@ -223,3 +227,8 @@ def gpu_in_container(docker: Docker, image: str, r: Report) -> bool:
         return False
     r.good(done.stdout.strip().splitlines()[0])
     return True
+
+
+def no_card(needs: str, r: Report) -> None:
+    r.bad(f"no NVIDIA card found (nvidia-smi doesn't answer), and {needs}. If this computer has one, install its "
+          "NVIDIA driver first")
