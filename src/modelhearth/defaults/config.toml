@@ -16,8 +16,9 @@ use = ""
 # Its port on this computer's loopback (on Windows, WSL forwards it, so nothing else may use it). LiteLLM
 # reaches it inside the compose project, not through this port. Apply with modelhearth restart model.
 port = 8000
-# Start-up guard: the engine needs ~14.3 GiB free at start on a 16 GB card, so modelhearth start waits up to
-# start_wait_minutes until other apps use at most start_max_used_mib of the card's memory.
+# Start-up guard for a model on vLLM, which takes a fixed share of the card: modelhearth start waits up to
+# start_wait_minutes until other apps use at most start_max_used_mib of the card's memory. Basalt fits itself to what is
+# free, so it starts at once, and start says when they use more than this.
 start_max_used_mib = 1600
 start_wait_minutes = 15
 

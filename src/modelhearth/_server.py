@@ -15,6 +15,7 @@ from ._report import Report
 from ._settings import Part, Settings
 from ._types import PartStatus
 
+FREEING_MIB = 100             # memory that comes free in 3 seconds, when a program is still letting go of it
 STARTUP_LIMIT = 20 * 60       # seconds the engine may take to answer
 
 
@@ -98,8 +99,11 @@ class ModelServer:
 
     def _wait_for_vram(self, r: Report) -> bool:
         """The VRAM guard: other programs may hold at most model.start_max_used_mib of the GPU's memory before the
-        engine starts."""
+        engine starts. One that fits itself to the free memory starts with what there is."""
         guard = self._settings.model.vram
+        if self._engine.fits_itself:
+            self._let_memory_come_free(guard.max_used_mib, r)
+            return True
         used = None
         for i in range(guard.wait_minutes * 6):
             found = self._docker.gpu_query("memory.used")
@@ -111,11 +115,30 @@ class ModelServer:
                 r.good(f"VRAM in use before start: {used} MiB")
                 return True
             if i % 3 == 0:
-                r.say(f"waiting for VRAM: {used} MiB in use, need < {guard.max_used_mib} (close llama-server etc.) "
+                r.say(f"waiting for VRAM: {used} MiB in use, need < {guard.max_used_mib} (close games, browsers, etc.) "
                       f"[{i // 6}/{guard.wait_minutes} min]")
             self._sleep(10)
         r.bad(f"giving up: {used} MiB of VRAM still in use (model.start_max_used_mib is {guard.max_used_mib})")
         return False
+
+    def _let_memory_come_free(self, enough: int, r: Report) -> None:
+        """Waits while the GPU's memory is still coming free, as after the model before this one stopped, and says when
+        other programs keep more than enough MiB of it: what they hold when the engine starts stays lost to it."""
+        before: int | None = None
+        for _ in range(20):
+            found = self._docker.gpu_query("memory.used")
+            if not found or not found[0].isdigit():
+                return
+            used = int(found[0])
+            if used < enough:
+                r.good(f"VRAM in use before start: {used} MiB")
+                return
+            if before is not None and used > before - FREEING_MIB:
+                break
+            before = used
+            self._sleep(3)
+        r.say(f"other programs use {before} MiB of the card's memory. The model starts with the rest, and is faster "
+              "with more: close some, then modelhearth restart model")
 
     def _new_log_lines(self, container: str, since: str) -> tuple[list[str], str]:
         """The container's log lines after `since` (an RFC 3339 time, or one like 2s), and the time to pass next."""
@@ -132,7 +155,8 @@ class ModelServer:
             lines.extend(split_log(text))
         return lines, since
 
-    def _running(self, container: str) -> bool:
+    def _running(self, container: str, restarts: int | None = None) -> bool:
+        """Whether it still runs. With restarts: without Docker having started it again since it had that many."""
         info = self._docker.inspect("container", container)
         if info is None:
             # One failed docker call (WSL busy while 20 GiB load) isn't a stopped container; three in a row are
@@ -140,7 +164,8 @@ class ModelServer:
             self._inspect_misses[container] = misses
             return misses < 3
         self._inspect_misses.pop(container, None)
-        return bool(info.get("State", {}).get("Running"))
+        again = restarts is not None and int(info.get("RestartCount") or 0) > restarts
+        return bool(info.get("State", {}).get("Running")) and not again
 
     def wait(self, r: Report) -> bool:
         """Until the engine answers: its startup milestones as they happen, and a status line every 15 s."""
@@ -153,7 +178,7 @@ class ModelServer:
         t0 = self._clock()
         # From this start on: a container compose started again (not recreated) still has its earlier runs' log
         info = self._docker.inspect("container", c.id) or {}
-        started = info.get("State", {}).get("StartedAt", "")
+        started, restarts = info.get("State", {}).get("StartedAt", ""), int(info.get("RestartCount") or 0)
         fresh = not isinstance(started, str) or not started[:1].isdigit() or started.startswith("0001-")
         since = "1970-01-01T00:00:00Z" if fresh else started   # 0001-01-01: Docker's zero time, never started
         n = 0
@@ -174,11 +199,12 @@ class ModelServer:
                 r.good(f"{stamp()} ready on {self.client.base}/v1 (modelhearth logs {MODEL_SERVICE} --activity shows "
                        "each request)")
                 return True
-            if not self._running(c.id):
+            if not self._running(c.id, restarts):
                 r.bad(f"{stamp()} the container stopped. Its last log lines:")
                 last = self._compose().logs(MODEL_SERVICE, tail=25, follow=False)
                 for line in last if isinstance(last, list) else []:
                     r.say(f"  {self._engine.clean(line)}")
+                self._compose().stop([MODEL_SERVICE])      # or Docker starts it again and again
                 return False
             if self._clock() - t0 >= STARTUP_LIMIT:
                 r.bad(f"still starting after 20 min: modelhearth logs {MODEL_SERVICE} --follow shows why")

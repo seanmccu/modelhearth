@@ -48,7 +48,7 @@ def test_switching_to_cloud_adds_to_the_settings(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("config", "models", "why"), [
-    ('[keys.app]\nbudget = 1\nmodels = ["local/default"]\n', None, "keys.app.models names local/default"),
+    ('[keys.app]\nbudget = 1\nmodels = ["local/default"]\n', None, "the new list with cloud models has no local"),
     ("[model\n", None, "config.toml: "),
     ('model.use = "local/qwen4-35b-a3b"\n', None, "can't change .* safely"),
     (None, (DEFAULTS.parent / "models.toml").read_text(encoding="utf-8"),

@@ -42,8 +42,15 @@ it goes on working. Otherwise use another model, or update modelhearth.
 
 ## Start
 
-**"waiting" for VRAM, then "giving up".** Other programs use the card's memory, such as a game, a browser or another model
-server. Close some, or raise `[model] start_max_used_mib` in your `config.toml`.
+**"other programs use ... of the card's memory".** The local model starts with less of it on the card, and writes
+slower. With 4.5 GB in use instead of 1.7 GB, the default model went from 236 to 149 tokens a second on a 16 GB card. Close
+some programs, such as a game or a browser, and run `modelhearth restart model`.
+
+**"no VRAM is left", then "the container stopped".** Other programs use nearly all of the card's memory. Close them, then run
+`modelhearth start`. If nothing else uses it, lower the model's `context`: [models.md](models.md#tuning).
+
+**"waiting" for VRAM, then "giving up".** A model on vLLM needs a fixed share of the card. Close other programs that use
+it, or raise `[model] start_max_used_mib` in your `config.toml`.
 
 **"holds port 8000".** Another container has the local model's port. `start` names it, and the commands that stop it. If
 "something else answers", close that program, or set another `[model] port`.

@@ -64,6 +64,8 @@ class World:
         self.inspect_failures = 0            # docker container inspect calls to fail first (WSL busy)
         self.cloud_ok = True
         self.chats: list[dict[str, Any]] = []
+        self.health: dict[str, object] = {}  # what the engine's /health answers once it's up
+        self.restarts = [0]                  # how often Docker started the container again, one reading per call
         self.vram = [400]                    # MiB in use, one reading per call (the last repeats)
         self.ext_head = SETTINGS.vllm.extension.commit
         self.model_in_volume = True
@@ -162,6 +164,7 @@ class World:
                 return self._done(args, code=1)
             return self._done(args, json.dumps([{"Image": f"sha256:{service}", "State": {
                 "Running": service in self.running, "StartedAt": self.started_at},
+                "RestartCount": self.restarts.pop(0) if len(self.restarts) > 1 else self.restarts[0],
                 "Config": {"Labels": self.labels if service == "model" else {}}}]))
         if d[:2] == ("image", "inspect") and d[2] in self.missing:
             return self._done(args, code=1)
@@ -295,7 +298,7 @@ class World:
                 return self._answer(503, {})
             raise NotRunning("nothing on 8000")
         if path == "/health":
-            return self._answer(200, {})
+            return self._answer(200, self.health)
         if path == "/v1/models":
             return self._answer(200, {"data": [{"id": name} for name in SERVED.served_names]})
         if path == "/v1/chat/completions":
