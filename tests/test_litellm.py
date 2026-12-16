@@ -124,8 +124,8 @@ def test_smoke_test(tmp_path: Path) -> None:
     assert report.ok, text
     assert "requests without a key are refused" in text
     assert "key opencode allows exactly" in text
-    assert 'chat through LiteLLM to local/default: "ready"' in text and \
-        "tool call through LiteLLM to local/default: search_web" in text
+    assert 'chat through LiteLLM to local/qwen4-35b-a3b: "ready"' in text and \
+        "tool call through LiteLLM to local/qwen4-35b-a3b: search_web" in text
     assert 'cloud/glm-5.3 (through OpenRouter): "ready"' in text
     assert "key brother is refused cloud/deepseek-v4-pro-0813 (401)" in text
 

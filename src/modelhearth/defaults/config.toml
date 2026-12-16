@@ -145,11 +145,14 @@ db_port = 5433
 # models: the models the key may call. modelhearth start and modelhearth sync-keys apply them to existing keys, so this
 # is the source of truth for model access. Names are <local|cloud>/<model name with version>, as in the model list
 # (models.toml beside this file, or beside your config.toml). The defaults have no cloud models.
-# local/default is the local model in use, whichever that is: a client that names it goes on working when you switch
-# (modelhearth use). A key that names a local model gets it only while that one runs.
+# Two names stand for the local model in use, whichever that is (modelhearth use switches):
+#   local/*        under its own name, for a client that lists the models to pick from, like Open WebUI
+#   local/default  under that fixed name, for a client whose own settings name one model: it goes on working when you
+#                  switch
+# A key that names a local model gets it only while that one runs.
 [litellm.keys.openwebui]
 budget = 10
-models = ["local/default"]
+models = ["local/*"]
 
 # Postgres for LiteLLM's keys and spend: the major version, then its image by digest (modelhearth pin postgres).
 # A new major version can't read the old one's data files, so moving to one needs a dump and restore.

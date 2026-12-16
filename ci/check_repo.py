@@ -202,7 +202,7 @@ def model_name_problems(cfg: dict[str, object], models: list[dict[str, object]])
         if not MODEL_NAME.match(n):
             problems.append(f"{MODELS_FILE}: model name {n!r} isn't <local|cloud>/<name>")
     if any(m.get("engine") for m in models):
-        known.add("local/default")   # the gateway's name for the local model in use
+        known |= {"local/default", "local/*"}   # the local model in use: a fixed name, and its own
     for key, value in cfg.items():
         if MODEL_SETTING.fullmatch(key):
             for n in value if isinstance(value, list) else str(value).split():

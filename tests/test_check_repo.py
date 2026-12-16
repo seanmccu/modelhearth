@@ -98,7 +98,7 @@ def test_model_names_and_the_keys_models() -> None:
     assert any("'Cloud/X' isn't <local|cloud>/<name>" in p for p in found)
     assert any("names 'cloud/missing'" in p for p in found)
     assert len(found) == 2
-    default: dict[str, object] = {"litellm.keys.webui.models": ["local/default"]}
+    default: dict[str, object] = {"litellm.keys.webui.models": ["local/default", "local/*"]}
     assert check.model_name_problems(default, [LOCAL]) == [] and check.model_name_problems(default, [])
 
 

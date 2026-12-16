@@ -144,8 +144,8 @@ class LiteLLMAdmin:
             raise ModelhearthError(f"LiteLLM {path}: HTTP {answer.status}: {answer.text[:300]}")
         return answer.json()
 
-    def generate(self, client: ClientKey) -> str:
-        data = self._post("/key/generate", {"key_alias": client.name, "models": list(client.models),
+    def generate(self, client: ClientKey, models: Iterable[str]) -> str:
+        data = self._post("/key/generate", {"key_alias": client.name, "models": list(models),
                                             "max_budget": client.budget, "budget_duration": "30d"})
         return str(data["key"]) if isinstance(data, dict) and data.get("key") else ""
 
@@ -157,14 +157,15 @@ def ensure_keys(settings: Settings, store: SecretStore, admin: LiteLLMAdmin, rep
     """One key per client with a 30-day budget, made once. Each key's models are applied on every run, so
     litellm.keys.<name>.models stays the source of truth; budgets apply only when a key is made."""
     for client in settings.litellm.clients:
-        models = ", ".join(client.models)
+        allowed = settings.key_models(client)
+        models = ", ".join(allowed)
         key = store.key(client.name)
         try:
             if key:
-                admin.update_models(key, client.models)
+                admin.update_models(key, allowed)
                 report.good(f"key for {client.name} exists (models: {models})")
                 continue
-            store.store_key(client.name, admin.generate(client))
+            store.store_key(client.name, admin.generate(client, allowed))
             report.good(f"made the key for {client.name} (${client.budget:g} / 30 days, models: {models})")
         except ModelhearthError as e:
             report.bad(f"key for {client.name}: {e}")
@@ -218,7 +219,7 @@ def local_check(settings: Settings, http: Http, url: str, keys: Mapping[str, str
     served = settings.local_model
     local = None if served is None else next(
         ((c, name) for c in settings.litellm.clients if c.name in keys for name in (DEFAULT_LOCAL, served.name)
-         if name in c.models), None)
+         if name in settings.key_models(c)), None)
     if served is None:
         report.say("no local model in the model list (cloud-only), so no chat through to one")
     elif not model_up:
@@ -274,7 +275,7 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
             have = sorted(answer.json()["info"]["models"])
         except (ValueError, KeyError, TypeError):
             have = []
-        want = sorted(client.models)
+        want = sorted(settings.key_models(client))
         if have == want:
             report.good(f"key {client.name} allows exactly: {', '.join(have)}")
         else:
