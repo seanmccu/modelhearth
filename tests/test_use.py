@@ -13,11 +13,13 @@ import pytest
 from conftest import MINE
 from stackworld import World, cloud_only, lines, make
 
-from modelhearth import ModelhearthError, Settings, SettingsError, Stack, _use, _userconfig, load_settings
+from modelhearth import _use, _userconfig
+from modelhearth._errors import ModelhearthError, SettingsError
 from modelhearth._litellm import SecretStore
 from modelhearth._report import Report
 from modelhearth._server import ModelServer
-from modelhearth._stack import _repo_digest
+from modelhearth._settings import Settings, load_settings
+from modelhearth._stack import Stack, _repo_digest
 from modelhearth.cli import main
 
 A, B = "local/qwen4-35b-a3b", "local/qwen4-small"

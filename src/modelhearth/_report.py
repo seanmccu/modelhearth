@@ -1,7 +1,4 @@
-"""What a command found, line by line: the ok, !! and FAIL lines the scripts print today.
-
-A copy of this file is in both packages (the projects share no code); tests/check_repo.py keeps them the same.
-"""
+"""What a command found, line by line: its ok, !! and FAIL lines."""
 
 from __future__ import annotations
 
@@ -65,10 +62,6 @@ class Report:
 
     def say(self, text: str) -> Line:
         return self.add(Level.INFO, text)
-
-    def extend(self, other: Report) -> None:
-        """Adds another report's lines (already passed to its own on_line) without repeating them."""
-        self.lines.extend(other.lines)
 
     @property
     def ok(self) -> bool:

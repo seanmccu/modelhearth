@@ -167,8 +167,7 @@ extension, compile and CUDA graph capture) and a status line every 15 s with the
 shows the last log lines. Ctrl+C stops watching, not the model. Before it starts the model it waits (up to `model.start_wait_minutes`)
 until other programs hold less than `model.start_max_used_mib` of the GPU's memory. It starts LiteLLM
 first, so the gateway and the cloud models are up even when the local model has to wait or can't start. If a container that
-isn't this stack's holds the local model's port (for example the `vllm` container the PowerShell scripts before `modelhearth` made,
-which Docker starts again after a reboot), `start` names it and the commands that stop it for good, and `status`
+isn't this stack's holds the local model's port (for example another vLLM container, which Docker starts again after a reboot), `start` names it and the commands that stop it for good, and `status`
 shows the local model as "not this stack's container".
 
 `modelhearth logs model --activity` is a live activity view (here of vLLM, fed by its `/metrics`):
@@ -191,9 +190,7 @@ first, which downloads it. `modelhearth start` leaves a model server that is alr
 
 Clients on the tailnet use **`http://<pc>.<tailnet>.ts.net:4000/v1`** (LiteLLM, model `local/qwen4-35b-a3b`, their
 own key from `modelhearth key <name>`). The model server's port 8000 is not published on the tailnet, so
-nothing there can skip LiteLLM's keys and budgets. If an older setup still publishes it, remove that
-share with `tailscale serve --http=8000 off` and move those clients from `:8000/v1` and `qwen4` to
-`:4000/v1`, `local/qwen4-35b-a3b` and a key.
+nothing there can skip LiteLLM's keys and budgets.
 Use the hostname that `modelhearth share` prints. The bare `100.x` IP returns `404 page not found`, because
 Tailscale routes HTTP shares by hostname. If a client runs in Docker and can't
 resolve the name, add `--add-host <pc>.<tailnet>.ts.net:<100.x IP>` to that container.
@@ -566,8 +563,7 @@ modelhearth bench                 # writing speed x2 (cold, warm), prompt readin
 modelhearth bench decode          # writing only; or prefill, reading only
 ```
 
-Each run is saved to `~\.modelhearth\benchmarks\<timestamp>.txt` (the PowerShell version's are in
-`~/vllm/benchmarks` in WSL), with the engine, its settings and VRAM recorded alongside, so you can
+Each run is saved to `~\.modelhearth\benchmarks\<timestamp>.txt` with the engine, its settings and VRAM recorded alongside, so you can
 compare before and after a change. Each section ends with a `SUMMARY` line. Pause other clients (apps,
 tailnet users, the agents) first; they skew the numbers.
 
@@ -586,7 +582,7 @@ RAM, a desktop running on the card) on 2026-12-15, with Qwen4 35B-A3B at 128k co
 
 The stack is the `modelhearth` command, a Python package in this folder. Its commands are its public interface; its
 Python API is internal and may change in any release, so scripts run the commands (`status --json`
-and `config --json` for what they need to read). It replaced the PowerShell and bash scripts; `uv tool install .` makes
+and `config --json` for what they need to read). `uv tool install .` makes
 `modelhearth` a command on your PATH. The package carries its defaults (`src/modelhearth/defaults/`: `config.toml` and
 `models.toml`), so an installed `modelhearth` needs no checkout; `modelhearth config` shows which files it read
 (`defaults`, and your `config`).

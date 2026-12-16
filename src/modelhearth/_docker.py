@@ -105,7 +105,7 @@ class Docker:
         return self._runner.run(self.argv(args), input=input, check=check, timeout=timeout, cwd=self._cwd)
 
     def in_wsl(self, args: Sequence[str], *, check: bool = True, timeout: float | None = 120) -> Completed:
-        """Runs a program in the WSL distro (Windows only): for the PowerShell version's files in WSL."""
+        """Runs a program in the WSL distro (Windows only)."""
         if self._platform != "win32":
             raise SettingsError(["WSL is only on Windows"])
         return self._runner.run(["wsl.exe", "-d", self.distro, "--exec", *args], check=check, timeout=timeout)
@@ -241,8 +241,8 @@ class Compose:
     def run(self, args: Sequence[str], *, check: bool = True, timeout: float | None = 600) -> Completed:
         return self.docker.run(self.args(args), input=self._file, check=check, timeout=timeout)
 
-    def up(self, services: Sequence[str] = (), *, recreate: bool = False, start: bool = True) -> None:
-        args = ["up", "-d", "--quiet-pull"] if start else ["create"]
+    def up(self, services: Sequence[str] = (), *, recreate: bool = False) -> None:
+        args = ["up", "-d", "--quiet-pull"]
         if recreate:
             args.append("--force-recreate")
         self.run([*args, *services])

@@ -11,8 +11,6 @@ MODEL_SERVICE = "model"
 MODEL_PORT = 8000
 MODEL_LABEL = "modelhearth.model"   # the container's label: the model it runs and on what
 MODEL_URL = f"http://{MODEL_SERVICE}:{MODEL_PORT}"
-# What the service was called when vLLM was the only engine: its container is removed when a new one starts
-OLD_MODEL_SERVICE = "vllm"
 # The volumes, as compose names them; Docker's names are <project>_<volume>
 DB_VOLUME = "litellm-db"         # LiteLLM's keys and spend (Postgres)
 MODEL_VOLUME = "models"          # the local models' files, each in its folder

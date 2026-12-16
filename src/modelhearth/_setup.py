@@ -1,6 +1,5 @@
-"""modelhearth setup: what this computer needs for the stack, checked and installed in order, like
-the PowerShell version's bootstrap.ps1 and bootstrap.sh it replaced. Safe to run again: each step checks first, and
-it stops with a clear message where you have to act.
+"""modelhearth setup: what this computer needs for the stack, checked and installed in order. Safe to
+run again: each step checks first, and it stops with a clear message where you have to act.
 
 On Windows: the NVIDIA driver, .wslconfig, the WSL distro, then the Linux steps in it. On Linux: the Linux steps
 (Docker Engine, the NVIDIA Container Toolkit, the images, the extension and the model). On a Mac, or without an

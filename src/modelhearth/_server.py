@@ -10,7 +10,7 @@ from ._docker import Compose, Docker
 from ._engine import Engine
 from ._errors import CommandFailed, ModelhearthError, NotRunning
 from ._http import Http
-from ._project import MODEL_LABEL, MODEL_SERVICE, OLD_MODEL_SERVICE, PROJECT
+from ._project import MODEL_LABEL, MODEL_SERVICE, PROJECT
 from ._report import Report
 from ._settings import Part, Settings
 from ._types import PartStatus
@@ -21,16 +21,6 @@ STARTUP_LIMIT = 20 * 60       # seconds the engine may take to answer
 def split_log(text: str) -> list[str]:
     """docker logs output as lines, with progress bars' \\r updates as lines of their own."""
     return [piece for line in text.splitlines() for piece in line.split("\r") if piece.strip()]
-
-
-def remove_old_container(docker: Docker, compose: Compose, r: Report) -> None:
-    """Removes the container of the service's old name (vllm), left by an earlier modelhearth: it holds the GPU and
-    the port. Nothing is lost with it, since the model and the caches are in volumes."""
-    old = compose.container(OLD_MODEL_SERVICE)
-    if old is None:
-        return
-    docker.run(["rm", "--force", old.id], timeout=120)
-    r.good(f"removed the container of the part's old name, {OLD_MODEL_SERVICE} (it's called {MODEL_SERVICE} now)")
 
 
 class ModelServer:
@@ -70,13 +60,12 @@ class ModelServer:
             r.good("already starting")
             return True
         self.check_files()      # before anything is stopped or removed
-        remove_old_container(self._docker, compose, r)
         port = self._settings.model.port
         other = self._other_on_port(port)
         if other is not None:
             cmd = " ".join(self._docker.argv(["update", "--restart=no", other]))
             stop = " ".join(self._docker.argv(["stop", other]))
-            r.bad(f"the container {other}, not this stack's, holds port {port} (an older vLLM?): not starting a "
+            r.bad(f"the container {other}, not this stack's, holds port {port} (another model server?): not starting a "
                   f"second one. Stop it and keep it from starting with Docker: {cmd}, then {stop}")
             return False
         if self.client.healthy():
@@ -100,8 +89,8 @@ class ModelServer:
         return "" if name == self._engine.runs else name
 
     def _other_on_port(self, port: int) -> str | None:
-        """A container outside this stack that publishes the port, running or restarting, e.g. a vLLM from before
-        modelhearth that Docker started again after a reboot."""
+        """A container outside this stack that publishes the port, running or restarting, e.g. another vLLM
+        that Docker started again after a reboot."""
         done = self._docker.run(["ps", "--filter", f"publish={port}", "--format", "{{.Names}}"], check=False,
                                 timeout=60)
         names = [n for n in done.stdout.split() if not n.startswith(f"{PROJECT}-")] if done.ok else []

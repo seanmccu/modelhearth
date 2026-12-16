@@ -1,8 +1,5 @@
-"""HTTP requests (Canvas' API, LiteLLM's, GitHub's, registries'). Everything that makes one goes through an
-Http, so tests can pass a fake.
-
-A copy of this file is in both packages (the projects share no code); tests/check_repo.py keeps them the same.
-"""
+"""HTTP requests (LiteLLM's API, the local model's). Everything that makes one goes through an Http, so tests can pass a
+fake."""
 
 from __future__ import annotations
 

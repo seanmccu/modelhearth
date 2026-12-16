@@ -8,9 +8,11 @@ from typing import Any
 
 from stackworld import SERVED, SETTINGS, VLLM_PINNED, World, cloud_only, lines, make, no_expert_cache
 
-from modelhearth import Completed, DockerSettings, Settings, Stack
 from modelhearth._docker import Docker
+from modelhearth._runner import Completed
+from modelhearth._settings import DockerSettings, Settings
 from modelhearth._setup import STATE_SCRIPT, Host
+from modelhearth._stack import Stack
 
 WSL = ("wsl.exe", "-d", "Ubuntu", "--exec")
 EXT = SETTINGS.vllm.extension.commit
@@ -143,9 +145,9 @@ def text(report: Any) -> str:
 
 def done_before(tmp_path: Path) -> None:
     """An earlier run's records: the probe said GO with this driver, and the model is at its revision."""
-    (tmp_path / "vllm").mkdir(exist_ok=True)
+    (tmp_path / "vllm" / "revisions").mkdir(parents=True, exist_ok=True)
     (tmp_path / "vllm" / "probe-go").write_text("590.1\n")
-    (tmp_path / "vllm" / "model-revision").write_text(SERVED.revision + "\n")
+    (tmp_path / "vllm" / "revisions" / SERVED.folder).write_text(SERVED.revision + "\n")
 
 
 def test_host_state_parses() -> None:
@@ -191,8 +193,8 @@ def test_without_the_expert_cache_setup_leaves_the_extension_and_the_probe_out(t
     world = SetupWorld()
     stack = setup_stack(tmp_path, world, settings=no_expert_cache())
     (stack._home / ".wslconfig").write_text("[wsl2]\r\nmemory=48GB\r\nswap=16GB\r\n")
-    (tmp_path / "vllm").mkdir()
-    (tmp_path / "vllm" / "model-revision").write_text(SERVED.revision + "\n")
+    (tmp_path / "vllm" / "revisions").mkdir(parents=True)
+    (tmp_path / "vllm" / "revisions" / SERVED.folder).write_text(SERVED.revision + "\n")
     world.volumes.discard("modelhearth_vllm-ext")
     report = stack.setup()
     t = text(report)

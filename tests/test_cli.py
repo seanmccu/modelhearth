@@ -10,7 +10,10 @@ from pathlib import Path
 import pytest
 from conftest import DEFAULTS, MINE, FakeHttp, FakeRunner
 
-from modelhearth import NotRunning, Part, PartStatus, Settings, Share, Stack
+from modelhearth._errors import NotRunning
+from modelhearth._settings import Part, Settings
+from modelhearth._stack import Stack
+from modelhearth._types import PartStatus, Share
 from modelhearth.cli import build_parser, main, safe_stream
 
 COMMANDS = ["setup", "start", "stop", "status", "test", "logs", "restart", "key", "sync-keys", "openrouter-key",

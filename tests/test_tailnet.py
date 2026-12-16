@@ -9,7 +9,10 @@ from pathlib import Path
 import pytest
 from conftest import MINE, FakeRunner
 
-from modelhearth import Completed, ModelhearthError, NotRunning, _tailnet, load_settings
+from modelhearth import _tailnet
+from modelhearth._errors import ModelhearthError, NotRunning
+from modelhearth._runner import Completed
+from modelhearth._settings import load_settings
 
 SETTINGS = load_settings(MINE, environ={})   # at import, before conftest clears the environment
 

@@ -1,20 +1,16 @@
-"""LiteLLM: its secrets, the client keys and the smoke test (it replaced start-litellm.sh and smoke-test.sh).
+"""LiteLLM: its secrets, the client keys and the smoke test.
 
 Secrets live in <data>/litellm, made on the first start and never in the repo:
     db.env        Postgres' password
-    litellm.env   master key, salt key (and OPENROUTER_API_KEY for the cloud models: modelhearth openrouter-key); the
-                  database's address comes from the compose file, so a DATABASE_URL here (as the PowerShell
-                  version wrote) is unused
+    litellm.env   master key, salt key (and OPENROUTER_API_KEY for the cloud models: modelhearth openrouter-key)
     keys/<name>   one key per client ([litellm.keys.<name>])
 Don't change LITELLM_SALT_KEY after the first start: it encrypts what LiteLLM stores in Postgres.
 """
 
 from __future__ import annotations
 
-import os
 import re
 import secrets
-import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,31 +19,13 @@ from typing import Any
 from ._errors import ModelhearthError, NotRunning
 from ._http import Http
 from ._models import DEFAULT_LOCAL
+from ._paths import private_dir, write_private
 from ._report import Report
 from ._settings import ClientKey, Settings
 
 KEY_TEXT = re.compile(r"[A-Za-z0-9._~+/=-]{8,512}")
 # What the chat checks ask for: a short answer, so they cost little
 CHAT_PROMPT = "Reply with the single word: ready"
-
-
-def private_dir(path: Path) -> Path:
-    """A folder only you can read (mode 700 outside Windows; on Windows the home folder is under %USERPROFILE%,
-    which only you, administrators and SYSTEM can read)."""
-    path.mkdir(parents=True, exist_ok=True)
-    if sys.platform != "win32":
-        path.chmod(0o700)
-    return path
-
-
-def write_private(path: Path, text: str) -> None:
-    """Writes a file only you can read, replacing it in one step."""
-    private_dir(path.parent)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    os.replace(tmp, path)
 
 
 def parse_env(text: str) -> dict[str, str]:

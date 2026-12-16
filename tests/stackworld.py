@@ -11,15 +11,19 @@ from typing import Any
 
 from conftest import MINE
 
-from modelhearth import Completed, NotRunning, Response, Settings, Stack, _vllm, load_settings
+from modelhearth import _vllm
 from modelhearth._docker import Docker
-from modelhearth._settings import DockerSettings
+from modelhearth._errors import NotRunning
+from modelhearth._http import Response
+from modelhearth._runner import Completed
+from modelhearth._settings import DockerSettings, Settings, load_settings
+from modelhearth._stack import Stack
 
 SETTINGS = load_settings(MINE, environ={})   # at import, before conftest clears the environment
 SERVED = _vllm.served(SETTINGS)[1]   # how vLLM serves the local model
 PINNED = SETTINGS.litellm.image.pinned
 VLLM_PINNED = SETTINGS.vllm.image.pinned
-SERVICES = ("db", "litellm", "model", "vllm")   # vllm: the model service's old name
+SERVICES = ("db", "litellm", "model")
 BOOT_LOG = [
     "2026-12-11T10:00:00.1Z (EngineCore pid=1) INFO 12-11 10:00:00 [core.py:1] expert cache layout enabled",
     "2026-12-11T10:00:01.12Z INFO 12-11 10:00:01 [model.py:2] Starting to load model /models/x",

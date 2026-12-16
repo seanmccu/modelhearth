@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 from stackworld import World, cloud_only, lines, make
 
-from modelhearth import SettingsError, Stack
+from modelhearth._errors import SettingsError
+from modelhearth._stack import Stack
 
 
 def stack(tmp_path: Path, world: World) -> Stack:

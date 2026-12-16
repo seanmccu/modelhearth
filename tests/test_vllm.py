@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 from stackworld import SERVED, SETTINGS, VLLM_PINNED, World, cloud_only, lines, make, no_expert_cache
 
-from modelhearth import ModelhearthError, NotRunning, _vllm
+from modelhearth import _vllm
 from modelhearth._compose import render
+from modelhearth._errors import ModelhearthError, NotRunning
 from modelhearth._server import split_log
 
 PROM = """# HELP x
@@ -69,12 +70,11 @@ def test_the_compose_service() -> None:
     assert SERVED.expert_cache is not None
     assert env["PAPE_EXPERT_CACHE_HOST_ROWS"] == str(256 - SERVED.expert_cache.active + 6)   # auto
     # A container on the network may still name the service vllm
-    assert vllm["networks"] == {"default": {"aliases": ["vllm"]}}
     assert "--api-key" not in json.loads(render(SETTINGS, {}, "", None))["services"]["model"]["command"]
 
 
-# vLLM's command before the model's own flags moved into the model list: the default must give the same
-OLD_COMMAND = [
+# The default vLLM entry's whole command
+COMMAND = [
     "/models/Qwen4-35B-A3B-NVFP4", "--served-model-name", "qwen4", "qwen4-35b-a3b", "--trust-remote-code",
     "--max-model-len", "131072", "--kv-cache-dtype", "nvfp4", "--kv-cache-memory=1400000000",
     "--gpu-memory-utilization", "0.9", "--engram-config", '{"disk_offload": true}', "--cpu-offload-gb", "20",
@@ -98,14 +98,14 @@ def flag_values(command: list[str]) -> list[tuple[str, ...]]:
 
 
 @pytest.mark.parametrize("models", ["stack", "settings"])
-def test_the_default_model_list_gives_the_same_command_as_before(models: str) -> None:
+def test_the_default_entry_s_command(models: str) -> None:
     """The vLLM entry in src/modelhearth/defaults/models.toml (no config.toml) and the one beside the test config.toml,
     which copies it."""
-    from modelhearth import load_settings
+    from modelhearth._settings import load_settings
     settings = SETTINGS if models == "settings" else load_settings(
         environ={"MODELHEARTH_MODEL_USE": "local/qwen4-35b-a3b-vllm"})
     assert _vllm.expert_cache(settings)
-    assert flag_values(_vllm.args(settings, None)) == flag_values(OLD_COMMAND)
+    assert flag_values(_vllm.args(settings, None)) == flag_values(COMMAND)
 
 
 def test_without_the_expert_cache_vllm_runs_plain() -> None:
@@ -229,9 +229,9 @@ def test_start_refuses_a_second_vllm(tmp_path: Path) -> None:
     assert not any("up" in c and "model" in c for c in world.calls)
 
 
-def test_start_names_an_older_container_on_the_port_and_starts_litellm_anyway(tmp_path: Path) -> None:
-    # Once, after a reboot, Docker started the vLLM container from before modelhearth again. It held port 8000
-    # (still loading, so nothing answered yet), vLLM's start failed and LiteLLM never came up.
+def test_start_names_another_container_on_the_port_and_starts_litellm_anyway(tmp_path: Path) -> None:
+    # Docker starts another vLLM container after a reboot. It holds port 8000 (still loading, so nothing answers
+    # yet): the start must say so, and LiteLLM comes up anyway.
     world, stack = booting(tmp_path, on_8000=["vllm"])
     world.created.add("model")   # this stack's container, stopped
     report = stack.start()
@@ -247,29 +247,9 @@ def test_start_names_an_older_container_on_the_port_and_starts_litellm_anyway(tm
     assert (vllm.state, vllm.detail) == ("running", "not this stack's container (modelhearth start says which)")
 
 
-def test_a_container_from_before_the_rename_goes_first(tmp_path: Path) -> None:
-    """The service was called vllm: its container would keep the GPU and the port."""
-    world, stack = booting(tmp_path)
-    world.created.add("vllm")
-    world.running.add("vllm")
-    report = stack.start(skip={"litellm"})
-    text = "\n".join(lines(report))
-    assert report.ok and "removed the container of the part's old name, vllm" in text, text
-    assert "vllm" not in world.created and "model" in world.running
-    removed = next(i for i, c in enumerate(world.calls) if c[:3] == ("docker", "rm", "--force"))
-    assert removed < next(i for i, c in enumerate(world.calls) if "up" in c)
-
-    world.created.add("vllm")
-    world.running.add("vllm")
-    assert stack.stop(skip={"litellm"}).ok and not world.running
-
-
-def test_the_key_file_is_also_read_where_it_was_before(tmp_path: Path) -> None:
+def test_the_model_s_key_file(tmp_path: Path) -> None:
     stack = make(tmp_path, World())
     assert stack._model_key() is None
-    (tmp_path / "vllm").mkdir()
-    (tmp_path / "vllm" / "api_key").write_text("old\n")
-    assert stack._model_key() == "old"
     (tmp_path / "model").mkdir()
     (tmp_path / "model" / "api_key").write_text("new\n")
     assert stack._model_key() == "new"

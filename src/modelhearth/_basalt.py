@@ -52,9 +52,9 @@ def args(settings: Settings, model: GatewayModel, pack: BasaltModel, api_key: st
     """Its command in the container: `basalt serve` with the flags the model's entry gives, then the entry's own."""
     words = ["serve", pack_path(pack), "--alias", pack.served_name, "--host", "0.0.0.0",
              "--port", str(_project.MODEL_PORT),
-             # The names other containers reach it by: it refuses requests for any other name but localhost, so a web
+             # The name other containers reach it by: it refuses requests for any other name but localhost, so a web
              # page can't reach it by pointing a name of its own here
-             "--allowed-host", _project.MODEL_SERVICE, "--allowed-host", _project.OLD_MODEL_SERVICE,
+             "--allowed-host", _project.MODEL_SERVICE,
              # /health says 503 until the model is loaded, and each request gets a line in the log (the activity view)
              "--health-loading", "503", "--request-lines",
              # A request can't name a file or an address for it to read an image from

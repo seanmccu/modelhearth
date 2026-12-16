@@ -181,24 +181,6 @@ def _vllm(v: _config.Values) -> VllmSettings:
     )
 
 
-# Settings that have another name now: naming the new one beats "isn't one of these settings"
-MOVED = {f"vllm.{name}": f"model.{name}" for name in ("port", "start_max_used_mib", "start_wait_minutes")}
-
-
-def _moved(v: _config.Values, personal: frozenset[_config.Key], config: Path | None) -> frozenset[_config.Key]:
-    """A problem for each setting of the user's that has another name now; returns the others."""
-    old = {_config.key_of(name): new for name, new in MOVED.items()}
-    for key in sorted(personal & set(old)):
-        v.problem(f"{config} sets {_config.dotted(key)}, which is called {old[key]} now")
-    for key, new in old.items():
-        env = _config.env_name(v.prefix, key)
-        if env in v.environ:
-            v.env_used.add(env)
-            v.problem(f"the environment variable {env} is called "
-                      f"{_config.env_name(v.prefix, _config.key_of(new))} now")
-    return personal - set(old)
-
-
 def _basalt(v: _config.Values) -> BasaltSettings:
     exact = r"\d+\.\d+\.\d+"
     return BasaltSettings(
@@ -302,7 +284,6 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
         if port and port in seen:
             v.problem(f"{v.name(key)} and {v.name(seen[port])} are both {port}")
         seen.setdefault(port, key)
-    personal = _moved(v, personal, config)
     if config is not None:
         v.unused(personal, config)
     v.unused_env(frozenset({CONFIG_ENV_VAR, HOME_ENV_VAR}))

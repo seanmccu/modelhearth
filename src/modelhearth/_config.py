@@ -9,8 +9,6 @@
 
 Settings are TOML tables, merged one key at a time: a key the user's file sets replaces the default's, a list
 included. A setting is named by its path, ("vllm", "port") or "vllm.port".
-
-A copy of this file is in both packages (the projects share no code); tests/check_repo.py keeps them the same.
 """
 
 from __future__ import annotations
@@ -273,19 +271,6 @@ class Values:
             self.problem(f"{name} must be a number above 0, not '{value}'")
             return 0.0
         return float(value)
-
-    def flag(self, path: str | Key) -> bool:
-        """A required true or false (False when it is missing or wrong: check() then fails)."""
-        value, name = self._get(path)
-        if value is MISSING:
-            self.problem(f"{self.source} has no {name}")
-            return False
-        if isinstance(value, str) and name != dotted(key_of(path)):   # from an environment variable
-            value = {"true": True, "false": False}.get(value.strip().lower(), value)
-        if not isinstance(value, bool):
-            self.problem(f"{name} must be true or false, not '{value}'")
-            return False
-        return value
 
     def choice(self, path: str | Key, options: tuple[str, ...], *, required: bool = True, default: str = "") -> str:
         value = self.text(path, required=required, default=default)
