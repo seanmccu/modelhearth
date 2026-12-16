@@ -13,8 +13,10 @@ less common cases.
    `models.toml` with two models to start with, and asks for your OpenRouter API key.
 3. **On Windows,** sets WSL's memory limit in `.wslconfig` when your settings have one (`[wsl] memory`) and that file has
    none yet.
-4. **Installs Docker Engine** in WSL or on Linux, and the NVIDIA Container Toolkit for a local model. `sudo` asks for your
-   Linux password. On a Mac it uses the Docker Desktop you installed.
+4. **Installs Docker Engine** in WSL or on Linux, and the NVIDIA Container Toolkit for a local model, with git, `curl` and
+   `gpg` when they are missing. `sudo` asks for your Linux password. On Linux, `setup` then stops once, because being in
+   Docker's group needs a new login: log out and back in, and run it again. On a Mac it uses the Docker Desktop you
+   installed.
 5. **Downloads the gateway's images,** LiteLLM and Postgres.
 6. **Asks, then downloads the engine and the model.** It shows how large each is and how much space is free: about 2 GB and
    34 GB for the default model, which take about 40 GB on the disk. A download that was cut off goes on where it stopped.

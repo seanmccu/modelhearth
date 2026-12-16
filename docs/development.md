@@ -52,6 +52,43 @@ uv run ruff check
 uv run mypy
 ```
 
+### On a fresh Linux
+
+A change to `setup` or `payload/host-setup.sh` needs a Linux that has nothing yet. On Windows, a new WSL distro is one:
+modelhearth runs in it as on any Linux computer, with Docker on the computer itself and none of its Windows code. `Debian`
+has no `curl`, `gpg` or git, which `Ubuntu-26.04` does.
+
+1. All distros share one network, one graphics card and one memory limit, so stop the stack you have and its Docker. This
+   stops every container in that distro:
+
+   ```powershell
+   uv run modelhearth stop
+   wsl -d Ubuntu -u root systemctl stop docker.socket docker.service
+   ```
+
+2. Make the distro, and create a Linux user when it asks:
+
+   ```powershell
+   wsl --install Debian --name modelhearth-test
+   ```
+
+3. Build the package with `uv build --wheel`, copy the wheel into the distro, and install uv and then the wheel there
+   (`uv tool install ./modelhearth-*.whl`).
+4. Keep a terminal open in the distro: WSL shuts it down, with its Docker, soon after the last one closes. Go through the
+   README: `modelhearth setup`, a new login (`wsl --terminate modelhearth-test`, then open it again), `setup`
+   again, `start`, `key add`, `test`. A last `setup` must change nothing.
+5. Delete the distro with everything in it, and start your own Docker and stack again:
+
+   ```powershell
+   wsl --unregister modelhearth-test
+   wsl -d Ubuntu -u root systemctl start docker
+   uv run modelhearth start
+   ```
+
+Last done on 2026-12-16, on Ubuntu 26.04 with the default local model on an RTX 5070 Ti, and on Debian 13 with cloud models
+only and no OpenRouter key. WSL can't show how NVIDIA's own Linux driver installs, or how much memory a computer that runs
+only Linux lets the engine pin: that isn't tested yet.
+
 ## Layout
 
 ```

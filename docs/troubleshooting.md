@@ -18,7 +18,10 @@ modelhearth config
 **`modelhearth` isn't recognized.** Open a new terminal after `uv tool update-shell`.
 
 **"no NVIDIA card found".** The computer has no NVIDIA card, or its driver is missing. Check with `nvidia-smi`. On Windows,
-install the driver from NVIDIA in Windows itself, not in WSL. Without a card, run `modelhearth setup --models cloud`.
+install the driver from NVIDIA in Windows itself, not in WSL. On Ubuntu, run `sudo ubuntu-drivers install` and restart. On
+Debian, the packaged driver can be older than 580, which the default model needs: get it from
+[NVIDIA](https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/). Without a card, run
+`modelhearth setup --models cloud`.
 
 **"needs a Blackwell card".** The default model's engine only runs on the RTX 50 series. For another NVIDIA card, add a
 model that runs on vLLM: [models.md](models.md#another-model-or-another-card). Or use cloud models.
@@ -31,6 +34,9 @@ run `setup` again.
 **"WSL has to restart".** Save what you have open in WSL, run the `wsl` command it names, then `setup` again.
 
 **"was just added to the docker group" (Linux).** Log out and back in, then run `setup` again.
+
+**"stopped while installing ..." (Linux, or in WSL).** The messages above it, from `apt-get` or the download, say why. Often
+it's the network, or a package source that doesn't answer. Run `setup` again once that works.
 
 **Not enough disk space.** The local model needs about 40 GB where Docker keeps its data. On Windows that is the drive with
 WSL's disk, usually `C:`. Space that you free inside WSL doesn't come back to Windows by itself.
@@ -90,6 +96,9 @@ yet, make one: `modelhearth key add NAME`.
 `modelhearth start litellm`, or wait for the 1st.
 
 **An app in a container can't connect.** Inside a container, `localhost` is that container: [apps.md](apps.md#address).
+
+**"you may not change what this computer shares" (Linux).** Run `sudo tailscale set --operator=$USER` once, then the
+command again.
 
 **Another device can't connect.** Run `modelhearth share list` on this computer. Use the address with the computer's name
 in it, not the `100.x` one, and check that your tailnet's access rules let the device reach port 4000.
