@@ -101,33 +101,6 @@ def find_config(explicit: Path | None, env_var: str, home: Path,
     return path.resolve() if path.is_file() else None
 
 
-def pin_target(defaults: Path, command: str) -> Path:
-    """The defaults file pin writes: the package's own, only in a checkout of the project, where git tracks it: an
-    installed tool's copy would be lost on update."""
-    if len(defaults.parents) < 4 or not (defaults.parents[3] / "pyproject.toml").is_file():
-        raise SettingsError([f"{command} pin writes the defaults in a checkout of the project, and this {command} is "
-                             f"installed ({defaults}). Run it in a checkout: uv run {command} pin"])
-    return defaults
-
-
-def set_value(text: str, key: Key, value: str) -> str:
-    """The defaults file's text with one string setting changed in place, keeping its comments (what pin writes).
-    The setting must be there, as key = "value" in its table."""
-    *tables, name = key
-    lines = text.split("\n")
-    table: tuple[str, ...] = ()
-    for i, line in enumerate(lines):
-        header = re.fullmatch(r"\s*\[([^\[\]]+)\]\s*(#.*)?", line)
-        if header:
-            table = key_of(header.group(1).strip().replace('"', ""))
-            continue
-        match = re.fullmatch(r'(\s*' + re.escape(name) + r'\s*=\s*)"[^"]*"(.*)', line)
-        if match and table == tuple(tables):
-            lines[i] = f'{match.group(1)}{json.dumps(value)}{match.group(2)}'
-            return "\n".join(lines)
-    raise SettingsError([f"the defaults have no {dotted(key)} to change"])
-
-
 @dataclass(frozen=True)
 class Loaded:
     defaults: Path                   # the package's defaults

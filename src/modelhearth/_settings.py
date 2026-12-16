@@ -20,8 +20,8 @@ from ._models import ANY_LOCAL, DEFAULT_LOCAL, MODELS_NAME, GatewayModel, read_m
 from ._paths import home_dir
 
 APP_NAME = "modelhearth"
-# The package's defaults and pins, shipped in the package, so an installed tool finds them too. pin
-# writes them in a checkout of the project.
+# The package's defaults and pins, shipped in the package, so an installed tool finds them too.
+# tools/pin.py writes the images' digests there.
 DEFAULTS = Path(__file__).resolve().parent / "defaults" / _config.CONFIG_NAME
 # The user's config.toml, when it isn't the home folder's (~/.modelhearth/config.toml)
 CONFIG_ENV_VAR = "MODELHEARTH_CONFIG"
@@ -45,7 +45,7 @@ class Part(StrEnum):
 @dataclass(frozen=True)
 class ImageRef:
     repo: str      # ghcr.io/berriai/litellm
-    tag: str       # the version `pin` resolves
+    tag: str       # the version tools/pin.py resolves
     digest: str    # sha256:...: what runs
 
     @property
@@ -97,12 +97,6 @@ class BasaltSettings:
 
 
 @dataclass(frozen=True)
-class CosignPin:
-    version: str
-    checksums_sha256: str   # of the release's cosign_checksums.txt, which covers every system's binary; "" until pinned
-
-
-@dataclass(frozen=True)
 class ClientKey:
     """A LiteLLM key for one client (an app, a person, an agent sandbox)."""
 
@@ -115,7 +109,6 @@ class ClientKey:
 class LiteLLMSettings:
     image: ImageRef
     postgres_image: ImageRef
-    cosign: CosignPin
     port: int
     db_port: int
     clients: tuple[ClientKey, ...]
@@ -255,12 +248,9 @@ def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) ->
                           "doesn't define")
     return LiteLLMSettings(
         image=_image(v, "litellm.image", v.text("litellm.image_repo"), v.match("litellm.version", _VERSION,
-                     "an exact version"), "run: modelhearth pin litellm"),
+                     "an exact version"), "see README, Updates"),
         postgres_image=_image(v, "postgres.image", "docker.io/library/postgres",
-                              v.match("postgres.version", r"\d+", "a major version"), "run: modelhearth pin postgres"),
-        cosign=CosignPin(v.match("cosign.version", _VERSION, "an exact version"),
-                         v.match("cosign.checksums_sha256", r"[0-9a-f]{64}",
-                                 "a sha256 (modelhearth pin litellm records it)", required=False)),
+                              v.match("postgres.version", r"\d+", "a major version"), "see README, Updates"),
         port=v.port("litellm.port"),
         db_port=v.port("litellm.db_port"),
         clients=clients,

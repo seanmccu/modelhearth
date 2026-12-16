@@ -26,7 +26,7 @@ Paths below are from this folder, the top of the repo; docs and messages name fi
   the defaults: neither can change them. Test the defaults: CI renders the compose file from them, without a user's
   file.
 - Pin everything: container images by sha256 digest, packages and CLIs by exact version, each at least 14 days old
-  when chosen. Upgrades happen through `modelhearth pin` or a reviewed edit.
+  when chosen. Upgrades happen through `tools/pin.py` or a reviewed edit.
 - If something is deliberately not captured (it lives in an admin console, or holds secrets), add it to "Not
   captured here (by design)" in the README.
 
@@ -97,7 +97,7 @@ what you can before pushing, and say plainly what you couldn't run:
 | Changed | Check |
 |---|---|
 | anything | `python3 ci/check_repo.py` (the rules in this file that a script can check) |
-| code, tests, payload, `ci/` | `uv run pytest`, `uv run ruff check`, `uv run mypy` (CI runs them on Linux, Windows and macOS, and `pytest --cov` on Linux against the coverage floor in `pyproject.toml`) |
+| code, tests, payload, `ci/`, `tools/` | `uv run pytest`, `uv run ruff check`, `uv run mypy` (CI runs them on Linux, Windows and macOS, and `pytest --cov` on Linux against the coverage floor in `pyproject.toml`) |
 | `*.sh` | `bash -n` and `shellcheck -S warning` |
 | the running stack | `modelhearth test` on the maintainer's PC (GPU and WSL aren't in CI); put the result in the PR |
 

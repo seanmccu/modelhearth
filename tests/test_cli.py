@@ -10,12 +10,11 @@ from pathlib import Path
 import pytest
 from conftest import DEFAULTS, MINE, FakeHttp, FakeRunner
 
-from modelhearth import NotRunning, Part, PartStatus, PinResult, Settings, Share, Stack, _pin
-from modelhearth._config import read
+from modelhearth import NotRunning, Part, PartStatus, Settings, Share, Stack
 from modelhearth.cli import build_parser, main, safe_stream
 
 COMMANDS = ["setup", "start", "stop", "status", "test", "logs", "restart", "key", "sync-keys", "openrouter-key",
-            "share", "pin", "bench", "config", "opencode"]
+            "share", "bench", "config"]
 
 
 def run(*argv: str) -> tuple[int, str, str]:
@@ -80,51 +79,6 @@ def test_another_defaults_file(tmp_path: Path) -> None:
     code, out, _ = run("--defaults", str(other), "config", "--json")
     assert code == 0 and json.loads(out)["model"]["port"] == 8100
     assert "--defaults" not in build_parser().format_help()
-
-
-def test_pin_works_before_the_images_are_pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    config = tmp_path / "config.toml"
-    config.write_bytes(DEFAULTS.read_bytes().replace(b'image = "docker.io', b'image = "#docker.io'))
-    seen = {}
-
-    def fake_pin(http: object, runner: object, path: Path, data: Path, images: list[str], *,
-                 write: bool) -> list[PinResult]:
-        seen.update(path=path, images=images, write=write)
-        return [PinResult("docker.io/library/postgres", "16", "sha256:" + "a" * 64, False, True)]
-    monkeypatch.setattr(_pin, "pin", fake_pin)
-    out, err = io.StringIO(), io.StringIO()
-    code = main(["--defaults", str(config), "pin", "postgres", "--dry-run"], out=out, err=err)
-    assert code == 0, err.getvalue()
-    assert seen == {"path": config, "images": ["postgres"], "write": False}
-    assert "docker.io/library/postgres:16 is sha256:aaa" in out.getvalue()
-    assert "run without --dry-run to write this one" in out.getvalue()
-
-
-def test_pin_writes_only_the_defaults_of_a_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An installed tool's defaults would be lost on update."""
-    digest = "sha256:" + "b" * 64
-
-    def fake_pin(http: object, runner: object, path: Path, data: Path, images: list[str], *,
-                 write: bool) -> list[PinResult]:
-        _pin.set_value(path, "postgres.image", f"docker.io/library/postgres@{digest}")
-        return [PinResult("docker.io/library/postgres", "16", digest, False, True)]
-    monkeypatch.setattr(_pin, "pin", fake_pin)
-    installed = tmp_path / "site-packages" / "x" / "modelhearth" / "defaults" / "config.toml"
-    installed.parent.mkdir(parents=True)
-    installed.write_bytes(DEFAULTS.read_bytes())
-    code, _, err = run("--defaults", str(installed), "pin", "postgres")
-    assert code == 1 and "pin writes the defaults in a checkout of the project" in err
-    checkout = tmp_path / "stack" / "src" / "modelhearth" / "defaults" / "config.toml"
-    checkout.parent.mkdir(parents=True)
-    checkout.write_bytes(DEFAULTS.read_bytes())
-    (tmp_path / "stack" / "pyproject.toml").write_text("")
-    code, out, err = run("--defaults", str(checkout), "pin", "postgres")
-    assert code == 0, err
-    assert "ok written to the defaults: commit it" in out
-    assert read(checkout)[("postgres", "image")] == f"docker.io/library/postgres@{digest}"
-    assert "# renovate: datasource=docker" in checkout.read_text()   # the comments stay
-    code, _, err = run("--defaults", str(tmp_path / "none.toml"), "pin", "postgres")
-    assert code == 1 and "none.toml does not exist" in err
 
 
 def test_unknown_key_fails() -> None:

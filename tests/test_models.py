@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 from pathlib import Path
 
@@ -15,10 +14,8 @@ from modelhearth._models import (
     CHINA_PROVIDERS,
     FP8_OR_BETTER,
     litellm_config,
-    opencode_config,
     read_models,
 )
-from modelhearth.cli import main
 
 REVISION = "0" * 40
 # The least a local model needs
@@ -202,37 +199,3 @@ def test_a_missing_model_list_is_a_problem(tmp_path: Path) -> None:
     problems: list[str] = []
     assert read_models(tmp_path / "models.toml", problems.append) == ()
     assert problems and problems[0].startswith("can't read")
-
-
-def test_opencode_entries_carry_the_limits() -> None:
-    s = load_settings(MINE)
-    data = json.loads(opencode_config(s.litellm.models, "http://localhost:4000/v1"))
-    provider = data["providers"]["litellm"]
-    assert provider["settings"] == {"baseURL": "http://localhost:4000/v1", "apiKey": "{env:LITELLM_API_KEY}"}
-    assert provider["models"]["local/qwen4-35b-a3b"] == {"name": "Qwen4 35B-A3B (local, via LiteLLM)",
-                                                         "limit": {"context": 131072, "output": 32768}}
-    assert provider["models"]["cloud/glm-5.3"]["limit"] == {"context": 1000000, "output": 32000}
-    assert data["model"] == "litellm/local/qwen4-35b-a3b"
-
-
-def opencode(*argv: str) -> tuple[int, str]:
-    out = io.StringIO()
-    code = main(["--config", str(MINE), "opencode", *argv], out=out, err=io.StringIO())
-    return code, out.getvalue()
-
-
-def test_the_opencode_command_writes_a_key_s_models(tmp_path: Path) -> None:
-    code, text = opencode("--key", "brother")
-    assert code == 0
-    assert list(json.loads(text)["providers"]["litellm"]["models"]) == ["local/qwen4-35b-a3b"]
-    code, text = opencode()
-    assert code == 0 and len(json.loads(text)["providers"]["litellm"]["models"]) == 5   # and local/default
-    path = tmp_path / "opencode" / "opencode.json"
-    code, text = opencode("--key", "opencode", "--out", str(path))
-    assert code == 0 and "wrote" in text and "4 models" in text
-    raw = path.read_bytes()
-    assert b"\r" not in raw and not raw.startswith(b"\xef\xbb\xbf") and b"sk-" not in raw
-    err = io.StringIO()
-    code = main(["--config", str(MINE), "opencode", "--key", "nobody"],
-                out=io.StringIO(), err=err)
-    assert code == 1 and err.getvalue().startswith("FAIL 'nobody' is not a client key (litellm.keys has chat")

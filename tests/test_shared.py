@@ -89,13 +89,6 @@ def test_environment_variables_win_except_for_pins() -> None:
     assert bad.problems == ["T_A_PORT must be a whole number of at least 1 and at most 65535, not 'x'"]
 
 
-def test_set_value_keeps_the_rest(tmp_path: Path) -> None:
-    text = '# c\n[a]\nimage = "old" # note\n[b]\nimage = "other"\n'
-    assert _config.set_value(text, ("a", "image"), "new") == '# c\n[a]\nimage = "new" # note\n[b]\nimage = "other"\n'
-    with pytest.raises(SettingsError, match="no c.image"):
-        _config.set_value(text, ("c", "image"), "x")
-
-
 def test_unused_names_are_problems() -> None:
     v = _config.Values({("a",): 1, ("b",): 2, ("c",): ""})
     v.text("a")
@@ -217,15 +210,3 @@ def test_runner_passes_input_unchanged(tmp_path: Path) -> None:
     (tmp_path / "x").write_text("", encoding="utf-8")
     here = SubprocessRunner().run([sys.executable, "-c", "import os; print(sorted(os.listdir()))"], cwd=tmp_path)
     assert here.stdout == "['x']\n"
-
-
-def test_pin_writes_the_defaults_only_in_a_checkout(tmp_path: Path) -> None:
-    """An installed tool's defaults are in site-packages, where an update would lose a pin."""
-    checkout = tmp_path / "project" / "src" / "pkg" / "defaults" / "config.toml"
-    checkout.parent.mkdir(parents=True)
-    (tmp_path / "project" / "pyproject.toml").write_text("")
-    assert _config.pin_target(checkout, "tool") == checkout
-    installed = tmp_path / "venv" / "site-packages" / "pkg" / "defaults" / "config.toml"
-    installed.parent.mkdir(parents=True)
-    with pytest.raises(SettingsError, match=r"tool pin writes the defaults in a checkout"):
-        _config.pin_target(installed, "tool")

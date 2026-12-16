@@ -43,7 +43,7 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 | Model | the local model's `repo` and `revision` in the model list, and for Basalt its `file` | Hugging Face revision, and the file's `sha256` |
 | The engine's launch flags | the local model's entry in the model list, made into the engine's command in `src/modelhearth/_vllm.py` or `_basalt.py` (`args`), in the compose service `model` (`_compose.py`) | |
 | Tailscale share (optional: LiteLLM `/v1`) | `modelhearth share` (`src/modelhearth/_tailnet.py`) | `[tailnet]` port |
-| LiteLLM gateway + Postgres | `modelhearth` (`src/modelhearth/`: `_compose.py`, `_litellm.py`, `_models.py`) | `litellm.image`, `postgres.image` (sha256 digests), `cosign.checksums_sha256` |
+| LiteLLM gateway + Postgres | `modelhearth` (`src/modelhearth/`: `_compose.py`, `_litellm.py`, `_models.py`) | `litellm.image`, `postgres.image` (sha256 digests) |
 | The model list (each model once, with its limits) | `src/modelhearth/defaults/models.toml`, or `models.toml` beside your `config.toml` | |
 | The defaults and pins | `src/modelhearth/defaults/config.toml` | every pin |
 
@@ -131,7 +131,7 @@ Claude desktop app sees the same as a real terminal, so `modelhearth` works from
 
 The defaults make no client key, so add one for each app that should use the models, as
 described under [LiteLLM gateway](#litellm-gateway). The image digests are already pinned in
-`src/modelhearth/defaults/config.toml`, so a fresh machine does not need `modelhearth pin`; that is only for upgrades. From then on,
+`src/modelhearth/defaults/config.toml`. From then on,
 `modelhearth start` starts the stack (see Daily use); the top README's "Running both" adds the agent sandboxes.
 To share it on your tailnet (optional, with Tailscale installed): `modelhearth share`.
 
@@ -258,7 +258,7 @@ nothing shares the master key. The model server still listens on `127.0.0.1:8000
 monitor, benchmarks), but only LiteLLM is published on the tailnet.
 
 LiteLLM shipped malware twice in 2026 (1.82.7/1.82.8 in March, 1.107.0 in October), so both images
-are pinned by digest in `src/modelhearth/defaults/config.toml`, never by tag. `modelhearth pin` also checks LiteLLM's cosign
+are pinned by digest in `src/modelhearth/defaults/config.toml`, never by tag. `tools/pin.py`, which sets the digests, also checks LiteLLM's cosign
 signature, but a signature only proves the image came from their pipeline (October's malware was
 signed too). The protection that matters is choosing a release that has been public for 14+
 days and pinning its digest.
@@ -273,16 +273,9 @@ modelhearth key sandbox review plan       # several names: one name=key line eac
 modelhearth sync-keys                     # make missing keys and apply each key's models, LiteLLM running
 modelhearth openrouter-key                # store OpenRouter's API key (asked without showing it, or piped in)
 modelhearth restart litellm               # after changing the model list (models.toml) or litellm.env
-modelhearth opencode --key opencode --out $env:USERPROFILE\.config\opencode\opencode.json   # OpenCode's entries
 modelhearth logs litellm                  # its log (--follow to keep watching)
 modelhearth stop --skip model             # stops both containers; the database volume stays
-modelhearth pin litellm postgres          # maintainers, upgrades only, in a checkout: resolve litellm.version + postgres.version to digests, verify, write src/modelhearth/defaults/config.toml (no names: all three images; --dry-run only prints)
 ```
-
-`modelhearth pin` reads the digests from the registries' API (no Docker needed) and downloads cosign
-(`cosign.version`) for this computer into its home folder. `cosign.checksums_sha256` pins the release's
-checksums file, which lists every system's binary, and each download must match it; after a cosign
-upgrade, empty it and the next pin records the new one.
 
 `modelhearth` picks the Docker it uses with `[docker] mode`: `auto` (the default) uses a `docker` on this
 computer when one answers (Docker Desktop), else Docker Engine in WSL (`wsl.distro`). The compose file
@@ -301,9 +294,23 @@ models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]   # applied to the
 ```
 
 - OpenCode, after adding a `[litellm.keys.opencode]` table:
-  `uv run modelhearth opencode --key opencode --out $env:USERPROFILE\.config\opencode\opencode.json`
-  (its entries for the models that key may use), then `setx LITELLM_API_KEY (uv run modelhearth key opencode)`
-  and restart OpenCode.
+  `setx LITELLM_API_KEY (uv run modelhearth key opencode)`, put a provider in
+  `%USERPROFILE%\.config\opencode\opencode.json`, with an entry under `models` for each model the key may use and that
+  model's limits from the model list, and restart OpenCode:
+
+  ```json
+  {
+    "$schema": "https://opencode.ai/config.json",
+    "model": "litellm/local/default",
+    "providers": {"litellm": {
+      "name": "LiteLLM (local gateway)",
+      "env": ["LITELLM_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {"baseURL": "http://localhost:4000/v1", "apiKey": "{env:LITELLM_API_KEY}"},
+      "models": {"local/default": {"name": "Local model", "limit": {"context": 131072, "output": 32768}}}
+    }}
+  }
+  ```
 - Your other clients (the maintainer's ZeroClaw, say): a `[litellm.keys.<name>]` table each, as above; keep their own
   provider entries with your settings too.
 - An app in a container on the same Docker, like Open WebUI: `localhost` there is the container itself. Join it to the
@@ -333,15 +340,14 @@ logs. Keep models in the model list (`models.toml`) and leave "store model in DB
 git.
 
 **Upgrading:** change `litellm.version` to a release that's 14+ days old with no advisory, run
-`modelhearth pin litellm`, then `modelhearth restart litellm` and `modelhearth test`, and commit `src/modelhearth/defaults/config.toml`.
+`uv run python tools/pin.py litellm`, then `modelhearth restart litellm` and `modelhearth test`, and commit `src/modelhearth/defaults/config.toml`.
 
 **The model list:** `modelhearth` makes LiteLLM's config from `models.toml`: the one beside your `config.toml`, else
 `src/modelhearth/defaults/models.toml`, which has the same local model on each engine (no cloud models by default). Each model is there once, with
 its context and output limits; LiteLLM reports those to every key that may use the model
 (`GET /v1/model/info`), which is where the agent platform takes them from. A model list without the local model
 gives a cloud-only stack (below). A local model's entry also says which engine runs it and how
-([Tuning](#tuning-the-local-models-entry-in-the-model-list-then-modelhearth-restart-model-and-modelhearth-restart-litellm)). `src/modelhearth/defaults/models.toml` describes each field. `modelhearth opencode` prints OpenCode's
-provider entries for it (`--key <name>`: only that key's models; `--out <file>`: write them there).
+([Tuning](#tuning-the-local-models-entry-in-the-model-list-then-modelhearth-restart-model-and-modelhearth-restart-litellm)). `src/modelhearth/defaults/models.toml` describes each field.
 
 **Several local models:** the list can have more than one, each with its `engine` and settings, and, when it needs
 another version than the pinned one, its own engine `image` (with its digest). The card runs one at a time: the one
@@ -583,8 +589,7 @@ Python API is internal and may change in any release, so scripts run the command
 and `config --json` for what they need to read). It replaced the PowerShell and bash scripts; `uv tool install .` makes
 `modelhearth` a command on your PATH. The package carries its defaults (`src/modelhearth/defaults/`: `config.toml` and
 `models.toml`), so an installed `modelhearth` needs no checkout; `modelhearth config` shows which files it read
-(`defaults`, and your `config`). Only `modelhearth pin`
-needs a checkout, since it writes the defaults that git tracks.
+(`defaults`, and your `config`).
 
 ```powershell
 uv run modelhearth --help
@@ -612,22 +617,22 @@ release. `renovate.json` holds the rules, and a `# renovate:` comment above a li
 - **One dependency per PR**, except the vLLM image and the expert-cache extension, which break each other. They come
   as one PR, and only after you tick them on Renovate's Dependency Dashboard issue.
 - **LiteLLM** stays on its 1.108 LTS line; its PR changes `[litellm] version` only, and you add the digest with
-  `modelhearth pin litellm`.
+  `uv run python tools/pin.py litellm`.
 - **Postgres** stays on major version 16 (`[postgres] version`); a major upgrade needs a data migration.
 - **Docker digests** (Postgres, vLLM) carry no release date, so the 14-day minimum can't apply to them. Check the
   image's date on Docker Hub before merging. Postgres' come on the first day of the month; vLLM's waits for the
   Dependency Dashboard (above).
 - **Basalt's base images** (`[basalt.base]` CUDA, `[basalt.uv]`): monthly, and CUDA stays on 13, which Basalt is
   built for.
-- **Not tracked:** the local model's `revision` (`src/modelhearth/defaults/models.toml`), `[cosign] version` (empty
-  `checksums_sha256` with it), Basalt's release, Python and Python packages (below), and the tool versions in CI's
+- **Not tracked:** the local model's `revision` (`src/modelhearth/defaults/models.toml`), cosign (`COSIGN_VERSION` and
+  its checksum in `tools/pin.py`), Basalt's release, Python and Python packages (below), and the tool versions in CI's
   `env:` block. Bump those by hand.
 
 Each PR's description says how to apply it:
 
 | PR updates | Apply on the PC (check out the PR branch first) |
 |---|---|
-| `[litellm] version` | `uv run modelhearth pin litellm` (resolves and cosign-verifies the digest), commit `src/modelhearth/defaults/config.toml` to the branch, `uv run modelhearth restart litellm` |
+| `[litellm] version` | `uv run python tools/pin.py litellm` (resolves and cosign-verifies the digest), commit `src/modelhearth/defaults/config.toml` to the branch, `uv run modelhearth restart litellm` |
 | `[postgres] image` | `uv run modelhearth start --skip model` (recreates Postgres) |
 | `[vllm] image`, `[vllm.extension] commit` | with a model on vLLM in use (`uv run modelhearth use local/qwen4-35b-a3b-vllm`): `uv run modelhearth setup` (pulls the image, puts the extension in its volume), then `uv run modelhearth restart model` |
 | the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |
@@ -636,6 +641,11 @@ Each PR's description says how to apply it:
 
 Then run `modelhearth test` and merge. CI has already checked the PR: a bad pin or a moved `# renovate:` comment fails
 `ci/check_repo.py`. **Rollback** is reverting the PR's commit and applying again.
+
+**`tools/pin.py`** turns the versions and tags in `src/modelhearth/defaults/config.toml` into digests, for maintainers,
+in a checkout: `uv run python tools/pin.py` for every image, or with the names of some (`vllm`, `litellm`, `postgres`);
+`--dry-run` only prints. It reads the digests from the registries' API (no Docker needed) and checks LiteLLM's signature
+with cosign, which it downloads into `.build/pin` and checks against the checksum pinned in the script.
 
 **Basalt** publishes no image, so `modelhearth` builds one from its release
 ([jesdga95/basalt](https://github.com/jesdga95/basalt/releases)) and gives it a local tag,
@@ -649,7 +659,7 @@ checksum can't be built. To move to another release, at least 14 days old:
    that changed, put in the new version and the sha256 of its wheel for Python 3.12 on x86-64 Linux, from its files on
    PyPI. The build stops on a package or version that isn't there, or a wheel that doesn't match. Another Python
    (`[basalt.python]`) needs its own wheels' hashes, and a `[basalt.uv]` new enough to know that version.
-3. Compare the release's list of models and the version of its model files (`tools/model_file.py`) with `ARCHITECTURES`
+3. Compare the release's list of models and the version of its model files (`model_file.py` in its `tools` folder) with `ARCHITECTURES`
    and `PACK_VERSION` in `src/modelhearth/_basalt.py`, and its `serve --help` with the flags there.
 4. `uv run modelhearth setup` builds the image, then `uv run modelhearth restart model` and `uv run modelhearth test`.
 
@@ -715,9 +725,9 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   _project.py                      the compose project's names: its services, volumes and the model's address
   _basalt.py                       the Basalt engine: its flags, setup, startup milestones, activity view
   _basalt_image.py                 builds the image Basalt runs in, from payload/basalt.Dockerfile and the [basalt] pins
-  _litellm.py, _pin.py, _tailnet.py  LiteLLM's secrets, keys and smoke test; pinning and cosign; the tailnet share
+  _litellm.py, _tailnet.py         LiteLLM's secrets, keys and smoke test; the tailnet share
   _models.py                       the model list (models.toml): LiteLLM's config, with every cloud model's provider
-                                   filters, and OpenCode's entries
+                                   filters
   payload/host-setup.sh            what setup installs as root on Linux or in WSL (Docker Engine, the NVIDIA toolkit)
   payload/basalt.Dockerfile        the image Basalt runs in: its release and Python on NVIDIA's CUDA runtime, all pinned
   payload/basalt_pack.py           checks and downloads a Basalt model file into its volume, run by setup in the image
@@ -725,6 +735,7 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
 tests/                             its pytest tests (settings/: a user's config.toml and models.toml for them)
 ci/render_compose.py               renders the compose file from the defaults for CI
 ci/check_repo.py                   checks the project's rules (AGENTS.md): pins, Renovate comments, the provider filters, ...
+tools/pin.py                       for maintainers: pins the images by digest and checks LiteLLM's signature
 renovate.json                      Renovate's rules for this project, written for its own repo (the top renovate.json is built from it)
 .gitleaks.toml                     the secret scan's settings for this folder
 .gitattributes, .gitignore         line endings, and what git leaves out (backups, secrets, logs, uv's caches)

@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from . import _bench, _compose, _config, _litellm, _pin, _project, _setup, _tailnet, _use, _userconfig
+from . import _bench, _compose, _config, _litellm, _project, _setup, _tailnet, _use, _userconfig
 from ._docker import Compose, Docker
 from ._engine import Engine, Place
 from ._engines import engine_for
@@ -26,7 +26,7 @@ from ._report import OnLine, Report
 from ._runner import Runner, SubprocessRunner
 from ._server import ModelServer, remove_old_container
 from ._settings import APP_NAME, HOME_ENV_VAR, Part, Settings
-from ._types import BenchResult, PartState, PartStatus, PinResult, Share
+from ._types import BenchResult, PartState, PartStatus, Share
 
 
 def parts(names: Collection[Part | str]) -> set[Part]:
@@ -329,13 +329,6 @@ class Stack:
         _setup.Setup(self._settings, self._runner, self._docker, self._data_dir, home=self._home, which=self._which,
                      ram=self._ram, sleep=self._sleep).run(r, skip_model=skip_model)
         return r
-
-    def pin(self, *images: str, write: bool = True) -> list[PinResult]:
-        """Resolves images' tags to digests (all when none is named) and checks signatures where they are
-        signed. write: put them in the defaults (in a checkout of the project)."""
-        if write:
-            _config.pin_target(self._settings.defaults, APP_NAME)
-        return _pin.pin(self._http, self._runner, self._settings.defaults, self._data_dir, images, write=write)
 
     def bench(self, kind: Literal["all", "decode", "prefill"] = "all", *,
               on_line: OnLine | None = None) -> BenchResult:

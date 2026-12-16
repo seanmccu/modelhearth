@@ -35,8 +35,6 @@ EXACT = {
     "basalt.release_sha256": r"[0-9a-f]{64}",
     "basalt.python.version": r"\d+\.\d+\.\d+",
     "vllm.extension.commit": r"[0-9a-f]{40}",
-    "cosign.checksums_sha256": r"[0-9a-f]{64}",
-    "cosign.version": r"\d+\.\d+\.\d+",
     "litellm.version": r"\d+\.\d+\.\d+",
 }
 # OpenRouter lists every host of these vendors' models with "unknown" quantization
@@ -53,7 +51,7 @@ MODEL_SETTING = re.compile(r"litellm\.keys\.[^.]+\.models")
 SCRIPT_RE = re.compile(r"\.\\((?:[\w-]+\\)*)([A-Za-z][\w-]*)\.ps1")
 # A path a doc names, from the project's folder (the top of its repo). One that starts with the folder's name
 # (stack/src/...) is a path from a bigger repo the project once lived in: wrong in its own.
-DOC_PATH_RE = re.compile(r"(?<![\w./-])((?:stack/)?(?:src|tests|ci)/[\w./-]+\.(?:ps1|sh|py|ya?ml|json|md|toml)"
+DOC_PATH_RE = re.compile(r"(?<![\w./-])((?:stack/)?(?:src|tests|ci|tools)/[\w./-]+\.(?:ps1|sh|py|ya?ml|json|md|toml)"
                          r"|\.github/[\w./-]+\.ya?ml)")
 FOLDER_PREFIX = "stack/"
 MIN_AGE = re.compile(r'(?m)^exclude-newer\s*=\s*"(\d+) days"')

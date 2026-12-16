@@ -97,15 +97,15 @@ litellm_http_port = 4000
 # digest, never by a moving tag: two LiteLLM releases shipped malware in 2026.
 [litellm]
 # A release on the 1.108 LTS line at least 14 days old when chosen. Bump it in a reviewed commit, then run
-# modelhearth pin litellm to resolve, cosign-verify and record the new digest in image.
+# uv run python tools/pin.py litellm to resolve, cosign-verify and record the new digest in image.
 # renovate: datasource=pypi depName=litellm
 version = "1.108.15"
 # The main image: LiteLLM's docs list ghcr.io/berriai/litellm as the signed image (one Dockerfile
 # builds proxy, UI and migrations). The older -non_root variant isn't covered there.
 image_repo = "ghcr.io/berriai/litellm"
 image = "ghcr.io/berriai/litellm@sha256:431c1cc770b6b324cc7458ca842fd0c02c28ba86838ac3e2d013c6cf421696cf"
-# LiteLLM's port on loopback. After changing it: modelhearth restart litellm, modelhearth share again, modelhearth
-# opencode, and the address in your other apps.
+# LiteLLM's port on loopback. After changing it: modelhearth restart litellm, modelhearth share again, and
+# the address in your apps.
 port = 4000
 # Postgres for LiteLLM's virtual keys and spend, on loopback only, for admin tools (LiteLLM itself uses db:5432).
 # Apply with modelhearth stop --skip model, then modelhearth start --skip model.
@@ -129,17 +129,9 @@ db_port = 5433
 #   budget = 10
 #   models = ["local/default"]
 
-# Postgres for LiteLLM's keys and spend: the major version, then its image by digest (modelhearth pin postgres).
+# Postgres for LiteLLM's keys and spend: the major version, then its image by digest (tools/pin.py postgres).
 # A new major version can't read the old one's data files, so moving to one needs a dump and restore.
 [postgres]
 # renovate: datasource=docker
 version = "16"
 image = "docker.io/library/postgres@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
-
-# cosign, used by modelhearth pin to check LiteLLM's image signature, downloaded into modelhearth's home folder.
-# checksums_sha256 pins the release's cosign_checksums.txt, which lists every system's binary; each download must
-# match it. Empty it ("") when you bump the version: the next pin records the new one.
-# (3.1.4's file lists cosign-linux-amd64 as 424e2c97..., the binary hash the PowerShell version recorded.)
-[cosign]
-version = "3.1.4"
-checksums_sha256 = "e70e59b328d52949b3a9ae3e0d04721ea8f380c4e91c28197aa91df02afbf4c0"

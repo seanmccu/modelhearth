@@ -1,8 +1,8 @@
 """The stack's model list: models.toml beside the user's config.toml, else the package's own
 (DEFAULT_MODELS).
 
-Each model is defined there once, with its limits. LiteLLM's config and OpenCode's provider entries are made from it,
-and every cloud model gets the same OpenRouter provider filters, so nobody has to remember them (AGENTS.md, Never):
+Each model is defined there once, with its limits. LiteLLM's config is made from it, and every cloud
+model gets the same OpenRouter provider filters, so nobody has to remember them (AGENTS.md, Never):
 
 - data_collection: deny   only hosts that don't keep or train on prompts
 - ignore                  the China-based providers (by parent company; OpenRouter lists some as Singapore)
@@ -368,24 +368,4 @@ def litellm_config(models: tuple[GatewayModel, ...]) -> str:
         },
         "general_settings": {"master_key": "os.environ/LITELLM_MASTER_KEY", "database_url": "os.environ/DATABASE_URL"},
     }
-    return json.dumps(config, indent=2) + "\n"
-
-
-def opencode_config(models: tuple[GatewayModel, ...], base_url: str) -> str:
-    """OpenCode's config for the gateway: a provider with these models (opencode.json; the key comes from
-    LITELLM_API_KEY, never from the file)."""
-    entries = {m.name: {"name": f"{m.title} ({'cloud' if m.cloud else 'local'}, via LiteLLM)",
-                        "limit": {"context": m.context, "output": m.output}} for m in models}
-    config: dict[str, Any] = {
-        "$schema": "https://opencode.ai/config.json",
-        "providers": {"litellm": {
-            "name": "LiteLLM (local gateway)",
-            "env": ["LITELLM_API_KEY"],
-            "package": "@opencode/ai/providers/openai-compatible",
-            "settings": {"baseURL": base_url, "apiKey": "{env:LITELLM_API_KEY}"},
-            "models": entries,
-        }},
-    }
-    if models:
-        config["model"] = f"litellm/{models[0].name}"
     return json.dumps(config, indent=2) + "\n"
