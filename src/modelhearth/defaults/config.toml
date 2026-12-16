@@ -1,8 +1,6 @@
 # The local AI stack's settings (modelhearth): the defaults, which work for anyone, and the pins.
 # Put your own values in ~/.modelhearth/config.toml (or the file --config or MODELHEARTH_CONFIG names), which is read on top
-# of this file, a key at a time; only pins can't be changed there (README.md, "Your settings"). An environment
-# variable wins over both: MODELHEARTH_<TABLE>_<KEY>, like MODELHEARTH_MODEL_PORT for [model] port, with a list's items
-# separated by spaces.
+# of this file, a key at a time; only pins can't be changed there (README.md, "Your settings").
 # Format: TOML. "" leaves an optional setting empty.
 # A '# renovate: ...' comment marks a pin Renovate updates by PR (renovate.json, README "Updates").
 # Keep it directly above its line(s), and keep the pairs it spans (image_tag then image) together.
@@ -111,9 +109,18 @@ port = 4000
 # Apply with modelhearth stop --skip model, then modelhearth start --skip model.
 db_port = 5433
 
-# The client keys LiteLLM makes, one table per client: [litellm.keys.<name>] (a-z, 0-9, _ and -). Add your own
-# clients' keys in your config.toml (README.md, "LiteLLM gateway"). Keys are made by modelhearth start (or
-# modelhearth sync-keys) and kept in litellm/keys in modelhearth's home folder (~\.modelhearth on Windows).
+# Postgres for LiteLLM's keys and spend: the major version, then its image by digest (tools/pin.py postgres).
+# A new major version can't read the old one's data files, so moving to one needs a dump and restore.
+[postgres]
+# renovate: datasource=docker
+version = "16"
+image = "docker.io/library/postgres@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
+
+# ---- Keys ------------------------------------------------------------------------------------
+# The keys LiteLLM makes for your apps, devices and people, one table each: [keys.<name>] (a-z, 0-9, _ and -). A table
+# says what its key may use, and never holds the key itself. Add yours in your config.toml (README.md, "LiteLLM
+# gateway"). Keys are made by modelhearth start (or modelhearth sync-keys) and kept in litellm/keys in modelhearth's
+# home folder (~\.modelhearth on Windows).
 # budget: USD per 30 days. Local models cost $0, so it only bites with cloud models. It applies when a key is
 # created; change an existing key's in LiteLLM's admin UI.
 # models: the models the key may call. modelhearth start and modelhearth sync-keys apply them to existing keys, so this
@@ -125,13 +132,6 @@ db_port = 5433
 #                  switch
 # A key that names a local model gets it only while that one runs.
 # The defaults make none: each app you connect gets its own, like this one.
-#   [litellm.keys.myapp]
+#   [keys.myapp]
 #   budget = 10
 #   models = ["local/default"]
-
-# Postgres for LiteLLM's keys and spend: the major version, then its image by digest (tools/pin.py postgres).
-# A new major version can't read the old one's data files, so moving to one needs a dump and restore.
-[postgres]
-# renovate: datasource=docker
-version = "16"
-image = "docker.io/library/postgres@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"

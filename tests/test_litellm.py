@@ -67,8 +67,8 @@ def test_first_start_makes_secrets_and_keys(tmp_path: Path) -> None:
     assert report.ok, lines(report)
     env = parse_env((tmp_path / "litellm" / "litellm.env").read_text())
     assert env["LITELLM_MASTER_KEY"].startswith("sk-") and "DATABASE_URL" not in env
-    assert world.made == len(SETTINGS.litellm.clients)
-    for client in SETTINGS.litellm.clients:
+    assert world.made == len(SETTINGS.keys)
+    for client in SETTINGS.keys:
         assert stack.client_key(client.name) == f"sk-made-{client.name}"
     assert any(env["LITELLM_MASTER_KEY"] in text for text in world.inputs)   # secrets go in on stdin, not a file
     text = "\n".join(lines(report))
@@ -83,9 +83,9 @@ def test_first_start_makes_secrets_and_keys(tmp_path: Path) -> None:
 def test_without_a_client_start_says_how_to_add_one(tmp_path: Path) -> None:
     """The defaults have no client keys."""
     world = World()
-    stack = make(tmp_path, world, replace(SETTINGS, litellm=replace(SETTINGS.litellm, clients=())))
+    stack = make(tmp_path, world, replace(SETTINGS, keys=()))
     report = stack.start(skip={"model"})
-    assert report.ok and any("none to make: add a [litellm.keys.<name>] table" in line for line in lines(report))
+    assert report.ok and any("none to make: add a [keys.<name>] table" in line for line in lines(report))
     tested = stack.test(skip={"model"})
     assert tested.ok and world.keys == {}
     assert any("no client key may call a local model" in line for line in lines(tested))
@@ -152,7 +152,7 @@ def test_smoke_test_failures(tmp_path: Path) -> None:
     report = stack.test(skip={"model"})
     text = "\n".join(lines(report))
     assert not report.ok
-    assert "FAIL key zeroclaw allows: local/qwen4-35b-a3b (litellm.keys.zeroclaw.models:" in text
+    assert "FAIL key zeroclaw allows: local/qwen4-35b-a3b (keys.zeroclaw.models:" in text
     assert "FAIL cloud/glm-5.3 failed: HTTP 404" in text
     assert "!! the local model isn't answering on :8000" in text
 

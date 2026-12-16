@@ -93,11 +93,11 @@ def test_open_weights_is_for_open_models_only() -> None:
 
 def test_model_names_and_the_keys_models() -> None:
     models = [LOCAL, {"name": "Cloud/X"}]
-    found = check.model_name_problems({"litellm.keys.webui.models": ["local/m", "cloud/missing"]}, models)
+    found = check.model_name_problems({"keys.webui.models": ["local/m", "cloud/missing"]}, models)
     assert any("'Cloud/X' isn't <local|cloud>/<name>" in p for p in found)
     assert any("names 'cloud/missing'" in p for p in found)
     assert len(found) == 2
-    default: dict[str, object] = {"litellm.keys.webui.models": ["local/default", "local/*"]}
+    default: dict[str, object] = {"keys.webui.models": ["local/default", "local/*"]}
     assert check.model_name_problems(default, [LOCAL]) == [] and check.model_name_problems(default, [])
 
 

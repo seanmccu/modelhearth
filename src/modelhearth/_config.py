@@ -1,11 +1,8 @@
-"""Reading the settings, in layers from lowest to highest:
+"""Reading the settings, in two layers:
 
 1. the package's defaults, defaults/config.toml: what works for anyone, and the pins (the only layer that sets them);
-2. the user's config.toml: the file --config or <TOOL>_CONFIG names, else config.toml in the tool's home folder
-   (~/.<tool>, or the folder <TOOL>_HOME names) when there is one;
-3. environment variables, one per setting: <TOOL>_<SECTION>_<KEY>, like <TOOL>_VLLM_PORT for [vllm] port. A
-   variable's value reads like the text of a setting: a list is space-separated;
-4. the few command-line switches that set one.
+2. the user's config.toml on top: the file --config or <TOOL>_CONFIG names, else config.toml in the tool's home folder
+   (~/.<tool>, or the folder <TOOL>_HOME names) when there is one.
 
 Settings are TOML tables, merged one key at a time: a key the user's file sets replaces the default's, a list
 included. A setting is named by its path, ("vllm", "port") or "vllm.port".
@@ -25,9 +22,9 @@ from typing import Any
 from ._errors import SettingsError
 
 CONFIG_NAME = "config.toml"
-# Pins stay in the package's defaults, where Renovate and CI check them: the user's file and environment variables
-# can't change a setting whose last name is one of these
-PINNED = re.compile(r"image|tag|image_tag|version|commit|\w*sha256")
+# Pins stay in the package's defaults, where Renovate and CI check them: the user's file can't change
+# a setting whose last name is one of these
+PINNED = re.compile(r"image|tag|image_tag|image_repo|repo|version|commit|\w*sha256")
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
 
 Key = tuple[str, ...]
@@ -49,11 +46,6 @@ def key_of(path: str | Key) -> Key:
 def dotted(key: Key) -> str:
     """The name as TOML writes it: vllm.port, gateway.limits."cloud/glm-5.3".context"""
     return ".".join(k if _BARE.fullmatch(k) else json.dumps(k) for k in key)
-
-
-def env_name(prefix: str, key: Key) -> str:
-    """The environment variable for a setting: <prefix>_VLLM_PORT for ("vllm", "port")."""
-    return "_".join([prefix, *(re.sub(r"[^A-Za-z0-9]+", "_", k).upper() for k in key)])
 
 
 def is_pin(key: Key) -> bool:
@@ -99,6 +91,17 @@ def find_config(explicit: Path | None, env_var: str, home: Path,
     return path.resolve() if path.is_file() else None
 
 
+def nested(values: Mapping[Key, Any]) -> dict[str, Any]:
+    """The tables flatten() took apart: {"vllm": {"port": 8000}, ...}."""
+    tables: dict[str, Any] = {}
+    for (*parents, name), value in values.items():
+        table = tables
+        for parent in parents:
+            table = table.setdefault(parent, {})
+        table[name] = value
+    return tables
+
+
 @dataclass(frozen=True)
 class Loaded:
     defaults: Path                   # the package's defaults
@@ -118,19 +121,13 @@ def load(defaults: Path, config: Path | None) -> Loaded:
 
 
 class Values:
-    """Typed reads of the settings, collecting every problem so they can all be reported at once. An environment
-    variable (prefix_SECTION_KEY) wins over the files, except for a pin."""
+    """Typed reads of the settings, collecting every problem so they can all be reported at once."""
 
-    def __init__(self, values: Mapping[Key, Any], source: Path | str = CONFIG_NAME, prefix: str = "",
-                 environ: Mapping[str, str] | None = None) -> None:
+    def __init__(self, values: Mapping[Key, Any], source: Path | str = CONFIG_NAME) -> None:
         self.values = dict(values)
         self.source = str(source)
-        self.prefix = prefix
-        env = environ if environ is not None else {}
-        self.environ = {k: v for k, v in env.items() if prefix and k.startswith(prefix + "_")}
         self.problems: list[str] = []
         self.used: set[Key] = set()           # the settings read so far
-        self.env_used: set[str] = set()       # the environment variables read so far
 
     def problem(self, text: str) -> None:
         self.problems.append(text)
@@ -141,27 +138,13 @@ class Values:
             raise SettingsError(self.problems)
 
     def _get(self, path: str | Key) -> tuple[Any, str]:
-        """The value and the name to show for it: the environment variable's when one sets it."""
+        """The value and the name to show for it."""
         key = key_of(path)
         self.used.add(key)
-        if self.prefix:
-            env = env_name(self.prefix, key)
-            if env in self.environ:
-                self.env_used.add(env)
-                if is_pin(key):
-                    self.problem(f"{env} would change {dotted(key)}, a pin: pins stay in {self.source}")
-                else:
-                    return self.environ[env], env
         return self.values.get(key, MISSING), dotted(key)
 
-    def name(self, path: str | Key) -> str:
-        """How to name a setting in a message: its environment variable when one sets it."""
-        key = key_of(path)
-        env = env_name(self.prefix, key) if self.prefix else ""
-        return env if env in self.environ and not is_pin(key) else dotted(key)
-
     def children(self, path: str | Key) -> tuple[str, ...]:
-        """The names in a table, like the client keys in litellm.keys: from the files, in order."""
+        """The names in a table, like the client keys in keys, in order."""
         key = key_of(path)
         names: dict[str, None] = {}
         for k in self.values:
@@ -174,11 +157,6 @@ class Values:
         setting at its default without a word."""
         for key in sorted(keys - self.used):
             self.problem(f"{where} sets {dotted(key)}, which isn't one of these settings (or isn't used with them)")
-
-    def unused_env(self, reserved: frozenset[str] = frozenset()) -> None:
-        """A problem for each prefix_ environment variable that names no setting (reserved: the tool's others)."""
-        for env in sorted(set(self.environ) - self.env_used - reserved):
-            self.problem(f"the environment variable {env} isn't one of these settings")
 
     def has(self, path: str | Key) -> bool:
         value, _ = self._get(path)
@@ -202,19 +180,16 @@ class Values:
         return value or default
 
     def words(self, path: str | Key, *, required: bool = False) -> tuple[str, ...]:
-        """A list: a TOML array of text, or (in an environment variable) words separated by spaces."""
+        """A list of text."""
         value, name = self._get(path)
         if value is MISSING:
             if required:
                 self.problem(f"{self.source} has no {name}")
             return ()
-        if isinstance(value, str) and name != dotted(key_of(path)):   # from an environment variable
-            found = tuple(value.split())
-        elif isinstance(value, list) and all(isinstance(item, str) for item in value):
-            found = tuple(item.strip() for item in value if item.strip())
-        else:
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             self.problem(f'{name} must be a list of text, like ["a", "b"]')
             return ()
+        found = tuple(item.strip() for item in value if item.strip())
         if required and not found:
             self.problem(f"{name} is empty")
         return found
@@ -222,7 +197,7 @@ class Values:
     def match(self, path: str | Key, pattern: str, what: str, *, required: bool = True) -> str:
         value = self.text(path, required=required)
         if value and not re.fullmatch(pattern, value):
-            self.problem(f"{self.name(path)}: '{value}' is not {what}")
+            self.problem(f"{dotted(key_of(path))}: '{value}' is not {what}")
         return value
 
     def optional_integer(self, path: str | Key, *, minimum: int = 1, maximum: int | None = None) -> int | None:
@@ -233,8 +208,6 @@ class Values:
     def _integer(self, value: Any, name: str, minimum: int, maximum: int | None) -> int | None:
         if value is MISSING or value == "":
             return None
-        if isinstance(value, str) and re.fullmatch(r"\s*\d+\s*", value):
-            value = int(value)
         if not isinstance(value, int) or isinstance(value, bool) or value < minimum or (
                 maximum is not None and value > maximum):
             upper = f" and at most {maximum}" if maximum is not None else ""
@@ -265,8 +238,6 @@ class Values:
         if value is MISSING:
             self.problem(f"{self.source} has no {name}")
             return 0.0
-        if isinstance(value, str) and re.fullmatch(r"\s*\d+(\.\d+)?\s*", value):
-            value = float(value)
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
             self.problem(f"{name} must be a number above 0, not '{value}'")
             return 0.0
@@ -275,5 +246,5 @@ class Values:
     def choice(self, path: str | Key, options: tuple[str, ...], *, required: bool = True, default: str = "") -> str:
         value = self.text(path, required=required, default=default)
         if value and value not in options:
-            self.problem(f"{self.name(path)} must be one of {', '.join(options)}, not '{value}'")
+            self.problem(f"{dotted(key_of(path))} must be one of {', '.join(options)}, not '{value}'")
         return value

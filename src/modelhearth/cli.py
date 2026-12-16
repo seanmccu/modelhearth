@@ -18,7 +18,7 @@ from . import _config, _starter
 from ._errors import ModelhearthError, NotRunning, SettingsError
 from ._paths import home_dir
 from ._report import Level, Line, Report
-from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, HOME_ENV_VAR, Part, Settings, load_settings
+from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, HOME_ENV_VAR, Part, Settings, as_tables, load_settings
 from ._stack import Stack
 
 PROG = "modelhearth"
@@ -85,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("name", nargs="?", metavar="MODEL", help="its name in the model list, like local/qwen4-35b-a3b; "
                    "downloads it if needed, sets [model] use in your config.toml, restarts the local model and LiteLLM")
     c = cmd("key", "print a client's LiteLLM key (several names: one name=key line each)")
-    c.add_argument("names", nargs="+", metavar="name", help="a client, as in [litellm.keys.<name>]")
+    c.add_argument("names", nargs="+", metavar="name", help="a client, as in [keys.<name>]")
     cmd("sync-keys", "make the missing client keys and apply each key's models (start does it too)")
     cmd("openrouter-key", "store OpenRouter's API key for the cloud models (piped in, or typed without showing it)")
     c = cmd("share", "share LiteLLM's /v1 on the tailnet (optional: needs Tailscale)")
@@ -139,7 +139,7 @@ def _print_settings(settings: Settings, out: TextIO) -> None:
 
 
 def _print_config(settings: Settings, as_json: bool, out: TextIO) -> None:
-    data = plain(settings)
+    data = as_tables(settings)
     if as_json:
         print(json.dumps(data, indent=2), file=out)
         return
@@ -303,10 +303,10 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
             report = stack.restart(args.part, on_line=show)
         case "key":
             # Every name checked, then every key read, before anything is printed: a mistake prints no key
-            unknown = [name for name in args.names if settings.litellm.client(name) is None]
+            unknown = [name for name in args.names if settings.key(name) is None]
             if unknown:
-                names = " ".join(c.name for c in settings.litellm.clients) or "none"
-                raise SettingsError([f"'{name}' is not a client key (litellm.keys has {names})" for name in unknown])
+                names = " ".join(c.name for c in settings.keys) or "none"
+                raise SettingsError([f"'{name}' is not a client key (keys has {names})" for name in unknown])
             keys = [(name, stack.client_key(name)) for name in args.names]
             if len(keys) == 1:
                 print(keys[0][1], file=out)

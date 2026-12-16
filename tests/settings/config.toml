@@ -6,31 +6,31 @@ memory = "48GB"
 swap = "16GB"
 
 # A chat app, which lists the models to pick from
-[litellm.keys.chat]
+[keys.chat]
 budget = 10
 models = ["local/*"]
 
-[litellm.keys.opencode]
+[keys.opencode]
 budget = 10
 models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash", "cloud/deepseek-v4-pro-0813", "cloud/glm-5.3"]
 
-[litellm.keys.zeroclaw]
+[keys.zeroclaw]
 budget = 5
 models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]
 
-[litellm.keys.brother]
+[keys.brother]
 budget = 1
 models = ["local/qwen4-35b-a3b"]
 
 # Three keys for agent sandboxes, like a user's
-[litellm.keys.sandbox]
+[keys.sandbox]
 budget = 15
 models = ["local/qwen4-35b-a3b"]
 
-[litellm.keys.review]
+[keys.review]
 budget = 10
 models = ["local/qwen4-35b-a3b"]
 
-[litellm.keys.plan]
+[keys.plan]
 budget = 10
 models = ["local/qwen4-35b-a3b"]

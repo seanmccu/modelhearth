@@ -3,7 +3,7 @@
 Secrets live in <data>/litellm, made on the first start and never in the repo:
     db.env        Postgres' password
     litellm.env   master key, salt key (and OPENROUTER_API_KEY for the cloud models: modelhearth openrouter-key)
-    keys/<name>   one key per client ([litellm.keys.<name>])
+    keys/<name>   one key per client ([keys.<name>])
 Don't change LITELLM_SALT_KEY after the first start: it encrypts what LiteLLM stores in Postgres.
 """
 
@@ -133,11 +133,11 @@ class LiteLLMAdmin:
 
 def ensure_keys(settings: Settings, store: SecretStore, admin: LiteLLMAdmin, report: Report) -> None:
     """One key per client with a 30-day budget, made once. Each key's models are applied on every run, so
-    litellm.keys.<name>.models stays the source of truth; budgets apply only when a key is made."""
-    if not settings.litellm.clients:
-        report.say("none to make: add a [litellm.keys.<name>] table to your config.toml for each client, then "
+    keys.<name>.models stays the source of truth; budgets apply only when a key is made."""
+    if not settings.keys:
+        report.say("none to make: add a [keys.<name>] table to your config.toml for each client, then "
                    "modelhearth sync-keys")
-    for client in settings.litellm.clients:
+    for client in settings.keys:
         allowed = settings.key_models(client)
         models = ", ".join(allowed)
         key = store.key(client.name)
@@ -199,7 +199,7 @@ def local_check(settings: Settings, http: Http, url: str, keys: Mapping[str, str
     client's)."""
     served = settings.local_model
     local = None if served is None else next(
-        ((c, name) for c in settings.litellm.clients if c.name in keys for name in (DEFAULT_LOCAL, served.name)
+        ((c, name) for c in settings.keys if c.name in keys for name in (DEFAULT_LOCAL, served.name)
          if name in settings.key_models(c)), None)
     if served is None:
         report.say("no local model in the model list (cloud-only), so no chat through to one")
@@ -245,7 +245,7 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
         report.good("requests without a key are refused")
     else:
         report.bad(f"a request without a key got HTTP {no_key}, not 401")
-    for client in settings.litellm.clients:
+    for client in settings.keys:
         key = store.key(client.name)
         if not key:
             report.bad(f"no key for {client.name} (modelhearth sync-keys makes it)")
@@ -262,7 +262,7 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
             report.good(f"key {client.name} allows exactly: {', '.join(have)}")
         else:
             report.bad(f"key {client.name} allows: {', '.join(have) or 'unknown'} "
-                       f"(litellm.keys.{client.name}.models: {', '.join(want)})")
+                       f"(keys.{client.name}.models: {', '.join(want)})")
 
     local_check(settings, http, url, keys, model_up, report)
     if not secrets_.has_cloud_key:
@@ -272,7 +272,7 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
     # Every cloud model a client may call: each has its own OpenRouter provider filters, and a filter that leaves
     # no host shows up here as "No endpoints found"
     for model in cloud:
-        client_ = next((c for c in settings.litellm.clients if c.name in keys and model in c.models), None)
+        client_ = next((c for c in settings.keys if c.name in keys and model in c.models), None)
         if client_ is None:
             continue
         status, data = _chat(http, url, keys[client_.name], {
@@ -283,7 +283,7 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
         else:
             report.bad(f"{model} failed: HTTP {status} {_short(data)}")
     # A refusal costs nothing: one per client, for a cloud model it may not call
-    for client in settings.litellm.clients:
+    for client in settings.keys:
         refused = next((m for m in cloud if m not in client.models), None)
         if refused is None or client.name not in keys:
             continue

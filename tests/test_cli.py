@@ -49,9 +49,9 @@ def test_config_prints_the_settings() -> None:
     assert code == 0
     assert json.loads(out)["litellm"]["port"] == 4000
     code, out, _ = run("config")
-    assert "  port: 4000" in out and "- name: opencode" not in out
+    assert "  port: 4000" in out and "\nkeys:" not in out
     code, out, _ = run("--config", str(MINE), "config")
-    assert "    - name: opencode" in out
+    assert "\nkeys:\n" in out and "\n  opencode:\n    budget: 10\n" in out
     assert f"config: {MINE}" in out and f"defaults: {DEFAULTS}" in out
     data = json.loads(run("--config", str(MINE), "config", "--json")[1])
     assert (data["defaults"], data["config"]) == (str(DEFAULTS), str(MINE))
@@ -87,7 +87,7 @@ def test_another_defaults_file(tmp_path: Path) -> None:
 def test_unknown_key_fails() -> None:
     code, _, err = run("key", "nobody")
     assert code == 1
-    assert "'nobody' is not a client key (litellm.keys has none)" in err
+    assert "'nobody' is not a client key (keys has none)" in err
 
 
 def test_several_keys_print_as_name_key_lines(monkeypatch: pytest.MonkeyPatch) -> None:

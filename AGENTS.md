@@ -22,9 +22,8 @@ Paths below are from this folder, the top of the repo; docs and messages name fi
   setting gets a comment above it saying what it does and what to run after changing it.
 - The defaults work for anyone: never one user's own values (their keys and budgets, their folders and memory
   sizes). Those live in that user's `config.toml`, outside this repo, read on top (`~/.modelhearth/config.toml`, or
-  `--config`, or `MODELHEARTH_CONFIG`), with environment variables (`MODELHEARTH_<TABLE>_<KEY>`) above both. Pins stay in
-  the defaults: neither can change them. Test the defaults: CI renders the compose file from them, without a user's
-  file.
+  `--config`, or `MODELHEARTH_CONFIG`). Pins stay in the defaults: that file can't change them. Test the
+  defaults: CI renders the compose file from them, without a user's file.
 - Pin everything: container images by sha256 digest, packages and CLIs by exact version, each at least 14 days old
   when chosen. Upgrades happen through `tools/pin.py` or a reviewed edit.
 - If something is deliberately not captured (it lives in an admin console, or holds secrets), add it to "Not
@@ -82,7 +81,7 @@ Then search the README and the commands' `--help` for the old name or value befo
 - The package keeps what it makes in its home folder, `~/.modelhearth`, not under `%LOCALAPPDATA%`: some apps that run
   agents keep their own copy of `%LOCALAPPDATA%` (the Claude desktop app does), and what a tool stored there from
   such an app was invisible to a real terminal. Keep new files there too.
-- LiteLLM key budgets (`budget` in `[litellm.keys.<name>]`) apply only when the key is created; existing keys are
+- LiteLLM key budgets (`budget` in `[keys.<name>]`) apply only when the key is created; existing keys are
   changed in the LiteLLM admin UI.
 
 ## Checking your work
