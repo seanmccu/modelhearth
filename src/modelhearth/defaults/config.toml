@@ -99,7 +99,7 @@ litellm_http_port = 4000
 # A release on the 1.108 LTS line at least 14 days old when chosen. Bump it in a reviewed commit, then run
 # uv run python tools/pin.py litellm to resolve, cosign-verify and record the new digest in image.
 # renovate: datasource=pypi depName=litellm
-version = "1.108.15"
+version = "1.108.23"
 # The main image: LiteLLM's docs list ghcr.io/berriai/litellm as the signed image (one Dockerfile
 # builds proxy, UI and migrations). The older -non_root variant isn't covered there.
 image_repo = "ghcr.io/berriai/litellm"
