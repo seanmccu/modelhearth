@@ -1,10 +1,12 @@
 """Puts a Basalt model file (a .basalt pack) in the models volume. Runs in Basalt's container, which has this Python:
 
     python - <url> <file> <sha256> <pack version> <architectures, comma-separated>
+    python - --check <url> <pack version> <architectures, comma-separated>
 
 First it reads the pack's header over HTTP, a few MB, and stops when this Basalt can't run the model, before tens of
 GB are downloaded. Then it downloads, going on where an earlier run stopped, checks the whole file's sha256 and writes
-<file>.sha256 beside it, which says the file is complete. Standard library only.
+<file>.sha256 beside it, which says the file is complete. --check only reads the header: modelhearth runs it on the
+computer itself before it asks whether to download anything. Standard library only.
 """
 
 import hashlib
@@ -161,7 +163,10 @@ def main(url, path, sha256, version, architectures):
 
 if __name__ == "__main__":
     try:
-        main(*sys.argv[1:])
+        if sys.argv[1] == "--check":
+            check(sys.argv[2], int(sys.argv[3]), sys.argv[4].split(","))
+        else:
+            main(*sys.argv[1:])
     except (Stop, OSError, ValueError) as problem:
         print(f"    {problem}", flush=True)
         sys.exit(1)

@@ -18,7 +18,7 @@ from modelhearth._types import PartStatus, Share
 from modelhearth.cli import build_parser, main, safe_stream
 
 COMMANDS = ["setup", "start", "stop", "status", "test", "logs", "restart", "key", "openrouter-key",
-            "share", "bench", "config"]
+            "share", "model", "config"]
 
 
 def run(*argv: str) -> tuple[int, str, str]:

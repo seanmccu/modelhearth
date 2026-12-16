@@ -10,8 +10,8 @@
 # ---- The local model, whatever engine runs it ------------------------------------------------
 [model]
 # Which local model in the model list (models.toml) runs, by its name there, like local/qwen4-35b-a3b; "" for the
-# first one. modelhearth use <name> switches: it downloads the model, writes this setting to your config.toml and
-# restarts what needs it.
+# first one. modelhearth model use <name> switches: it writes this setting to your config.toml and restarts what needs
+# it (modelhearth model download <name> gets the model first).
 use = ""
 # Its port on this computer's loopback (on Windows, WSL forwards it, so nothing else may use it). LiteLLM
 # reaches it inside the compose project, not through this port. Apply with modelhearth restart model.
@@ -24,14 +24,15 @@ start_wait_minutes = 15
 # ---- vLLM (pinned for reproducibility; used by the local models whose engine is "vllm") --------
 [vllm]
 # Docker Hub tag image was pinned from. Renovate proposes its new digests together with [vllm.extension] commit, on
-# approval only. To apply: with a model on vLLM in use (modelhearth use), modelhearth setup (pulls the image, updates
-# the extension's volume), then modelhearth restart model.
+# approval only. To apply: modelhearth model download <a model on vLLM> (pulls the image, updates the extension's
+# volume), then, with that model in use, modelhearth restart model.
 # renovate: datasource=docker
 image_tag = "qwen4"
 image = "vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286"
 
 # ---- vllm-expert-cache extension (pinned commit; used when the local model has [model.expert_cache]) ----
-# To apply a new commit: modelhearth setup (puts it in the extension's volume), then modelhearth restart model.
+# To apply a new commit: modelhearth model download <a model on vLLM> (puts it in the extension's volume), then
+# modelhearth restart model.
 [vllm.extension]
 # renovate: datasource=git-refs branch=main
 repo = "https://github.com/nick-pape/vllm-expert-cache"
@@ -44,7 +45,7 @@ commit = "5ea32b9490524517bf4b0f3fbc9941d49f39028b"
 # The release (github.com/jesdga95/basalt) and the sha256 of its basalt-v<version>-linux-x64.tar.gz. 0.7.3 came out on
 # 2026-12-11, so it was under 14 days old when pinned (2026-12-15): the maintainer approved the exception.
 # Renovate doesn't track it: a new version needs its own checksum, and maybe new Python packages. Bump it by hand
-# (README, "Updates"), then modelhearth setup and modelhearth restart model.
+# (README, "Updates"), then modelhearth model download <a model on Basalt> and modelhearth restart model.
 version = "0.7.3"
 release_sha256 = "800395a6520157e02096d9397548e8da0f492077e13b4c8fbc409659132852a3"
 
@@ -123,7 +124,7 @@ image = "docker.io/library/postgres@sha256:ce81150802644ddfac1db4da9e63be6f2a381
 # the key. After a change by hand: modelhearth start litellm.
 # budget: USD a month; LiteLLM starts it again on the 1st. Local models are free, so it only counts for cloud models.
 # models: the models the key may use, by name in the model list (models.toml beside this file, or beside your
-# config.toml). Two names stand for the local model in use, whichever that is (modelhearth use switches):
+# config.toml). Two names stand for the local model in use, whichever that is (modelhearth model use switches):
 #   local/default  under that fixed name, for an app whose own settings name one model: it goes on working when you
 #                  switch
 #   local/*        under its own name, for an app that lists the models to pick from, like a chat app

@@ -67,7 +67,7 @@ max_running = 4
 # Text only. vision = true reads images too: it takes room on the card only while it reads one.
 vision = false
 
-# The same model on vLLM: modelhearth use local/qwen4-35b-a3b-vllm switches to it. Slower here, but vLLM runs many more
+# The same model on vLLM: modelhearth model download local/qwen4-35b-a3b-vllm gets it. Slower here, but vLLM runs many more
 # models. Tuned for a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+ of RAM, following Nick Pape's
 # onboarding guide for that card ("the guide" below):
 # https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md

@@ -20,6 +20,7 @@ from ._docker import Docker
 from ._engine import Place
 from ._engines import engine_for
 from ._errors import CommandFailed, NotRunning
+from ._http import Http
 from ._project import payload
 from ._report import Report
 from ._runner import Runner
@@ -79,11 +80,13 @@ class Host:
 class Setup:
     """One run of modelhearth setup. Stack.setup makes it with the Stack's runner, Docker and folders."""
 
-    def __init__(self, settings: Settings, runner: Runner, docker: Docker, data_dir: Path, *, home: Path,
+    def __init__(self, settings: Settings, runner: Runner, http: Http, docker: Docker, data_dir: Path,
+                 *, home: Path,
                  which: Callable[[str], str | None], ram: Callable[[], float | None],
                  sleep: Callable[[float], None]) -> None:
         self._settings = settings
         self._runner = runner
+        self._http = http
         self._docker = docker
         self._data_dir = data_dir
         self._home = home
@@ -111,9 +114,11 @@ class Setup:
         if not self._docker_answers(r):
             return
         engine = engine_for(self._settings) if gpu else None
-        place = Place(self._docker, self._runner, self._data_dir, self._in_wsl)
-        if engine is not None and not engine.setup_image(place, r):
-            return
+        place = Place(self._docker, self._runner, self._http, self._data_dir, self._in_wsl)
+        if engine is not None:
+            r.section(f"The card ({engine.runs})")
+            if not engine.check_card(self._docker, r) or not engine.setup_image(place, r):
+                return
         self._images(r)
         if engine is not None and r.ok:
             engine.setup_files(place, r, skip_model=skip_model)

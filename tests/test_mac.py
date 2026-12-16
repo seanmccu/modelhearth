@@ -32,7 +32,7 @@ def test_start_and_test_leave_vllm_out(tmp_path: Path) -> None:
     assert report.ok, text
     assert MAC in text
     assert "model" not in world.running and {"db", "litellm"} <= world.running
-    assert "modelhearth setup downloads them" not in text
+    assert "modelhearth model download" not in text
     text = "\n".join(lines(s.test()))
     assert MAC in text and "vLLM on" not in text
 

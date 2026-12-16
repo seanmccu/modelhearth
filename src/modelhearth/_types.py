@@ -28,6 +28,19 @@ class Share:
 
 
 @dataclass(frozen=True)
+class ModelStatus:
+    """A local model in the model list."""
+
+    name: str
+    title: str
+    engine: str              # like vLLM
+    context: int
+    in_use: bool
+    downloaded: bool | None  # None: Docker doesn't answer, so it can't tell
+    engine_here: bool | None
+
+
+@dataclass(frozen=True)
 class KeyStatus:
     name: str
     models: tuple[str, ...]

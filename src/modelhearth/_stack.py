@@ -11,7 +11,7 @@ from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from . import _bench, _compose, _config, _litellm, _project, _setup, _tailnet, _use, _userconfig
+from . import _bench, _compose, _config, _disk, _litellm, _project, _setup, _tailnet, _userconfig
 from ._docker import Compose, Docker
 from ._engine import Engine, Place
 from ._engines import engine_for
@@ -19,12 +19,13 @@ from ._errors import ModelhearthError, NotRunning, SettingsError
 from ._gateway import Gateway
 from ._http import Http, UrllibHttp, answers
 from ._keys import DEFAULT_BUDGET, Keys
+from ._local import Ask, LocalModels, nobody
 from ._paths import home_dir
 from ._report import OnLine, Report
 from ._runner import Runner, SubprocessRunner
 from ._server import ModelServer
 from ._settings import APP_NAME, HOME_ENV_VAR, Part, Settings
-from ._types import BenchResult, KeyStatus, NewKey, PartStatus, Share
+from ._types import BenchResult, KeyStatus, ModelStatus, NewKey, PartStatus, Share
 
 
 def parts(names: Collection[Part | str]) -> set[Part]:
@@ -59,6 +60,7 @@ class Stack:
         self._home = Path.home()
         self._which: Callable[[str], str | None] = shutil.which
         self._ram: Callable[[], float | None] = _setup.total_ram_gib
+        self._free: Callable[[], int | None] = lambda: _disk.free_bytes(self._docker)
 
     @property
     def settings(self) -> Settings:
@@ -123,38 +125,76 @@ class Stack:
         self._gateway.recreate("Recreating LiteLLM", r)
         return r
 
-    def use(self, name: str, *, on_line: OnLine | None = None) -> Report:
-        """Switches to another local model in the model list: downloads it if it isn't here (the running one goes on
-        meanwhile), writes [model] use to the user's config.toml, then stops the old one, starts the new one, points
-        LiteLLM at it and checks it with a chat."""
-        _use.check(self._settings, name)
-        if self._docker.platform == "darwin":
-            raise SettingsError([self._no_model or "a Mac can't run the local model"])
-        before = self._settings.local_model
-        config = self._config_file
-        _userconfig.check_list(config, self._settings.litellm.models_file, "modelhearth use")
-        settings = replace(self._settings, model=replace(self._settings.model, use=name))
-        engine = engine_for(settings)
-        assert before is not None and engine is not None
+    # The local models
+
+    @property
+    def _local(self) -> LocalModels:
+        place = Place(self._docker, self._runner, self._http, self._data_dir, self._docker.mode == "wsl")
+        return LocalModels(self._settings, place, self._free)
+
+    def _runnable(self, name: str) -> Engine:
+        """A local model in the list with its engine, on a computer that isn't a Mac."""
+        engine = self._local.engine(name)
+        if self._no_model is not None:
+            raise SettingsError([self._no_model])
+        return engine
+
+    def models(self) -> list[ModelStatus]:
+        """The local models in the model list."""
+        return self._local.status()
+
+    def download_model(self, name: str, *, ask: Ask = nobody, on_line: OnLine | None = None) -> Report:
+        """Puts a local model and its engine on this computer, asking for each first. What runs goes on."""
+        engine = self._runnable(name)
         r = Report(on_line)
         self._docker_ready(r)
-        place = Place(self._docker, self._runner, self._data_dir, self._docker.mode == "wsl")
-        if not engine.setup_image(place, r):
-            return r
-        engine.setup_files(place, r, skip_model=False)
-        if not r.ok:
+        if self._local.download(engine, ask, r):
+            in_use = engine.model == self._settings.local_model
+            r.section("Done")
+            r.good("next: " + ("modelhearth start" if in_use else f"modelhearth model use {name}"))
+        return r
+
+    def remove_model(self, name: str, *, ask: Ask = nobody, on_line: OnLine | None = None) -> Report:
+        """Deletes a local model's files, not its entry in the model list. SettingsError for the one in use."""
+        engine = self._local.engine(name)
+        r = Report(on_line)
+        self._docker.check(self._sleep)
+        self._local.remove(engine, self._running_model(), ask, r)
+        return r
+
+    def _running_model(self) -> str:
+        """What the local model's container runs now, as its label says it, or ""."""
+        c = self._compose().container(_project.MODEL_SERVICE)
+        if c is None or c.state != "running":
+            return ""
+        labels = (self._docker.inspect("container", c.id) or {}).get("Config", {}).get("Labels") or {}
+        return str(labels.get(_project.MODEL_LABEL) or "")
+
+    def use_model(self, name: str, *, on_line: OnLine | None = None) -> Report:
+        """Switches to another local model in the model list, which has to be on this computer: writes [model] use to
+        the user's config.toml, then stops the old one, starts the new one, points LiteLLM at it and checks it with a
+        chat. Without the model it changes nothing."""
+        engine = self._runnable(name)
+        before = self._settings.local_model
+        assert before is not None
+        config = self._config_file
+        _userconfig.check_list(config, self._settings.litellm.models_file, "modelhearth model use")
+        r = Report(on_line)
+        self._docker_ready(r)
+        if not self._local.ready(engine, r):
             r.say(f"nothing changed: {before.name} stays in use")
             return r
         r.section(f"Switching to {name}")
-        _use.write(config, name)
+        _userconfig.write(config, "model", "use", name,
+                          "modelhearth restart model and modelhearth restart litellm")
         r.good(f'use = "{name}" under [model] in {config}')
-        self._settings = settings
+        self._settings = replace(self._settings, model=replace(self._settings.model, use=name))
         try:
             self._switch(r)
         except ModelhearthError as e:
             r.bad(str(e))
         if not r.ok and before.name != name:
-            r.say(f"to go back: modelhearth use {before.name}")
+            r.say(f"to go back: modelhearth model use {before.name}")
         return r
 
     def _switch(self, r: Report) -> None:
@@ -274,8 +314,8 @@ class Stack:
         """Checks and installs what this computer needs (Docker, GPU support, WSL on Windows), pulls the images,
         and downloads the model and the expert-cache extension. Safe to run again."""
         r = Report(on_line)
-        _setup.Setup(self._settings, self._runner, self._docker, self._data_dir, home=self._home, which=self._which,
-                     ram=self._ram, sleep=self._sleep).run(r, skip_model=skip_model)
+        _setup.Setup(self._settings, self._runner, self._http, self._docker, self._data_dir, home=self._home,
+                     which=self._which, ram=self._ram, sleep=self._sleep).run(r, skip_model=skip_model)
         return r
 
     def bench(self, kind: _bench.Kind = "all", *, on_line: OnLine | None = None) -> BenchResult:
