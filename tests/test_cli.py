@@ -37,7 +37,7 @@ def test_help_lists_every_command(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_skip_parts() -> None:
     p = build_parser()
-    assert p.parse_args(["start", "--skip", "vllm,openwebui"]).skip == ["vllm", "openwebui"]
+    assert p.parse_args(["start", "--skip", "model,openwebui"]).skip == ["model", "openwebui"]
     with pytest.raises(SystemExit):
         p.parse_args(["start", "--skip", "postgres"])
 
@@ -79,7 +79,7 @@ def test_another_defaults_file(tmp_path: Path) -> None:
     other.write_bytes(DEFAULTS.read_bytes().replace(b"port = 8000", b"port = 8100"))
     shutil.copyfile(DEFAULTS.parent / "models.toml", tmp_path / "models.toml")   # the model list beside it
     code, out, _ = run("--defaults", str(other), "config", "--json")
-    assert code == 0 and json.loads(out)["vllm"]["port"] == 8100
+    assert code == 0 and json.loads(out)["model"]["port"] == 8100
     assert "--defaults" not in build_parser().format_help()
 
 

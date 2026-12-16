@@ -15,6 +15,7 @@ from stackworld import SERVED, SETTINGS, VLLM_PINNED, World, cloud_only, lines, 
 
 from modelhearth import ModelhearthError, NotRunning, _vllm
 from modelhearth._compose import render
+from modelhearth._server import split_log
 
 PROM = """# HELP x
 vllm:num_requests_running{{model="qwen4"}} {running}
@@ -52,7 +53,7 @@ def booting(tmp_path: Path, **kw: object) -> tuple[World, object]:
 
 def test_the_compose_service() -> None:
     data = json.loads(render(SETTINGS, {}, "", "k$y"))
-    vllm = data["services"]["vllm"]
+    vllm = data["services"]["model"]
     assert vllm["image"] == VLLM_PINNED and vllm["profiles"] == ["gpu"]
     assert vllm["ports"] == ["127.0.0.1:8000:8000", "[::1]:8000:8000"]   # loopback only, never the tailnet
     assert sorted(m.split(":")[0] for m in vllm["volumes"]) == ["models", "vllm-cache", "vllm-ext"]
@@ -63,11 +64,13 @@ def test_the_compose_service() -> None:
     assert f"--kv-cache-memory={SERVED.kv_cache_bytes}" in command
     assert "--language-model-only" in command   # vision = false
     assert command[-2:] == ["--api-key", "k$$y"]
-    assert data["services"]["litellm"]["environment"]["VLLM_API_KEY"] == "k$$y"
+    assert data["services"]["litellm"]["environment"]["MODEL_API_KEY"] == "k$$y"
     env = vllm["environment"]
     assert SERVED.expert_cache is not None
     assert env["PAPE_EXPERT_CACHE_HOST_ROWS"] == str(256 - SERVED.expert_cache.active + 6)   # auto
-    assert "--api-key" not in json.loads(render(SETTINGS, {}, "", None))["services"]["vllm"]["command"]
+    # A connection Open WebUI's database keeps from before may name the service vllm
+    assert vllm["networks"] == {"default": {"aliases": ["vllm"]}}
+    assert "--api-key" not in json.loads(render(SETTINGS, {}, "", None))["services"]["model"]["command"]
 
 
 # vLLM's command before the model's own flags moved into the model list: the default must give the same
@@ -96,24 +99,25 @@ def flag_values(command: list[str]) -> list[tuple[str, ...]]:
 
 @pytest.mark.parametrize("models", ["stack", "settings"])
 def test_the_default_model_list_gives_the_same_command_as_before(models: str) -> None:
-    """src/modelhearth/defaults/models.toml (no config.toml) and the one beside the test config.toml, which copies
-    it."""
+    """The vLLM entry in src/modelhearth/defaults/models.toml (no config.toml) and the one beside the test config.toml,
+    which copies it."""
     from modelhearth import load_settings
-    settings = load_settings() if models == "stack" else SETTINGS
+    settings = SETTINGS if models == "settings" else load_settings(
+        environ={"MODELHEARTH_MODEL_USE": "local/qwen4-35b-a3b-vllm"})
     assert _vllm.expert_cache(settings)
     assert flag_values(_vllm.args(settings, None)) == flag_values(OLD_COMMAND)
 
 
 def test_without_the_expert_cache_vllm_runs_plain() -> None:
     settings = no_expert_cache()
-    data = json.loads(render(settings, {}, "", None))["services"]["vllm"]
+    data = json.loads(render(settings, {}, "", None))["services"]["model"]
     assert "--worker-extension-cls" not in data["command"]
     assert "--reasoning-parser" in data["command"]   # the model's own flags stay
     assert data["environment"] == {"VLLM_WSL2_ENABLE_PIN_MEMORY": "1"}
     assert sorted(m.split(":")[0] for m in data["volumes"]) == ["models", "vllm-cache"]
     assert "no expert cache" in _vllm.launched(settings, None)
     # A cloud-only stack's vLLM service (never started) has no command
-    assert "command" not in json.loads(render(cloud_only(), {}, "", None))["services"]["vllm"]
+    assert "command" not in json.loads(render(cloud_only(), {}, "", None))["services"]["model"]
 
 
 def test_without_the_expert_cache_start_needs_no_extension_volume(tmp_path: Path) -> None:
@@ -131,7 +135,7 @@ def test_start_reports_the_milestones_until_ready(tmp_path: Path) -> None:
     report = stack.start(skip={"openwebui"})
     text = "\n".join(lines(report))
     assert report.ok, text
-    ups = [c for c in world.calls if "up" in c and "vllm" in c]
+    ups = [c for c in world.calls if "up" in c and "model" in c]
     assert len(ups) == 1
     assert "VRAM in use before start: 400 MiB" in text
     assert "launched (context 131072, bank 56 slots, host rows 206" in text
@@ -144,7 +148,7 @@ def test_start_reports_the_milestones_until_ready(tmp_path: Path) -> None:
     # A second start leaves the running vLLM alone
     again = stack.start(skip={"openwebui", "litellm"})
     assert again.ok and any("already running on" in line for line in lines(again))
-    assert len([c for c in world.calls if "up" in c and "vllm" in c]) == 1
+    assert len([c for c in world.calls if "up" in c and "model" in c]) == 1
 
 
 def test_the_milestones_start_at_this_run(tmp_path: Path) -> None:
@@ -183,7 +187,7 @@ def test_the_vram_guard(tmp_path: Path) -> None:
     world, stack = booting(tmp_path / "2", vram=[9000])
     report = stack.start(skip={"openwebui", "litellm"})
     assert not report.ok and any("giving up: 9000 MiB" in line for line in lines(report))
-    assert not any("up" in c and "vllm" in c for c in world.calls)
+    assert not any("up" in c and "model" in c for c in world.calls)
 
 
 def test_start_needs_the_model_and_the_extension_in_their_volumes(tmp_path: Path) -> None:
@@ -206,7 +210,7 @@ def test_a_container_that_dies_shows_its_last_lines(tmp_path: Path) -> None:
     world, stack = booting(tmp_path, vllm_dies=True)
     report = stack.start(skip={"openwebui", "litellm"})
     text = "\n".join(lines(report))
-    assert not report.ok and "the container stopped. Its last log lines:" in text and "vllm log line" in text
+    assert not report.ok and "the container stopped. Its last log lines:" in text and "model log line" in text
 
 
 def test_a_failed_docker_call_while_booting_is_not_a_stopped_container(tmp_path: Path) -> None:
@@ -222,34 +226,62 @@ def test_start_refuses_a_second_vllm(tmp_path: Path) -> None:
     stack = make(tmp_path, world)   # something else answers on :8000
     report = stack.start(skip={"openwebui", "litellm"})
     assert not report.ok and any("something else answers" in line for line in lines(report))
-    assert not any("up" in c and "vllm" in c for c in world.calls)
+    assert not any("up" in c and "model" in c for c in world.calls)
 
 
 def test_start_names_an_older_container_on_the_port_and_starts_litellm_anyway(tmp_path: Path) -> None:
     # Once, after a reboot, Docker started the vLLM container from before modelhearth again. It held port 8000
     # (still loading, so nothing answered yet), vLLM's start failed and LiteLLM never came up.
     world, stack = booting(tmp_path, on_8000=["vllm"])
-    world.created.add("vllm")   # this stack's container, stopped
+    world.created.add("model")   # this stack's container, stopped
     report = stack.start(skip={"openwebui"})
     text = "\n".join(lines(report))
     assert not report.ok and "the container vllm, not this stack's, holds port 8000" in text, text
     assert "docker update --restart=no vllm, then docker stop vllm" in text
-    assert "litellm" in world.running and not any("up" in c and "vllm" in c for c in world.calls)
+    assert "litellm" in world.running and not any("up" in c and "model" in c for c in world.calls)
     assert text.index("Starting Postgres and LiteLLM") < text.index("the container vllm")   # LiteLLM first
     # Once it answers, status says it isn't this stack's
     world.vllm_up = True
     world.boot_after = None
-    vllm = {s.part.value: s for s in stack.status()}["vllm"]
+    vllm = {s.part.value: s for s in stack.status()}["model"]
     assert (vllm.state, vllm.detail) == ("running", "not this stack's container (modelhearth start says which)")
+
+
+def test_a_container_from_before_the_rename_goes_first(tmp_path: Path) -> None:
+    """The service was called vllm: its container would keep the GPU and the port."""
+    world, stack = booting(tmp_path)
+    world.created.add("vllm")
+    world.running.add("vllm")
+    report = stack.start(skip={"openwebui", "litellm"})
+    text = "\n".join(lines(report))
+    assert report.ok and "removed the container of the part's old name, vllm" in text, text
+    assert "vllm" not in world.created and "model" in world.running
+    removed = next(i for i, c in enumerate(world.calls) if c[:3] == ("docker", "rm", "--force"))
+    assert removed < next(i for i, c in enumerate(world.calls) if "up" in c)
+
+    world.created.add("vllm")
+    world.running.add("vllm")
+    assert stack.stop(skip={"openwebui", "litellm"}).ok and not world.running
+
+
+def test_the_key_file_is_also_read_where_it_was_before(tmp_path: Path) -> None:
+    stack = make(tmp_path, World())
+    assert stack._model_key() is None
+    (tmp_path / "vllm").mkdir()
+    (tmp_path / "vllm" / "api_key").write_text("old\n")
+    assert stack._model_key() == "old"
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model" / "api_key").write_text("new\n")
+    assert stack._model_key() == "new"
 
 
 def test_restart_status_and_test(tmp_path: Path) -> None:
     world, stack = booting(tmp_path)
     statuses = {s.part.value: s for s in stack.status()}
-    assert statuses["vllm"].state == "missing"
+    assert statuses["model"].state == "missing"
     assert stack.start(skip={"openwebui", "litellm"}).ok
-    vllm = {s.part.value: s for s in stack.status()}["vllm"]
-    assert (vllm.state, vllm.detail) == ("running", SERVED.folder)
+    vllm = {s.part.value: s for s in stack.status()}["model"]
+    assert (vllm.state, vllm.detail) == ("running", "local/qwen4-35b-a3b on vLLM")
 
     tested = stack.test(skip={"openwebui", "litellm"})
     text = "\n".join(lines(tested))
@@ -257,21 +289,21 @@ def test_restart_status_and_test(tmp_path: Path) -> None:
     assert "model list includes qwen4" in text and "chat completion (8 tokens)" in text
     assert f"running the pinned image {SETTINGS.vllm.image.digest}" in text
 
-    report = stack.restart("vllm")
+    report = stack.restart("model")
     assert report.ok, lines(report)
-    assert any(c[-2:] == ("stop", "vllm") for c in world.calls)
+    assert any(c[-2:] == ("stop", "model") for c in world.calls)
     assert any("--force-recreate" in c for c in world.calls)
 
     stack.stop(skip={"openwebui", "litellm"})
-    assert {s.part.value: s for s in stack.status()}["vllm"].state == "stopped"
+    assert {s.part.value: s for s in stack.status()}["model"].state == "stopped"
     failed = stack.test(skip={"openwebui", "litellm"})
     assert not failed.ok and any("not answering" in line for line in lines(failed))
 
 
 def test_logs(tmp_path: Path) -> None:
     world, stack = booting(tmp_path)
-    assert list(stack.logs("vllm", tail=5)) == ["vllm log line"]
-    assert any(c[-3:] == ("--tail", "5", "vllm") for c in world.calls)
+    assert list(stack.logs("model", tail=5)) == ["model log line"]
+    assert any(c[-3:] == ("--tail", "5", "model") for c in world.calls)
 
 
 def test_activity(tmp_path: Path) -> None:
@@ -281,7 +313,7 @@ def test_activity(tmp_path: Path) -> None:
                      prom(done=1, ptok=3200, computed=800, pre_t=1.0, gtok=440, dec_t=5.0, live_ptok=800,
                           live_gtok=440)]
     world.boot_log.append("2026-12-11T10:02:00Z INFO 1.2.3.4 - \"POST /v1/chat/completions HTTP/1.1\" 404")
-    out = [line.split("] ", 1)[1] for line in islice(stack.logs("vllm", activity=True), 7)]
+    out = [line.split("] ", 1)[1] for line in islice(stack.logs("model", activity=True), 7)]
     assert out[0].startswith("monitoring vLLM on http://localhost:8000")
     assert "request started  (running 1, waiting 0)" in out
     assert any(line.startswith("  prefilling at") for line in out)
@@ -299,14 +331,14 @@ def test_activity_shows_the_hit_rate_and_an_empty_bank() -> None:
 
 
 def test_milestones() -> None:
-    m = _vllm.Milestones()
+    m = _vllm.VllmMilestones()
     assert m.feed("(EngineCore pid=7) INFO 12-11 10:00:00 [x.py:1] expert cache layout enabled") == ["extension loaded"]
     assert m.feed("Capturing CUDA graphs (decode): 40%|####") == [] and m.phase == "capturing CUDA graphs 40%"
     assert m.feed("ERROR 12-11 10:00:00 [x.py:1] CUDA out of memory") == ["!! CUDA out of memory"]
     assert m.feed("Loading safetensors checkpoint shards: 3/7") == [] and m.phase == "loading weights 3/7"
     kv = "(EngineCore pid=7) INFO 12-11 10:00:00 [x.py:1] GPU KV cache size: 140,008 tokens"
     assert m.feed(kv) == ["GPU KV cache size: 140,008 tokens"] and m.phase == "warming up"
-    assert _vllm.split_log("a\rb\n\nc\n") == ["a", "b", "c"]
+    assert split_log("a\rb\n\nc\n") == ["a", "b", "c"]
 
 
 def test_bench(tmp_path: Path) -> None:
@@ -318,6 +350,7 @@ def test_bench(tmp_path: Path) -> None:
     assert "--- decode, run 2 (warm)" in text and "SUMMARY decode_single_avg=" in text
     assert "SUMMARY prefill_16k_avg=" in text and "engine.hit_rate=0.84" in text
     assert "NVIDIA GeForce RTX 5070 Ti" in text and "bank_active=56" in text
+    assert "decode_2stream=" in text and "decode_4stream=" in text and set(result.at_once_tok_s) == {2, 4}
     assert len(result.decode_tok_s) == 4 and result.prefill_tok_s and result.vram_mib == 400
     assert result.cache["bank_slots"] == 56
 

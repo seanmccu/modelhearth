@@ -80,7 +80,7 @@
       "matchPackageNames": ["docker.io/library/postgres"],
       "allowedVersions": "/^16$/",
       "prBodyNotes": [
-        "**Apply:** `uv run modelhearth start --skip vllm,openwebui` (recreates Postgres on the new digest), then `uv run modelhearth test`."
+        "**Apply:** `uv run modelhearth start --skip model,openwebui` (recreates Postgres on the new digest), then `uv run modelhearth test`."
       ]
     },
     {
@@ -90,8 +90,23 @@
       "dependencyDashboardApproval": true,
       "minimumReleaseAge": null,
       "prBodyNotes": [
-        "**Apply:** `uv run modelhearth setup` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume), then `uv run modelhearth restart vllm`, `uv run modelhearth test` and `uv run modelhearth bench`. Check Nick's guide for changed flags first."
+        "**Apply:** with a model on vLLM in use (`uv run modelhearth use local/qwen4-35b-a3b-vllm`), `uv run modelhearth setup` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume), then `uv run modelhearth restart model`, `uv run modelhearth test` and `uv run modelhearth bench`. Check Nick's guide for changed flags first."
       ]
+    },
+    {
+      "description": "What Basalt's image is built from. CUDA stays on 13, which Basalt's release is built for, on Ubuntu 24.04. Monthly, since uv has a release most weeks. Basalt itself is bumped by hand (README, Updates).",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["nvidia/cuda", "ghcr.io/astral-sh/uv"],
+      "schedule": ["* 0-3 1 * *"],
+      "prBodyNotes": [
+        "**Apply:** with a model on Basalt in use: `uv run modelhearth setup` (builds the new image), then `uv run modelhearth restart model` and `uv run modelhearth test`."
+      ]
+    },
+    {
+      "description": "CUDA's runtime image for Basalt: 13 only.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["nvidia/cuda"],
+      "allowedVersions": "/^13\\.\\d+\\.\\d+-runtime-ubuntu24\\.04$/"
     },
     {
       "description": "The Python package's tools and libraries (uv.lock). The 14-day minimum also holds in uv itself (exclude-newer).",

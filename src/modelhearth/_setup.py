@@ -4,25 +4,24 @@ it stops with a clear message where you have to act.
 
 On Windows: the NVIDIA driver, .wslconfig, the WSL distro, then the Linux steps in it. On Linux: the Linux steps
 (Docker Engine, the NVIDIA Container Toolkit, the images, the extension and the model). On a Mac, or without an
-NVIDIA GPU: Docker and the images LiteLLM and Open WebUI need, since vLLM can't run there. With no local model in
-the model list (a cloud-only stack): the same, on any computer.
+NVIDIA GPU: Docker and the images LiteLLM and Open WebUI need, since the local model can't run there. With no
+local model in the model list (a cloud-only stack): the same, on any computer.
 """
 
 from __future__ import annotations
 
 import ctypes
 import os
-import shutil
 import sys
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from importlib.resources import files
 from pathlib import Path
 
-from . import _compose, _litellm, _vllm
 from ._docker import Docker
+from ._engine import Place
+from ._engines import engine_for
 from ._errors import CommandFailed, NotRunning
+from ._project import payload
 from ._report import Report
 from ._runner import Runner
 from ._settings import Settings
@@ -38,10 +37,6 @@ if id -nG $(id -un) | tr ' ' '\\n' | grep -qx docker; then echo group=yes; else 
 if dpkg -s nvidia-container-toolkit >/dev/null 2>&1; then echo toolkit=yes; else echo toolkit=no; fi
 if command -v git >/dev/null; then echo git=yes; else echo git=no; fi
 """
-
-
-def payload(name: str) -> str:
-    return files("modelhearth").joinpath(f"payload/{name}").read_text(encoding="utf-8")
 
 
 def total_ram_gib() -> float | None:
@@ -61,24 +56,6 @@ def total_ram_gib() -> float | None:
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
     except (ValueError, OSError, AttributeError):
         return None
-
-
-def volume_state(docker: Docker, settings: Settings) -> tuple[str, bool]:
-    """The commit the extension's volume has checked out ("" for none, or without the expert cache), and whether
-    the model is in its volume."""
-    v = settings.vllm
-    ext = _vllm.expert_cache(settings)
-    model_volume, ext_volume = _compose.volume(_compose.MODEL_VOLUME), _compose.volume(_compose.EXT_VOLUME)
-    if docker.inspect("volume", model_volume) is None or (ext and docker.inspect("volume", ext_volume) is None):
-        return "", False
-    head = f"{_vllm.ext_head_script('/ext')}; " if ext else ""
-    local = settings.litellm.local_model
-    folder = local.vllm.folder if local and local.vllm else ""
-    script = f"{head}echo; test -s '/models/{folder}/config.json' && echo model-ok; true"
-    mounts = ["-v", f"{model_volume}:/models:ro"] + (["-v", f"{ext_volume}:/ext:ro"] if ext else [])
-    done = docker.run(["run", "--rm", *mounts, "--entrypoint", "sh", v.image.pinned, "-c", script], timeout=1800)
-    head, _, rest = done.stdout.partition("\n")
-    return head.strip(), "model-ok" in rest
 
 
 @dataclass(frozen=True)
@@ -134,42 +111,38 @@ class Setup:
                 return
         if not self._docker_answers(r):
             return
-        ext = _vllm.expert_cache(self._settings)
-        if gpu:
-            # The probe checks the pinned memory the expert cache needs; without it there's nothing to probe
-            if not (self._gpu_in_containers(r) and (not ext or self._probe(r))):
-                return
-        self._images(r, gpu)
-        if gpu and r.ok:
-            if ext:
-                self._extension(r)
-            if r.ok:
-                self._model(r, skip_model)
+        engine = engine_for(self._settings) if gpu else None
+        place = Place(self._docker, self._runner, self._data_dir, self._in_wsl)
+        if engine is not None and not engine.setup_image(place, r):
+            return
+        self._images(r)
+        if engine is not None and r.ok:
+            engine.setup_files(place, r, skip_model=skip_model)
         if r.ok:
             r.section("Done")
-            skip = "" if gpu or self._settings.litellm.local_model is None or self._docker.platform == "darwin" \
-                else " --skip vllm"
+            skip = "" if gpu or self._settings.local_model is None or self._docker.platform == "darwin" \
+                else " --skip model"
             r.good(f"next: modelhearth start{skip} (see README.md)")
 
     # This computer
 
     def _this_computer(self, r: Report) -> bool:
-        """The checks before anything is installed. Returns whether vLLM can run here (an NVIDIA GPU)."""
+        """The checks before anything is installed. Returns whether the local model can run here (an NVIDIA GPU)."""
         r.section("This computer")
-        if self._settings.litellm.local_model is None:
+        if self._settings.local_model is None:
             r.good(f"no local model in the model list ({self._settings.litellm.models_file}): no GPU needed, setting "
                    f"up LiteLLM and Open WebUI only")
             return False
         if self._docker.platform == "darwin":
-            r.warn("a Mac has no NVIDIA GPU, so it can't run the local model (vLLM): setting up LiteLLM and Open "
-                   "WebUI only, for cloud models (modelhearth start leaves vLLM out here)")
+            r.warn("a Mac has no NVIDIA GPU, so it can't run the local model: setting up LiteLLM and Open WebUI "
+                   "only, for cloud models (modelhearth start leaves the model out here)")
             return False
         found = self._windows_gpu() if self._windows else self._docker.gpu_query("name,driver_version,memory.total")
         if found is None:
             if self._windows:
                 r.bad("nvidia-smi not found: install the NVIDIA driver (with WSL support) first")
                 return False
-            r.warn("no NVIDIA GPU (nvidia-smi): vLLM can't run here, setting up LiteLLM and Open WebUI only")
+            r.warn("no NVIDIA GPU (nvidia-smi): the local model can't run here, setting up LiteLLM and Open WebUI only")
             return False
         r.good(f"{found[0]}, driver {found[1]}, {found[2]}")
         ram = self._ram()
@@ -304,61 +277,12 @@ class Setup:
         r.good(f"Docker Engine {where}, with compose")
         return True
 
-    # GPU, probe, images
+    # The gateway's images
 
-    def _gpu_in_containers(self, r: Report) -> bool:
-        image = self._settings.vllm.image.pinned
-        r.section("The GPU in containers (pulls the vLLM image, ~20 GB the first time)")
-        if self._docker.inspect("image", image) is None:
-            if self._docker.interactive(["pull", image]) != 0:
-                r.bad(f"couldn't pull {image}")
-                return False
-        done = self._docker.run(["run", "--rm", "--gpus", "all", "--entrypoint", "nvidia-smi", image, "-L"],
-                                check=False, timeout=600)
-        if not done.ok or "GPU" not in done.stdout:
-            r.bad(f"containers can't see the GPU: {(done.stderr or done.stdout).strip()[-300:]}")
-            return False
-        r.good(done.stdout.strip().splitlines()[0])
-        if self._in_wsl:
-            check = ("import vllm.envs as e; print('VLLM_WSL2_ENABLE_PIN_MEMORY' in e.environment_variables)")
-            optin = self._docker.run(["run", "--rm", "--entrypoint", "python3", image, "-c", check], check=False,
-                                     timeout=600)
-            if optin.stdout.strip() != "True":
-                r.bad("this vLLM image lacks VLLM_WSL2_ENABLE_PIN_MEMORY, which the extension needs on WSL2")
-                return False
-            r.good("the image has vLLM's WSL2 pinned-memory opt-in")
-        return True
-
-    def _probe(self, r: Report) -> bool:
-        """WSL2's go/no-go for the extension's pinned memory (payload/ec_probe.py), once per driver version."""
-        if not self._in_wsl:
-            return True
-        r.section("Pinned-memory probe (WSL2 go/no-go for the expert cache)")
-        found = self._docker.gpu_query("driver_version")
-        driver = found[0] if found else "unknown"
-        done_file = self._data_dir / "vllm" / "probe-go"
-        if done_file.is_file() and done_file.read_text(encoding="utf-8").strip() == driver:
-            r.good(f"GO with driver {driver} (an earlier run)")
-            return True
-        names = self._docker.run(["ps", "--format", "{{.Names}}"], check=False, timeout=60).stdout.split()
-        if any(n == "vllm" or n.startswith(f"{_compose.PROJECT}-vllm") for n in names):
-            r.good("skipped: vLLM is running (the probe's 20 GiB would go on top of its pinned experts)")
-            return True
-        done = self._docker.on_host(["python3", "-"], input=payload("ec_probe.py"), check=False, timeout=900)
-        last = [line for line in done.stdout.strip().splitlines() if line.strip()][-1:] or ["no output"]
-        if not done.ok:
-            r.bad(f"{last[0]} (the probe's whole output: python3 - < src/modelhearth/payload/ec_probe.py in "
-                  f"{self._docker.distro})")
-            return False
-        _litellm.write_private(done_file, driver + "\n")
-        r.good(last[0])
-        return True
-
-    def _images(self, r: Report, gpu: bool) -> None:
+    def _images(self, r: Report) -> None:
         r.section("Images (pinned by digest in the defaults)")
         s = self._settings
-        images = [s.litellm.image, s.litellm.postgres_image, s.openwebui.image] + ([s.vllm.image] if gpu else [])
-        for image in images:
+        for image in (s.litellm.image, s.litellm.postgres_image, s.openwebui.image):
             if self._docker.inspect("image", image.pinned) is not None:
                 r.good(f"{image.repo}:{image.tag} is here")
                 continue
@@ -368,82 +292,3 @@ class Setup:
             r.good(f"pulled {image.repo}:{image.tag}")
 
     # The extension and the model, into their volumes
-
-    def _extension(self, r: Report) -> None:
-        ext = self._settings.vllm.extension
-        r.section(f"vllm-expert-cache @ {ext.commit[:12]}")
-        head, _ = volume_state(self._docker, self._settings)
-        if head == ext.commit:
-            r.good(f"in the volume {_compose.volume(_compose.EXT_VOLUME)}")
-            return
-        clone = self._clone(r)
-        if clone is None:
-            return
-        mount, cleanup = clone
-        try:
-            volume = self._docker.create_volume(_compose.PROJECT, _compose.EXT_VOLUME)
-            copy = "find /to -mindepth 1 -delete && cp -a /from/. /to/"
-            self._docker.run(["run", "--rm", "-v", f"{mount}:/from:ro", "-v", f"{volume}:/to", "--entrypoint", "sh",
-                              self._settings.vllm.image.pinned, "-c", copy], timeout=600)
-        finally:
-            cleanup()
-        r.good(f"checked out and copied into the volume {volume} (a running vLLM keeps its code until modelhearth "
-               "restart vllm)")
-
-    def _clone(self, r: Report) -> tuple[str, Callable[[], None]] | None:
-        """A temporary clone of the extension at vllm.extension.commit where Docker runs: its path as Docker's bind
-        mounts see it, and what deletes it."""
-        ext = self._settings.vllm.extension
-        if self._docker.mode == "wsl":
-            script = (f"set -e\nd=$(mktemp -d)\ngit clone -q {ext.repo} $d\n"
-                      f"git -C $d -c advice.detachedHead=false checkout -q {ext.commit}\necho $d\n")
-            done = self._docker.on_host(["sh", "-s"], input=script, check=False, timeout=900)
-            where = done.stdout.strip().splitlines()[-1:] if done.ok else []
-            if not where or not where[0].startswith("/"):
-                r.bad(f"couldn't clone {ext.repo}: {(done.stderr or done.stdout).strip()[-300:]}")
-                return None
-            folder = where[0]
-
-            def remove() -> None:
-                self._docker.on_host(["rm", "-rf", folder], check=False)
-            return folder, remove
-        local = Path(tempfile.mkdtemp(prefix="modelhearth-ext-"))
-        try:
-            self._runner.run(["git", "clone", "-q", ext.repo, str(local)], timeout=900)
-            self._runner.run(["git", "-C", str(local), "-c", "advice.detachedHead=false", "checkout", "-q",
-                              ext.commit], timeout=300)
-        except (CommandFailed, OSError) as e:
-            shutil.rmtree(local, ignore_errors=True)
-            r.bad(f"couldn't clone {ext.repo}: {str(e)[-300:]}")
-            return None
-        return self._docker.host_path(local), lambda: shutil.rmtree(local, ignore_errors=True)
-
-    def _model(self, r: Report, skip_model: bool) -> None:
-        m = _vllm.served(self._settings)[1]
-        r.section(f"Model {m.repo} @ {m.revision[:12]} (~43 GB the first time)")
-        if skip_model:
-            r.good("skipped (--skip-model)")
-            return
-        done_file = self._data_dir / "vllm" / "model-revision"
-        _, have = volume_state(self._docker, self._settings)
-        if have and done_file.is_file() and done_file.read_text(encoding="utf-8").strip() == m.revision:
-            r.good(f"in the volume {_compose.volume(_compose.MODEL_VOLUME)}")
-            return
-        volume = self._docker.create_volume(_compose.PROJECT, _compose.MODEL_VOLUME)
-        image = self._settings.vllm.image.pinned
-        download = (f"from huggingface_hub import snapshot_download; snapshot_download('{m.repo}', "
-                    f"revision='{m.revision}', local_dir='/models/{m.folder}')")
-        # With the terminal attached, so its progress bars show
-        code = self._docker.interactive(["run", "--rm", "-e", "HF_HOME=/models/.hf", "-v", f"{volume}:/models",
-                                         "--entrypoint", "python3", image, "-c", download])
-        if code != 0:
-            r.bad(f"the download stopped (exit code {code}): run modelhearth setup again to go on where it stopped")
-            return
-        size = self._docker.run(["run", "--rm", "-v", f"{volume}:/models:ro", "--entrypoint", "sh", image, "-c",
-                                 f"find '/models/{m.folder}' -name '*.incomplete' | grep -q . && echo incomplete || "
-                                 f"du -sh '/models/{m.folder}' | cut -f1"], timeout=600).stdout.strip()
-        if size == "incomplete" or not size:
-            r.bad("the download is incomplete: run modelhearth setup again")
-            return
-        _litellm.write_private(done_file, m.revision + "\n")
-        r.good(f"{size} in the volume {volume}")

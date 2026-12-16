@@ -2,6 +2,9 @@
 # and OpenCode's entries (modelhearth opencode) from it. A models.toml beside your config.toml replaces this file;
 # apply a change with modelhearth restart litellm, then modelhearth sync-keys.
 #
+# There can be several local models. The card runs one at a time: the one [model] use names in config.toml, or the
+# first one here. LiteLLM offers that one and the cloud models.
+#
 # Each [[model]] has:
 #   name          <local|cloud>/<model name with version>: what clients ask for, and what litellm.keys.<name>.models name
 #   title         how clients like OpenCode show it
@@ -9,19 +12,28 @@
 #   openrouter    a cloud model's id on OpenRouter (the only cloud provider, README.md "Cloud models"); every
 #                 cloud model gets the privacy and provider filters automatically
 #   open_weights  true for an open-weight cloud model: only hosts running fp8 or better
-#   vllm = true   served by this stack's vLLM (at most one), with how it serves it:
+#   engine        a local model's: "vllm" or "basalt", the program that runs it, with how it runs it:
 #     repo, revision      the model on Hugging Face and its commit there, all 40 characters (it refuses short ones)
+#     image               the engine's image for this model only, as repo/name@sha256:<digest> (default: the one
+#                         config.toml pins for the engine)
+#     served_names        the engine's names for it: the first is the one LiteLLM asks for, the rest are aliases
+#                         (Basalt takes one)
+#     context             the engine's limit too (vLLM: --max-model-len, Basalt: --max-context)
+#     vision              true for image input; false (the default) runs it text only
+#     args                the engine's other flags this model and your card need
+#     and for vLLM only:
 #     folder              its folder in the models volume (default: the repo's name)
-#     served_names        vLLM's names for it: the first is the one LiteLLM asks for, the rest are aliases
-#     context             vLLM's --max-model-len too
 #     kv_cache_bytes      the KV pool behind the context (--kv-cache-memory; default: vLLM's own sizing)
 #     max_batched_tokens  the prefill chunk size (--max-num-batched-tokens; default: vLLM's)
-#     vision              true for image input; false (the default) runs it text only (--language-model-only)
-#     vllm_args           the other flags this model and your card need
 #     [model.expert_cache]  runs the vllm-expert-cache extension ([vllm.extension] in config.toml) with this tuning, for a
 #                         mixture-of-experts model it supports; leave it out to run without it
-#   Apply a change to these with modelhearth setup (a new repo, revision or folder downloads the model, a new
-#   expert cache its extension), then modelhearth restart vllm. A change to served_names or context also needs
+#     and for Basalt only, which runs its own model files (.basalt) of the models on its list (README, "Basalt"):
+#     file, sha256        the model file in the repo, and its sha256 (the file's page on Hugging Face shows it)
+#     kv                  the KV cache's format (--kv; default: fp16). A smaller one leaves more of the card for the model;
+#                         each model's page in Basalt's docs has its own: int8 and nvfp4 for Qwen, fp8 for Gemma 4
+#     max_running         requests at once (--max-running, default 1); the rest wait. They share the context's KV pool
+#   Apply a change to these with modelhearth setup (a new repo, revision, folder or file downloads the model, a new
+#   expert cache its extension), then modelhearth restart model. A change to served_names or context also needs
 #   modelhearth restart litellm (LiteLLM's config is made from them).
 #
 # No cloud models by default: add the ones you want in a models.toml beside your config.toml, for example
@@ -33,14 +45,37 @@
 #   context = 1000000
 #   output = 32000
 
-# The local model. Tuned for a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+ of RAM, following Nick
-# Pape's onboarding guide for that card ("the guide" below):
-# https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md
-# On another card, start from the guide's "How to: change the suggested config".
+# The default local model, on Basalt. These settings are for a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+
+# of RAM; on a larger card more of the model's experts fit in VRAM by themselves.
 [[model]]
 name = "local/qwen4-35b-a3b"
 title = "Qwen4 35B-A3B"
-vllm = true
+engine = "basalt"
+repo = "jesdga/Qwen4-35B-A3B-Basalt"
+revision = "fde27ca96fb02865c677d689a453ae23e826ddfb"
+file = "Qwen4-35B-A3B-NVFP4.basalt"
+sha256 = "09bc931b1a7b8e2544fcc2b9d8c567f72e778fd4b4cbad0d7c21f7a74e3d07c0"
+served_names = ["qwen4"]
+context = 131072
+output = 32768
+# The smallest KV format, so more experts stay on a 16 GB card, and the one this stack was measured with. Basalt
+# recommends int8 for this model: closer to full precision, for about 1.7 times the memory per token.
+kv = "nvfp4"
+# Up to four requests at once; more wait. They share one KV pool, which always holds one conversation of the whole
+# context.
+max_running = 4
+# Text only. vision = true reads images too: it takes room on the card only while it reads one.
+vision = false
+
+# The same model on vLLM: modelhearth use local/qwen4-35b-a3b-vllm switches to it. Slower here, but vLLM runs many more
+# models. Tuned for a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+ of RAM, following Nick Pape's
+# onboarding guide for that card ("the guide" below):
+# https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md
+# On another card, start from the guide's "How to: change the suggested config".
+[[model]]
+name = "local/qwen4-35b-a3b-vllm"
+title = "Qwen4 35B-A3B (vLLM)"
+engine = "vllm"
 repo = "local-inference-lab/Qwen4-35B-A3B-NVFP4"
 revision = "2dcbb0bfb2aa3144d979d588ed01c97732aa5bee"
 # qwen4-35b-a3b keeps old llama.cpp clients working
@@ -58,9 +93,9 @@ output = 32768
 max_batched_tokens = 2048
 # Text only, which frees ~850 MiB of vision weights to pay for the 2048-token chunks. For images: vision = true
 # and max_batched_tokens = 1024. Both are estimates until checked on a real 16 GB card: after a few requests the
-# bank must still show active slots (modelhearth logs vllm --activity warns if it's 0; then lower active by 8).
+# bank must still show active slots (modelhearth logs model --activity warns if it's 0; then lower active by 8).
 vision = false
-vllm_args = [
+args = [
   "--trust-remote-code",
   # Qwen4's thinking and tool calls
   "--reasoning-parser", "qwen4", "--enable-auto-tool-choice", "--tool-call-parser", "qwen4",

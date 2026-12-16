@@ -11,7 +11,7 @@ import json
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -110,8 +110,15 @@ class Docker:
             raise SettingsError(["WSL is only on Windows"])
         return self._runner.run(["wsl.exe", "-d", self.distro, "--exec", *args], check=check, timeout=timeout)
 
-    def interactive(self, args: Sequence[str]) -> int:
-        return self._runner.interactive(self.argv(args))
+    def interactive(self, args: Sequence[str], *, input: str | None = None) -> int:
+        """Runs docker with this terminal attached (input, when given, is its stdin). Returns the exit code."""
+        return self._runner.interactive(self.argv(args), input=input)
+
+    def build(self, tag: str, dockerfile: str, build_args: Mapping[str, str]) -> int:
+        """Builds an image from a Dockerfile's text, sent on stdin with no build context, with docker's progress on
+        this terminal. Returns the exit code."""
+        given = [part for name, value in build_args.items() for part in ("--build-arg", f"{name}={value}")]
+        return self._runner.interactive(self.argv(["build", "--tag", tag, *given, "-"]), input=dockerfile)
 
     def on_host(self, args: Sequence[str], *, input: str | None = None, check: bool = True,
                 timeout: float | None = 120) -> Completed:

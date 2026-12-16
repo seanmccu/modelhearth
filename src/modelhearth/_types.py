@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from ._settings import Part
 
-# off: not used (a cloud-only stack has no vLLM)
+# off: not used (a cloud-only stack has no local model)
 PartState = Literal["running", "starting", "stopped", "missing", "off"]
 
 
@@ -38,8 +38,9 @@ class PinResult:
 
 @dataclass(frozen=True)
 class BenchResult:
-    decode_tok_s: list[float] = field(default_factory=list)
+    decode_tok_s: list[float] = field(default_factory=list)          # one request at a time
+    at_once_tok_s: dict[int, float] = field(default_factory=dict)    # by requests at once: their total
     prefill_tok_s: float | None = None
-    cache: dict[str, Any] = field(default_factory=dict)  # the expert cache's counters
+    cache: dict[str, Any] = field(default_factory=dict)  # the engine's own counters
     vram_mib: int | None = None
     report_path: Path | None = None

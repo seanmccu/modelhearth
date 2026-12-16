@@ -52,9 +52,9 @@ def _skip(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=PROG,
-        description="A local AI stack: vLLM on an NVIDIA GPU, LiteLLM as the gateway to local and cloud models, "
-                    "and Open WebUI, in Docker, shared on your tailnet.",
-        epilog="Parts: vllm, litellm (with its Postgres), openwebui.")
+        description="A local AI stack: a local model on an NVIDIA GPU, LiteLLM as the gateway to local and cloud "
+                    "models, and Open WebUI, in Docker, shared on your tailnet.",
+        epilog="Parts: model (the local model), litellm (with its Postgres), openwebui.")
     p.add_argument("--config", type=Path, metavar="FILE",
                    help=f"your config.toml, read on top of the defaults (default: {CONFIG_ENV_VAR}, else "
                         f"~/.{APP_NAME}/config.toml when there is one)")
@@ -81,9 +81,12 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("part", choices=PARTS)
     c.add_argument("--follow", action="store_true", help="keep printing new lines")
     c.add_argument("--tail", type=int, default=200, help="lines from the end to start with (default: 200)")
-    c.add_argument("--activity", action="store_true", help="vllm: one line per request with its speed")
-    c = cmd("restart", "recreate one part, e.g. after changing LiteLLM's model list")
+    c.add_argument("--activity", action="store_true", help="model: one line per request with its speed")
+    c = cmd("restart", "recreate one part, e.g. after changing the model list")
     c.add_argument("part", choices=PARTS)
+    c = cmd("use", "switch to another local model in the model list (no name: list them)")
+    c.add_argument("name", nargs="?", metavar="MODEL", help="its name in the model list, like local/qwen4-35b-a3b; "
+                   "downloads it if needed, sets [model] use in your config.toml, restarts the local model and LiteLLM")
     c = cmd("key", "print a client's LiteLLM key (several names: one name=key line each)")
     c.add_argument("names", nargs="+", metavar="name", help="a client, as in [litellm.keys.<name>]")
     cmd("sync-keys", "make the missing client keys and apply each key's models (start does it too)")
@@ -102,7 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("images", nargs="*", metavar="IMAGE", help="vllm, litellm, postgres or openwebui "
                    "(default: all four)")
     c.add_argument("--dry-run", action="store_true", help="print the digests, don't write them")
-    c = cmd("bench", "benchmark the running vLLM")
+    c = cmd("bench", "benchmark the running local model: writing speed with one, two and four requests at once, and "
+            "prompt reading")
     c.add_argument("kind", nargs="?", choices=["all", "decode", "prefill"], default="all")
     c = cmd("config", "print the settings this tool reads, checked")
     c.add_argument("--json", action="store_true", help="as JSON")
@@ -172,14 +176,24 @@ def _print_config(settings: Settings, as_json: bool, out: TextIO) -> None:
     walk(data, "")
 
 
+def _print_local_models(settings: Settings, out: TextIO) -> None:
+    """Every local model in the model list, the one in use marked."""
+    local = [m for m in settings.litellm.models if not m.cloud]
+    if not local:
+        print(f"{settings.litellm.models_file} has no local model (cloud-only)", file=out)
+    for m in local:
+        print(f"{'*' if m == settings.local_model else ' '} {m.name:32} {m.title} on {m.engine}, context {m.context}",
+              file=out)
+
+
 def _opencode(settings: Settings, key: str | None, path: Path | None, out: TextIO) -> int:
-    models = settings.litellm.models
+    models = settings.offered
     if key is not None:
         client = settings.litellm.client(key)
         if client is None:
             names = " ".join(c.name for c in settings.litellm.clients)
             raise SettingsError([f"'{key}' is not a client key (litellm.keys has {names})"])
-        models = tuple(m for m in models if m.name in client.models)
+        models = tuple(m for m in models if m.name in settings.key_models(client))
     text = _models.opencode_config(models, f"http://localhost:{settings.litellm.port}/v1")
     if path is None:
         out.write(text)
@@ -223,7 +237,7 @@ def _defaults(args: argparse.Namespace) -> Path:
 def _setup_settings(args: argparse.Namespace, out: TextIO) -> tuple[Settings, bool]:
     """setup's question: the local model, or cloud models only with a starter config.toml and
     models.toml. Asked only on a first setup (no config.toml of the user's found) in a terminal; --models answers it
-    ahead. On a Mac, which can't run the local model (vLLM needs an NVIDIA GPU), cloud is the answer without asking.
+    ahead. On a Mac, which can't run the local model (it needs an NVIDIA GPU), cloud is the answer without asking.
     Returns the settings to set up with, and whether to ask for OpenRouter's key."""
     choice = args.models
     if choice != "cloud":
@@ -231,7 +245,7 @@ def _setup_settings(args: argparse.Namespace, out: TextIO) -> tuple[Settings, bo
         if choice == "local" or settings.config is not None or not _interactive():
             return settings, False
         if _on_a_mac():
-            print("A Mac can't run the local model (vLLM needs an NVIDIA GPU): setting up cloud models only "
+            print("A Mac can't run the local model (it needs an NVIDIA GPU): setting up cloud models only "
                   "(through OpenRouter)", file=out)
             choice = "cloud"
         else:
@@ -283,6 +297,9 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
     if args.command == "config":
         _print_config(settings, args.json, out)
         return 0
+    if args.command == "use" and args.name is None:
+        _print_local_models(settings, out)
+        return 0
     if args.command == "opencode":
         return _opencode(settings, args.key, args.out, out)
     if args.command in SAY_SETTINGS and not args.quiet and not getattr(args, "json", False):
@@ -328,6 +345,8 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
             for line in stack.logs(args.part, follow=args.follow, tail=args.tail, activity=args.activity):
                 print(line, file=out, flush=True)
             return 0
+        case "use":
+            report = stack.use(args.name, on_line=show)
         case "restart":
             report = stack.restart(args.part, on_line=show)
         case "key":
@@ -369,7 +388,8 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
 
 def safe_stream(stream: TextIO) -> TextIO:
     """The stream, set to print a character its encoding lacks as ? instead of failing. Output that goes to a file or
-    a pipe on Windows is cp1252, and what a tool passes on from a program's log (vLLM's, say) can have others."""
+    a pipe on Windows is cp1252, and what a tool passes on from a program's log (the model server's, say) can have
+    others."""
     if isinstance(stream, io.TextIOWrapper) and stream.errors == "strict":
         stream.reconfigure(errors="replace")
     return stream

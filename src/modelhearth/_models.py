@@ -13,8 +13,9 @@ and every cloud model gets the same OpenRouter provider filters, so nobody has t
 Each model's context and output limits go into LiteLLM's model info, where a key's holder can read them
 (GET /v1/model/info lists the key's models); the agent platform takes its models from there.
 
-The local model's entry also says how vLLM serves it: where it comes from, its names, its memory
-settings, its own flags and the expert cache's tuning, so one entry describes the model.
+A local model's entry also says which engine runs it and how: where it comes from, its names, its memory settings, its
+own flags and the expert cache's tuning, so one entry describes the model. There can be several; the stack runs one,
+the one [model] use names in config.toml.
 """
 
 from __future__ import annotations
@@ -34,14 +35,28 @@ DEFAULT_MODELS = Path(__file__).resolve().parent / "defaults" / MODELS_NAME
 # ci/check_repo.py, which checks the two are the same.
 CHINA_PROVIDERS = ("baidu", "alibaba", "deepseek", "z-ai", "streamlake", "stepfun", "siliconflow", "moonshotai",
                    "minimax", "tencent", "xiaomi", "novita", "nex-agi")
+# What clients can always ask for, whichever local model runs. The gateway adds it; a model list can't define it.
+DEFAULT_LOCAL = "local/default"
+# In a client key's models: the local model in use, by its own name
+ANY_LOCAL = "local/*"
 FP8_OR_BETTER = ("fp8", "fp16", "bf16", "fp32")
 _NAME = re.compile(r"(local|cloud)/[a-z0-9][a-z0-9._-]*")
 _OPENROUTER_ID = re.compile(r"[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._:-]*")
 _HF_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 _SERVED_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-_VLLM_ONLY = ("repo", "revision", "folder", "served_names", "kv_cache_bytes", "max_batched_tokens", "vision",
-              "vllm_args", "expert_cache")
-_KEYS = {"name", "title", "context", "output", "vllm", "openrouter", "open_weights", *_VLLM_ONLY}
+_PACK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.basalt")
+_IMAGE = re.compile(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}")
+# What runs a local model, by its name in the model list, with the keys its entry may have besides every local model's
+ENGINES: dict[str, tuple[str, ...]] = {
+    "vllm": ("folder", "kv_cache_bytes", "max_batched_tokens", "expert_cache"),
+    "basalt": ("file", "sha256", "kv", "max_running"),
+}
+_LOCAL_KEYS = ("engine", "image", "repo", "revision", "served_names", "vision", "args")
+_CLOUD_KEYS = ("openrouter", "open_weights")
+_KEYS = {"name", "title", "context", "output", *_LOCAL_KEYS, *_CLOUD_KEYS,
+         *(key for keys in ENGINES.values() for key in keys)}
+# Keys an older model list has: what to write now
+_OLD_KEYS = {"vllm": 'engine = "vllm" replaces vllm = true', "vllm_args": "vllm_args is called args now"}
 _EXPERT_CACHE_KEYS = {"active", "slots", "host_rows"}
 
 
@@ -56,7 +71,7 @@ class ExpertCache:
 
 @dataclass(frozen=True)
 class VllmModel:
-    """How this stack's vLLM serves the local model: the rest of its entry in the model list."""
+    """How vLLM serves a local model: the rest of its entry in the model list."""
 
     repo: str                         # on Hugging Face
     revision: str                     # its commit there, all 40 characters
@@ -65,8 +80,23 @@ class VllmModel:
     kv_cache_bytes: int | None = None     # the KV pool; None: vLLM's default
     max_batched_tokens: int | None = None  # the prefill chunk size; None: vLLM's default
     vision: bool = False              # image input; False runs it text only (--language-model-only)
-    args: tuple[str, ...] = ()        # its own vLLM flags (vllm_args)
+    args: tuple[str, ...] = ()        # its own vLLM flags
     expert_cache: ExpertCache | None = None   # runs the vllm-expert-cache extension with this tuning
+
+
+@dataclass(frozen=True)
+class BasaltModel:
+    """How Basalt serves a local model: the rest of its entry in the model list."""
+
+    repo: str                         # on Hugging Face
+    revision: str                     # its commit there, all 40 characters
+    file: str                         # the model file (.basalt pack) in the repo
+    sha256: str                       # that file's
+    served_name: str                  # Basalt's name for it (--alias): it has one
+    kv: str = ""                      # the KV cache's format, like int8; "": Basalt's default
+    max_running: int = 1              # requests at once; the rest wait
+    vision: bool = False              # image input
+    args: tuple[str, ...] = ()        # its own Basalt flags
 
 
 @dataclass(frozen=True)
@@ -75,15 +105,29 @@ class GatewayModel:
 
     name: str
     title: str                       # how clients like OpenCode show it
-    context: int                     # tokens in, at most (the local model: vLLM's --max-model-len)
+    context: int                     # tokens in, at most (a local model: what its engine is given)
     output: int                      # tokens out, at most
-    vllm: VllmModel | None = None    # served by this stack's vLLM, like this
+    vllm: VllmModel | None = None    # a local model vLLM runs, like this
+    basalt: BasaltModel | None = None   # a local model Basalt runs, like this
+    image: str = ""                  # a local model's own engine image, by digest; "": the engine's pinned one
     openrouter: str = ""             # a cloud model's id on OpenRouter, like deepseek/deepseek-v4.1-flash
     open_weights: bool = False       # an open-weight cloud model: only fp8-or-better hosts
 
     @property
     def cloud(self) -> bool:
         return bool(self.openrouter)
+
+    @property
+    def engine(self) -> str:
+        """What runs a local model, by its name in the model list; "" for a cloud model."""
+        return "vllm" if self.vllm else "basalt" if self.basalt else ""
+
+    @property
+    def served_name(self) -> str:
+        """A local model's name in its engine, which LiteLLM asks for; "" for a cloud model."""
+        if self.basalt:
+            return self.basalt.served_name
+        return self.vllm.served_names[0] if self.vllm else ""
 
 
 def _number(entry: Mapping[str, Any], key: str, where: str, problem: Callable[[str], None]) -> int:
@@ -128,8 +172,19 @@ def _expert_cache(value: Any, where: str, problem: Callable[[str], None]) -> Exp
     return ExpertCache(value["active"], value["slots"], host_rows)
 
 
-def _vllm_model(entry: Mapping[str, Any], where: str, problem: Callable[[str], None]) -> VllmModel:
-    """The local model's vLLM settings, checked; each problem goes to problem()."""
+@dataclass(frozen=True)
+class _Local:
+    """What every local model's entry has, whatever runs it."""
+
+    repo: str
+    revision: str
+    served_names: tuple[str, ...]
+    vision: bool
+    args: tuple[str, ...]
+
+
+def _local(entry: Mapping[str, Any], where: str, problem: Callable[[str], None]) -> _Local:
+    """The settings every engine takes, checked; each problem goes to problem()."""
     repo = entry.get("repo")
     if not isinstance(repo, str) or not _HF_REPO.fullmatch(repo):
         problem(f"{where}: repo must be the model's Hugging Face repo, like local-inference-lab/Qwen4-35B-A3B-NVFP4")
@@ -139,28 +194,64 @@ def _vllm_model(entry: Mapping[str, Any], where: str, problem: Callable[[str], N
         problem(f"{where}: revision must be the model's commit on Hugging Face, all 40 characters (it refuses "
                 "short ones)")
         revision = ""
-    folder = entry.get("folder", repo.rpartition("/")[2])
-    if not isinstance(folder, str) or not _SERVED_NAME.fullmatch(folder):
-        problem(f"{where}: folder must be a folder name (letters, digits, '.', '_' and '-')")
-        folder = ""
     names = entry.get("served_names")
     if not isinstance(names, list) or not names or not all(isinstance(n, str) and _SERVED_NAME.fullmatch(n)
                                                          for n in names):
-        problem(f"{where}: served_names must list vLLM's names for the model, like [\"qwen4\"] (the first is the "
+        problem(f"{where}: served_names must list the engine's names for the model, like [\"qwen4\"] (the first is the "
                 "one LiteLLM asks for)")
         names = []
     vision = entry.get("vision", False)
     if not isinstance(vision, bool):
         problem(f"{where}: vision is true or false")
         vision = False
-    args = entry.get("vllm_args", [])
+    args = entry.get("args", [])
     if not isinstance(args, list) or not all(isinstance(a, str) and a for a in args):
-        problem(f"{where}: vllm_args must list the model's vLLM flags as strings, like [\"--reasoning-parser\", "
+        problem(f"{where}: args must list the engine's flags for the model as strings, like [\"--reasoning-parser\", "
                 f"\"qwen4\"] ({DEFAULT_MODELS} has the default model's)")
         args = []
-    return VllmModel(repo, revision, folder, tuple(names), _positive(entry, "kv_cache_bytes", where, problem),
-                     _positive(entry, "max_batched_tokens", where, problem), vision, tuple(args),
+    return _Local(repo, revision, tuple(names), vision, tuple(args))
+
+
+def _vllm_model(entry: Mapping[str, Any], where: str, problem: Callable[[str], None]) -> VllmModel:
+    """A local model's vLLM settings, checked."""
+    local = _local(entry, where, problem)
+    folder = entry.get("folder", local.repo.rpartition("/")[2])
+    if not isinstance(folder, str) or not _SERVED_NAME.fullmatch(folder):
+        problem(f"{where}: folder must be a folder name (letters, digits, '.', '_' and '-')")
+        folder = ""
+    return VllmModel(local.repo, local.revision, folder, local.served_names,
+                     _positive(entry, "kv_cache_bytes", where, problem),
+                     _positive(entry, "max_batched_tokens", where, problem), local.vision, local.args,
                      _expert_cache(entry.get("expert_cache"), where, problem))
+
+
+def _basalt_model(entry: Mapping[str, Any], where: str, problem: Callable[[str], None]) -> BasaltModel:
+    """A local model's Basalt settings, checked."""
+    local = _local(entry, where, problem)
+    file = entry.get("file")
+    if not isinstance(file, str) or not _PACK.fullmatch(file):
+        problem(f"{where}: file must be the .basalt model file in the repo, like Qwen4-35B-A3B-NVFP4.basalt "
+                "(Basalt runs no other kind)")
+        file = ""
+    sha256 = entry.get("sha256")
+    if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        problem(f"{where}: sha256 must be the file's sha256, 64 hex digits (its page on Hugging Face shows it)")
+        sha256 = ""
+    if len(local.served_names) > 1:
+        problem(f"{where}: served_names must be one name, because Basalt has one for a model")
+    kv = entry.get("kv", "")
+    if not isinstance(kv, str) or (kv and not re.fullmatch(r"[a-z0-9_]+", kv)):
+        problem(f"{where}: kv must be a KV cache format, like int8")
+        kv = ""
+    max_running = _positive(entry, "max_running", where, problem) or 1
+    if max_running > 64:
+        problem(f"{where}: max_running is at most 64")
+    return BasaltModel(local.repo, local.revision, file, sha256, (local.served_names or ("",))[0], kv, max_running,
+                       local.vision, local.args)
+
+
+def _engines() -> str:
+    return " or ".join(f'engine = "{name}"' for name in ENGINES)
 
 
 def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayModel, ...]:
@@ -184,20 +275,37 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
     for i, entry in enumerate(entries, 1):
         name = entry.get("name")
         where = f"{path.name}, model {i}" + (f" ({name})" if isinstance(name, str) else "")
-        if set(entry) - _KEYS:
-            problem(f"{where}: unknown {', '.join(sorted(set(entry) - _KEYS))} (known: {', '.join(sorted(_KEYS))})")
+        for key in sorted(set(entry) & set(_OLD_KEYS)):
+            problem(f"{where}: {_OLD_KEYS[key]}")
+        others = sorted(set(entry) - _KEYS - set(_OLD_KEYS))
+        if others:
+            problem(f"{where}: unknown {', '.join(others)} (known: {', '.join(sorted(_KEYS))})")
         if not isinstance(name, str) or not _NAME.fullmatch(name):
             problem(f"{where}: name must be <local|cloud>/<model name with version>, like cloud/glm-5.3")
             continue
-        served = entry.get("vllm", False) is True
-        openrouter = entry.get("openrouter", "")
-        if served == bool(openrouter):
-            problem(f"{where}: set either vllm = true (served by this stack's vLLM) or openrouter = \"<its id>\"")
+        if name == DEFAULT_LOCAL:
+            problem(f"{where}: {DEFAULT_LOCAL} is the gateway's name for the local model in use; give this one a name "
+                    "of its own")
             continue
-        if served and not name.startswith("local/"):
-            problem(f"{where}: a model vLLM serves is named local/...")
-        if not served and any(k in entry for k in _VLLM_ONLY):
-            problem(f"{where}: only the model vLLM serves has {', '.join(k for k in _VLLM_ONLY if k in entry)}")
+        engine, openrouter = entry.get("engine"), entry.get("openrouter", "")
+        if set(entry) & set(_OLD_KEYS):
+            continue   # its problem is above
+        if (engine is None) != bool(openrouter):
+            problem(f"{where}: set either {_engines()} (a local model) or openrouter = \"<its id>\"")
+            continue
+        if engine is not None and (not isinstance(engine, str) or engine not in ENGINES):
+            problem(f"{where}: engine must be {_engines()}, not {engine!r}")
+            continue
+        if engine and not name.startswith("local/"):
+            problem(f"{where}: a model with an engine is named local/...")
+        others = sorted({k for keys in ENGINES.values() for k in keys} - set(ENGINES.get(engine or "", ())))
+        wrong = [k for k in (others if engine else [*_LOCAL_KEYS, *others]) if k in entry]
+        if wrong:
+            problem(f"{where}: {f'a model on {engine}' if engine else 'a cloud model'} has no {', '.join(wrong)}")
+        image = entry.get("image", "")
+        if "image" in entry and (not isinstance(image, str) or not _IMAGE.fullmatch(image)):
+            problem(f"{where}: image must be the engine's image with its digest, like repo/name@sha256:<64 hex digits>")
+            image = ""
         if openrouter and (not name.startswith("cloud/") or not isinstance(openrouter, str)
                            or not _OPENROUTER_ID.fullmatch(openrouter)):
             problem(f"{where}: a cloud model is named cloud/... and its openrouter is an id like "
@@ -205,14 +313,21 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
         title = entry.get("title", name)
         models.append(GatewayModel(name, str(title), _number(entry, "context", where, problem),
                                    _number(entry, "output", where, problem),
-                                   vllm=_vllm_model(entry, where, problem) if served else None,
+                                   vllm=_vllm_model(entry, where, problem) if engine == "vllm" else None,
+                                   basalt=_basalt_model(entry, where, problem) if engine == "basalt" else None,
+                                   image=image,
                                    openrouter=openrouter if isinstance(openrouter, str) else "",
                                    open_weights=entry.get("open_weights", False) is True))
     names = [m.name for m in models]
     for name in sorted({n for n in names if names.count(n) > 1}):
         problem(f"{path.name} defines {name} twice")
-    if sum(m.vllm is not None for m in models) > 1:
-        problem(f"{path.name}: only one model can be served by vLLM")
+    folders: dict[str, tuple[str, str, str]] = {}
+    for m in models:
+        if m.vllm is not None and m.vllm.folder:
+            first, *model = folders.setdefault(m.vllm.folder, (m.name, m.vllm.repo, m.vllm.revision))
+            if model != [m.vllm.repo, m.vllm.revision]:
+                problem(f"{path.name}: {first} and {m.name} are different models in the same folder, {m.vllm.folder}: "
+                        "give one another folder")
     return tuple(models)
 
 
@@ -227,12 +342,13 @@ def provider_filters(model: GatewayModel) -> dict[str, Any]:
 
 def litellm_entry(model: GatewayModel) -> dict[str, Any]:
     limits = {"max_input_tokens": model.context, "max_output_tokens": model.output}
-    if model.vllm:
+    if not model.cloud:
         return {"model_name": model.name,
-                "litellm_params": {"model": f"hosted_vllm/{model.vllm.served_names[0]}",
-                                   "api_base": "os.environ/VLLM_API_BASE",
-                                   # "none" unless vLLM has a key (modelhearth passes it through)
-                                   "api_key": "os.environ/VLLM_API_KEY", "timeout": 600},
+                # LiteLLM's name for any server with vLLM's OpenAI-style API
+                "litellm_params": {"model": f"hosted_vllm/{model.served_name}",
+                                   "api_base": "os.environ/MODEL_API_BASE",
+                                   # "none" unless the model server has a key (modelhearth passes it through)
+                                   "api_key": "os.environ/MODEL_API_KEY", "timeout": 600},
                 "model_info": limits}
     return {"model_name": model.name,
             "litellm_params": {"model": f"openrouter/{model.openrouter}", "api_key": "os.environ/OPENROUTER_API_KEY",
@@ -246,7 +362,7 @@ def litellm_config(models: tuple[GatewayModel, ...]) -> str:
     config = {
         "model_list": [litellm_entry(m) for m in models],
         "litellm_settings": {
-            # vLLM is a single local server: retrying it before failing only adds delay
+            # The local model is one server: retrying it before failing only adds delay
             "num_retries": 0,
             "request_timeout": 600,
         },
@@ -258,7 +374,7 @@ def litellm_config(models: tuple[GatewayModel, ...]) -> str:
 def opencode_config(models: tuple[GatewayModel, ...], base_url: str) -> str:
     """OpenCode's config for the gateway: a provider with these models (opencode.json; the key comes from
     LITELLM_API_KEY, never from the file)."""
-    entries = {m.name: {"name": f"{m.title} ({'local' if m.vllm else 'cloud'}, via LiteLLM)",
+    entries = {m.name: {"name": f"{m.title} ({'cloud' if m.cloud else 'local'}, via LiteLLM)",
                         "limit": {"context": m.context, "output": m.output}} for m in models}
     config: dict[str, Any] = {
         "$schema": "https://opencode.ai/config.json",

@@ -12,8 +12,8 @@ Paths below are from this folder, the top of the repo; docs and messages name fi
 - Any change to the local setup that a fresh PC would need must land in the repo in the same change: what a computer
   needs (WSL, `.wslconfig`, Docker, the NVIDIA toolkit, the volumes) in `modelhearth setup` (`src/modelhearth/_setup.py`,
   and `src/modelhearth/payload/host-setup.sh` for what runs as root), container and process flags in the package
-  (`src/modelhearth/_compose.py`, `src/modelhearth/_vllm.py`, `src/modelhearth/_openwebui.py`), the local model's own vLLM
-  flags in its `vllm_args` in `src/modelhearth/defaults/models.toml`, settings in `src/modelhearth/defaults/config.toml`.
+  (`src/modelhearth/_compose.py`, `src/modelhearth/_vllm.py`, `src/modelhearth/_openwebui.py`), a local model's engine and
+  its own flags in its entry in `src/modelhearth/defaults/models.toml`, settings in `src/modelhearth/defaults/config.toml`.
   A manual fix on the machine that isn't captured here is lost on the next PC.
 - `setup` and `start` are idempotent: safe to re-run after a failure, with checks before installs. Keep them that
   way.
@@ -62,7 +62,8 @@ Then search the README and the commands' `--help` for the old name or value befo
 
 - No PowerShell: a new part of the stack goes in `modelhearth` (`src/modelhearth/`), run by its `start`, `stop`, `status`
   and `test`, and what a computer needs for it in `setup`. `ci/check_repo.py` fails on a `*.ps1` file.
-- `*.sh`, `*.py`, `*.js`, `*.mjs`, `*.env`, `*.yaml`, `*.yml`, `*.toml`, `*.lock`: LF (see `.gitattributes`).
+- `*.sh`, `*.py`, `*.js`, `*.mjs`, `*.env`, `*.yaml`, `*.yml`, `*.toml`, `*.lock`, `*.Dockerfile`: LF (see
+  `.gitattributes`).
   Markdown: `text` (git stores LF, a Windows checkout has CRLF); keep a file's line endings as they are.
 - The Python package (`src/modelhearth/`): Python 3.12+, typed (mypy strict), standard library unless a dependency is
   agreed. The commands are the public interface: a change to a command, a switch or `--json` output is called out in
@@ -76,7 +77,7 @@ Then search the README and the commands' `--help` for the old name or value befo
 
 ## Other things worth knowing
 
-- On Windows, `localhost:8000` is vLLM (WSL forwards it), so nothing else may use port 8000 there.
+- On Windows, `localhost:8000` is the local model (WSL forwards it), so nothing else may use port 8000 there.
 - `SubprocessRunner` passes input as bytes: in text mode Windows turns each `\n` into `\r\n`, which breaks a
   script sent to bash in WSL or a container.
 - The package keeps what it makes in its home folder, `~/.modelhearth`, not under `%LOCALAPPDATA%`: some apps that run

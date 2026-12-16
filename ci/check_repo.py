@@ -31,6 +31,9 @@ MODELS_CODE = "src/modelhearth/_models.py"
 DOCS = ("README.md", "AGENTS.md")
 # Settings that must be exact pins, and what each looks like
 EXACT = {
+    "basalt.version": r"\d+\.\d+\.\d+",
+    "basalt.release_sha256": r"[0-9a-f]{64}",
+    "basalt.python.version": r"\d+\.\d+\.\d+",
     "vllm.extension.commit": r"[0-9a-f]{40}",
     "cosign.checksums_sha256": r"[0-9a-f]{64}",
     "cosign.version": r"\d+\.\d+\.\d+",
@@ -93,11 +96,17 @@ def pin_problems(cfg: dict[str, object], models: list[dict[str, object]]) -> lis
         value = cfg.get(key, "")
         if not isinstance(value, str) or not re.fullmatch(pattern, value):
             problems.append(f"{CONFIG_FILE}: {key} should be an exact pin matching {pattern}, got '{value}'")
-    # The local model's commit on Hugging Face; it refuses short ones
+    # A local model's commit on Hugging Face; it refuses short ones
     for model in models:
-        if model.get("vllm") and not re.fullmatch(r"[0-9a-f]{40}", str(model.get("revision", ""))):
+        if model.get("engine") and not re.fullmatch(r"[0-9a-f]{40}", str(model.get("revision", ""))):
             problems.append(f"{MODELS_FILE}: {model.get('name')}'s revision should be a full commit hash, got "
                             f"'{model.get('revision', '')}'")
+        if model.get("engine") == "basalt" and not re.fullmatch(r"[0-9a-f]{64}", str(model.get("sha256", ""))):
+            problems.append(f"{MODELS_FILE}: {model.get('name')}'s sha256 should be its file's, 64 hex digits, got "
+                            f"'{model.get('sha256', '')}'")
+        if "image" in model and not re.search(r"@sha256:[0-9a-f]{64}$", str(model["image"])):
+            problems.append(f"{MODELS_FILE}: {model.get('name')}'s image is not pinned by digest (repo@sha256:...): "
+                            f"{model['image']}")
     return problems
 
 
@@ -192,6 +201,8 @@ def model_name_problems(cfg: dict[str, object], models: list[dict[str, object]])
     for n in sorted(known):
         if not MODEL_NAME.match(n):
             problems.append(f"{MODELS_FILE}: model name {n!r} isn't <local|cloud>/<name>")
+    if any(m.get("engine") for m in models):
+        known |= {"local/default", "local/*"}   # the local model in use: a fixed name, and its own
     for key, value in cfg.items():
         if MODEL_SETTING.fullmatch(key):
             for n in value if isinstance(value, list) else str(value).split():

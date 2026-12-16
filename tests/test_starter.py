@@ -21,7 +21,7 @@ def test_the_starter_is_a_cloud_only_stack(tmp_path: Path) -> None:
     assert [p.name for p in written] == ["config.toml", "models.toml"]
     settings = load_settings(config)
     lite = settings.litellm
-    assert lite.local_model is None
+    assert settings.local_model is None
     assert [m.name for m in lite.models] == ["cloud/deepseek-v4.1-flash", "cloud/glm-5.3"]
     for client in lite.clients:
         assert client.models and set(client.models) <= {m.name for m in lite.models}, client.name
@@ -71,7 +71,7 @@ def test_setup_asks_in_a_terminal_and_writes_the_starter(home: Path, tmp_path: P
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     out = io.StringIO()
     settings, ask_key = cli._setup_settings(_args(None), out)
-    assert ask_key and settings.config == home / "config.toml" and settings.litellm.local_model is None
+    assert ask_key and settings.config == home / "config.toml" and settings.local_model is None
     assert settings.litellm.models_file == home / "models.toml"
     assert "--config" not in out.getvalue()   # the home folder's is found without being named
 
@@ -95,7 +95,7 @@ def test_setup_on_a_mac_takes_cloud_without_asking(home: Path, monkeypatch: pyte
     monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked"))
     out = io.StringIO()
     settings, ask_key = cli._setup_settings(_args(None), out)
-    assert ask_key and settings.config == home / "config.toml" and settings.litellm.local_model is None
+    assert ask_key and settings.config == home / "config.toml" and settings.local_model is None
     assert "A Mac can't run the local model" in out.getvalue()
 
 
@@ -111,7 +111,7 @@ def test_setup_asks_nothing_with_a_config_or_without_a_terminal(home: Path, tmp_
     settings, ask_key = cli._setup_settings(_args(None, mine), io.StringIO())
     assert (settings.config, ask_key) == (mine, False)
     settings, ask_key = cli._setup_settings(_args("local"), io.StringIO())
-    assert (settings.config, ask_key, settings.litellm.local_model is not None) == (None, False, True)
+    assert (settings.config, ask_key, settings.local_model is not None) == (None, False, True)
     assert not (home / "config.toml").exists()
 
 
@@ -121,7 +121,7 @@ def test_setup_models_cloud_writes_a_new_config(home: Path, tmp_path: Path, monk
     out = io.StringIO()
     new = tmp_path / "new" / "config.toml"
     settings, ask_key = cli._setup_settings(_args("cloud", new), out)
-    assert not ask_key and settings.config == new and settings.litellm.local_model is None
+    assert not ask_key and settings.config == new and settings.local_model is None
     assert f"give --config {new} to every modelhearth command, or set MODELHEARTH_CONFIG" in out.getvalue()
     settings, _ = cli._setup_settings(_args("cloud", new), out)
     assert "and its model list are already there; kept them" in out.getvalue()

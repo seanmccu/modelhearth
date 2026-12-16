@@ -25,7 +25,7 @@ def text(report: object) -> str:
 def started(tmp_path: Path, world: World | None = None) -> tuple[World, object]:
     world = world or World()
     stack = make(tmp_path, world)
-    report = stack.start(skip={"vllm"})
+    report = stack.start(skip={"model"})
     assert report.ok, text(report)
     return world, stack
 
@@ -48,8 +48,8 @@ def test_the_compose_service() -> None:
 
 
 def test_without_a_litellm_key_it_talks_to_vllm() -> None:
-    env = _openwebui.environment(SETTINGS, secret_key="s", litellm_key=None, vllm_key=None)
-    assert env["OPENAI_API_BASE_URL"] == "http://vllm:8000/v1" and env["OPENAI_API_KEY"] == "none"
+    env = _openwebui.environment(SETTINGS, secret_key="s", litellm_key=None, model_key=None)
+    assert env["OPENAI_API_BASE_URL"] == "http://model:8000/v1" and env["OPENAI_API_KEY"] == "none"
 
 
 def test_model_defaults() -> None:
@@ -64,7 +64,7 @@ def test_model_defaults() -> None:
 
 def test_start_makes_the_secret_key_and_waits_until_it_answers(tmp_path: Path) -> None:
     world, stack = started(tmp_path)
-    report_text = text(stack.start(skip={"vllm", "litellm"}))
+    report_text = text(stack.start(skip={"model", "litellm"}))
     assert "already running on http://localhost:3000" in report_text
     secret = (tmp_path / "openwebui" / "secret_key").read_text().strip()
     assert len(secret) > 30
@@ -79,14 +79,14 @@ def test_start_makes_the_secret_key_and_waits_until_it_answers(tmp_path: Path) -
 def test_start_shows_the_logs_of_a_container_that_stops(tmp_path: Path) -> None:
     world = World()
     world.owui_dies = True
-    report = make(tmp_path, world).start(skip={"vllm"})
+    report = make(tmp_path, world).start(skip={"model"})
     assert not report.ok and "Open WebUI's container stopped" in text(report) and "openwebui log line" in text(report)
 
 
 def test_start_refuses_a_second_open_webui(tmp_path: Path) -> None:
     world = World()
     world.owui_other = True
-    report = make(tmp_path, world).start(skip={"vllm"})
+    report = make(tmp_path, world).start(skip={"model"})
     assert not report.ok and "something else answers on http://localhost:3000" in text(report)
     assert not any("up" in c and "openwebui" in c for c in world.calls)
 
@@ -99,9 +99,9 @@ def test_status_and_stop(tmp_path: Path) -> None:
     other = {s.part.value: s for s in stack.status()}["openwebui"]
     assert other.state == "running" and "not this stack's container" in other.detail
     world.owui_other = False
-    assert stack.start(skip={"vllm"}).ok
+    assert stack.start(skip={"model"}).ok
     assert {s.part.value: s for s in stack.status()}["openwebui"].state == "running"
-    assert stack.stop(skip={"vllm", "litellm"}).ok
+    assert stack.stop(skip={"model", "litellm"}).ok
     assert any(c[-2:] == ("stop", "openwebui") for c in world.calls)
     assert {s.part.value: s for s in stack.status()}["openwebui"].state == "stopped"
     assert "litellm" in world.running   # only what was asked
@@ -112,7 +112,7 @@ def test_status_and_stop(tmp_path: Path) -> None:
 
 def test_test_checks_health_image_network_and_connections(tmp_path: Path) -> None:
     world, stack = started(tmp_path)
-    report = stack.test(skip={"vllm", "litellm"})
+    report = stack.test(skip={"model", "litellm"})
     t = text(report)
     assert report.ok, t
     assert "Open WebUI health" in t and f"running the pinned image {SETTINGS.openwebui.image.digest}" in t
@@ -124,7 +124,7 @@ def test_test_fails_on_a_connection_the_container_cant_reach(tmp_path: Path) -> 
     world, stack = started(tmp_path)
     world.owui_urls = ["http://localhost:4000/v1"]
     world.owui_reaches_litellm = False
-    t = text(stack.test(skip={"vllm", "litellm"}))
+    t = text(stack.test(skip={"model", "litellm"}))
     assert "FAIL can't reach LiteLLM at http://litellm:4000" in t
     assert "its connection http://localhost:4000/v1 points at localhost" in t
 
@@ -202,7 +202,7 @@ def test_the_connection_fix(tmp_path: Path, schema: str) -> None:
         assert db.execute("select value from config where key = 'openai.api_keys'").fetchone()[0] == '["sk-1"]'
     else:
         stored = json.loads(db.execute("select data from config").fetchone()[0])["openai"]["api_base_urls"]
-    assert stored == ["http://litellm:4000/v1", "http://vllm:8000/v1", "https://openrouter.ai/api/v1"]
+    assert stored == ["http://litellm:4000/v1", "http://model:8000/v1", "https://openrouter.ai/api/v1"]
     db.close()
 
 

@@ -20,7 +20,7 @@ SERVED = _vllm.served(SETTINGS)[1]   # how vLLM serves the local model
 PINNED = SETTINGS.litellm.image.pinned
 VLLM_PINNED = SETTINGS.vllm.image.pinned
 OWUI_PINNED = SETTINGS.openwebui.image.pinned
-SERVICES = ("db", "litellm", "vllm", "openwebui")
+SERVICES = ("db", "litellm", "model", "openwebui", "vllm")   # vllm: the model service's old name
 BOOT_LOG = [
     "2026-12-11T10:00:00.1Z (EngineCore pid=1) INFO 12-11 10:00:00 [core.py:1] expert cache layout enabled",
     "2026-12-11T10:00:01.12Z INFO 12-11 10:00:01 [model.py:2] Starting to load model /models/x",
@@ -40,6 +40,7 @@ class World:
         self.created: set[str] = set()       # compose services with a container
         self.volumes: set[str] = set()
         self.image_digests = [PINNED, VLLM_PINNED, OWUI_PINNED]
+        self.image_tags: list[str] = []     # of an image built here
         self.ready = True
         self.keys: dict[str, list[str]] = {}  # key -> models LiteLLM has for it
         self.made = 0
@@ -63,6 +64,7 @@ class World:
         self.owui_reaches_litellm = True
         self.python: list[tuple[tuple[str, ...], str]] = []   # docker run ... python3 - and the script it got
         self.started_at = "0001-01-01T00:00:00Z"   # what docker inspect says (Docker's zero time: never started)
+        self.labels: dict[str, str] = {}    # the model container's, from the compose file it was made from
         self.log_since: list[str] = []      # docker logs --since, as asked
         self.on_8000: list[str] = []        # containers outside the project that publish port 8000
 
@@ -71,7 +73,7 @@ class World:
     def vllm_answers(self) -> bool:
         if self.boot_after is None:
             return self.vllm_up
-        return "vllm" in self.running and self.log_reads >= self.boot_after
+        return "model" in self.running and self.log_reads >= self.boot_after
 
     # The runner
 
@@ -92,7 +94,7 @@ class World:
         assert args[0] == "docker", args
         return self._docker(args[1:], args)
 
-    def interactive(self, args: Sequence[str]) -> int:
+    def interactive(self, args: Sequence[str], *, input: str | None = None) -> int:
         self.calls.append(tuple(args))
         return 0
 
@@ -143,9 +145,11 @@ class World:
                 self.inspect_failures -= 1
                 return self._done(args, code=1)
             return self._done(args, json.dumps([{"Image": f"sha256:{service}", "State": {
-                "Running": service in self.running, "StartedAt": self.started_at}}]))
+                "Running": service in self.running, "StartedAt": self.started_at},
+                "Config": {"Labels": self.labels if service == "model" else {}}}]))
         if d[:2] == ("image", "inspect"):
-            return self._done(args, json.dumps([{"RepoDigests": self.image_digests}]))
+            return self._done(args, json.dumps([{"RepoDigests": self.image_digests,
+                                                "RepoTags": self.image_tags}]))
         if d[:2] == ("volume", "inspect"):
             return self._done(args, json.dumps([{"Name": d[2]}])) if d[2] in self.volumes else self._done(args, code=1)
         if d[:2] == ("volume", "create"):
@@ -153,13 +157,17 @@ class World:
             return self._done(args, d[-1])
         if d[:3] == ("ps", "--filter", "publish=8000"):
             return self._done(args, "".join(f"{n}\n" for n in self.on_8000)
-                              + ("modelhearth-vllm-1\n" if "vllm" in self.running else ""))
+                              + ("modelhearth-model-1\n" if "model" in self.running else ""))
         if d[0] == "ps":
             return self._done(args, "litellm\nlitellm-db\n")
         if d[0] == "logs":
             return self._logs(d, args)
         if d[0] == "exec" and "pg_dump" in d:
             return self._done(args, "CREATE TABLE x;\n-- PostgreSQL database dump complete\n")
+        if d[0] == "run" and "--gpus" in d:
+            return self._done(args, "GPU 0: NVIDIA GeForce RTX 5070 Ti (UUID: GPU-x)\n")
+        if d[0] == "run" and "du -sh" in d[-1]:
+            return self._done(args, "43G\n")
         if d[0] == "run" and "model-ok" in d[-1]:   # the volumes' check (without the extension's HEAD when it's off)
             head = self.ext_head if "cat /ext/.git/HEAD" in d[-1] else ""
             return self._done(args, f"{head}\n" + ("model-ok\n" if self.model_in_volume else ""))
@@ -176,6 +184,10 @@ class World:
                 return self._done(args, code=1, err="container is not running")
             reached = "200" if self.owui_reaches_litellm else "URLError: Name or service not known"
             return self._done(args, json.dumps({"litellm": reached, "urls": self.owui_urls}) + "\n")
+        if d[:2] == ("rm", "--force"):
+            self.running.discard(d[2].removeprefix("id-"))
+            self.created.discard(d[2].removeprefix("id-"))
+            return self._done(args, d[2])
         if d[0] in ("exec", "start", "run"):
             return self._done(args)
         raise AssertionError(f"unexpected docker call {d}")
@@ -190,8 +202,9 @@ class World:
                 self.volumes.add("modelhearth_openwebui")
             if sub[0] == "up":
                 self.running |= set(services)
-                if "vllm" in services:
+                if "model" in services:
                     self.log_reads = 0
+                    self.labels = json.loads(self.inputs[-1])["services"]["model"]["labels"]
         elif sub[0] == "stop":
             self.running -= set(sub[1:])
         elif sub[0] == "ps":
@@ -204,11 +217,11 @@ class World:
 
     def _logs(self, d: tuple[str, ...], args: tuple[str, ...]) -> Completed:
         """docker logs --timestamps --since T CONTAINER: the boot log, a line more on each read."""
-        assert d[-1] == "id-vllm", d
+        assert d[-1] == "id-model", d
         self.log_since.append(d[d.index("--since") + 1])
         self.log_reads += 1
         if self.vllm_dies and self.log_reads >= 2:
-            self.running.discard("vllm")
+            self.running.discard("model")
         return self._done(args, "\n".join(self.boot_log[:self.log_reads + 1]) + "\n")
 
     # HTTP

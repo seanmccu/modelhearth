@@ -20,13 +20,15 @@ def _load() -> ModuleType:
 
 
 check = _load()
-LOCAL = {"name": "local/m", "vllm": {"max_model_len": 8192}, "revision": "b" * 40}
+LOCAL = {"name": "local/m", "engine": "vllm", "revision": "b" * 40}
 
 
 def _pins(**changes: object) -> dict[str, object]:
     cfg: dict[str, object] = {"vllm.image": f"vllm/vllm-openai@{DIGEST}", "vllm.extension.commit": "c" * 40,
                               "cosign.checksums_sha256": "d" * 64, "cosign.version": "2.4.1",
-                              "litellm.version": "1.108.15", "openwebui.image_tag": "v0.14.0"}
+                              "litellm.version": "1.108.15", "openwebui.image_tag": "v0.14.0",
+                              "basalt.version": "0.7.3", "basalt.release_sha256": "e" * 64,
+                              "basalt.python.version": "3.12.16"}
     cfg.update(changes)
     return cfg
 
@@ -42,8 +44,18 @@ def test_an_image_without_a_digest_or_a_loose_version_fails() -> None:
     assert any("litellm.version should be an exact pin" in p for p in found)
 
 
+def test_basalts_release_needs_its_version_and_checksum() -> None:
+    found = check.pin_problems(_pins(**{"basalt.version": "latest", "basalt.release_sha256": "",
+                                        "basalt.base.image": "nvidia/cuda:13-runtime"}), [LOCAL])
+    assert len(found) == 3
+    assert "basalt.base.image is not pinned by digest" in found[0]
+    assert "basalt.version should be an exact pin" in found[1] and "basalt.release_sha256" in found[2]
+
+
 def test_a_short_model_revision_fails() -> None:
     assert check.pin_problems(_pins(), [{**LOCAL, "revision": "abc123"}])
+    assert check.pin_problems(_pins(), [{**LOCAL, "image": f"vllm/vllm-openai@{DIGEST}"}]) == []
+    assert check.pin_problems(_pins(), [{**LOCAL, "image": "vllm/vllm-openai:latest"}])
 
 
 def test_a_renovate_comment_moved_off_its_line_fails() -> None:
@@ -86,6 +98,8 @@ def test_model_names_and_the_keys_models() -> None:
     assert any("'Cloud/X' isn't <local|cloud>/<name>" in p for p in found)
     assert any("names 'cloud/missing'" in p for p in found)
     assert len(found) == 2
+    default: dict[str, object] = {"litellm.keys.webui.models": ["local/default", "local/*"]}
+    assert check.model_name_problems(default, [LOCAL]) == [] and check.model_name_problems(default, [])
 
 
 def test_the_package_takes_only_old_versions(tmp_path: Path) -> None:

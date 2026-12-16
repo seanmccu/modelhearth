@@ -49,7 +49,7 @@ class FakeRunner:
                 return reply
         return Completed(tuple(args), 0, "", "")
 
-    def interactive(self, args: Sequence[str]) -> int:
+    def interactive(self, args: Sequence[str], *, input: str | None = None) -> int:
         self.calls.append(tuple(args))
         return 0
 

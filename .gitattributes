@@ -1,5 +1,6 @@
 # Line endings git checks files out with: LF for what runs on Linux or is read by tools, Markdown as the system's.
 *.sh   text eol=lf
+*.Dockerfile text eol=lf
 *.py   text eol=lf
 *.js   text eol=lf
 *.mjs  text eol=lf

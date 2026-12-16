@@ -3,7 +3,7 @@
 [[model]]
 name = "local/qwen4-35b-a3b"
 title = "Qwen4 35B-A3B"
-vllm = true
+engine = "vllm"
 repo = "local-inference-lab/Qwen4-35B-A3B-NVFP4"
 revision = "2dcbb0bfb2aa3144d979d588ed01c97732aa5bee"
 # qwen4-35b-a3b keeps old llama.cpp clients working
@@ -21,9 +21,9 @@ output = 32768
 max_batched_tokens = 2048
 # Text only, which frees ~850 MiB of vision weights to pay for the 2048-token chunks. For images: vision = true
 # and max_batched_tokens = 1024. Both are estimates until checked on a real 16 GB card: after a few requests the
-# bank must still show active slots (modelhearth logs vllm --activity warns if it's 0; then lower active by 8).
+# bank must still show active slots (modelhearth logs model --activity warns if it's 0; then lower active by 8).
 vision = false
-vllm_args = [
+args = [
   "--trust-remote-code",
   # Qwen4's thinking and tool calls
   "--reasoning-parser", "qwen4", "--enable-auto-tool-choice", "--tool-call-parser", "qwen4",

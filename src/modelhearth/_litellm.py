@@ -15,13 +15,14 @@ import os
 import re
 import secrets
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ._errors import ModelhearthError, NotRunning
 from ._http import Http
+from ._models import DEFAULT_LOCAL
 from ._report import Report
 from ._settings import ClientKey, Settings
 
@@ -143,8 +144,8 @@ class LiteLLMAdmin:
             raise ModelhearthError(f"LiteLLM {path}: HTTP {answer.status}: {answer.text[:300]}")
         return answer.json()
 
-    def generate(self, client: ClientKey) -> str:
-        data = self._post("/key/generate", {"key_alias": client.name, "models": list(client.models),
+    def generate(self, client: ClientKey, models: Iterable[str]) -> str:
+        data = self._post("/key/generate", {"key_alias": client.name, "models": list(models),
                                             "max_budget": client.budget, "budget_duration": "30d"})
         return str(data["key"]) if isinstance(data, dict) and data.get("key") else ""
 
@@ -156,14 +157,15 @@ def ensure_keys(settings: Settings, store: SecretStore, admin: LiteLLMAdmin, rep
     """One key per client with a 30-day budget, made once. Each key's models are applied on every run, so
     litellm.keys.<name>.models stays the source of truth; budgets apply only when a key is made."""
     for client in settings.litellm.clients:
-        models = ", ".join(client.models)
+        allowed = settings.key_models(client)
+        models = ", ".join(allowed)
         key = store.key(client.name)
         try:
             if key:
-                admin.update_models(key, client.models)
+                admin.update_models(key, allowed)
                 report.good(f"key for {client.name} exists (models: {models})")
                 continue
-            store.store_key(client.name, admin.generate(client))
+            store.store_key(client.name, admin.generate(client, allowed))
             report.good(f"made the key for {client.name} (${client.budget:g} / 30 days, models: {models})")
         except ModelhearthError as e:
             report.bad(f"key for {client.name}: {e}")
@@ -210,10 +212,48 @@ def _short(data: Any) -> str:
     return str(data)[:200]
 
 
+def local_check(settings: Settings, http: Http, url: str, keys: Mapping[str, str], model_up: bool,
+                report: Report) -> None:
+    """A chat and a tool call through to the local model, with the first client key that may use it (keys: each
+    client's)."""
+    served = settings.local_model
+    local = None if served is None else next(
+        ((c, name) for c in settings.litellm.clients if c.name in keys for name in (DEFAULT_LOCAL, served.name)
+         if name in settings.key_models(c)), None)
+    if served is None:
+        report.say("no local model in the model list (cloud-only), so no chat through to one")
+    elif not model_up:
+        report.warn(f"the local model isn't answering on :{settings.model.port}, so no chat through to it")
+    elif local is None:
+        report.warn("no client key may call a local model, so no chat through to it")
+    else:
+        client, model = local
+        status, data = _chat(http, url, keys[client.name], {
+            "model": model, "max_tokens": 200, "messages": [{"role": "user", "content": CHAT_PROMPT}]})
+        reply = _reply_text(data) if status == 200 else ""
+        if reply:
+            report.good(f'chat through LiteLLM to {model}: "{reply}"')
+        else:
+            report.bad(f"chat through LiteLLM to {model} failed: HTTP {status} {_short(data)}")
+        # Native function calling (Open WebUI's web search): tools must reach the engine and come back as tool_calls
+        status, data = _chat(http, url, keys[client.name], {
+            "model": model, "max_tokens": 1500, "tool_choice": "auto",
+            "messages": [{"role": "user", "content": "Search the web for the latest vLLM release."}],
+            "tools": [{"type": "function", "function": {
+                "name": "search_web", "description": "Search the web",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}},
+                               "required": ["query"]}}}]})
+        try:
+            call = data["choices"][0]["message"]["tool_calls"][0]["function"]
+            report.good(f"tool call through LiteLLM to {model}: {call['name']} {str(call['arguments'])[:60]}")
+        except (KeyError, IndexError, TypeError):
+            report.bad(f"no tool call came back: HTTP {status} {_short(data)}")
+
+
 def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, secrets_: Secrets,
-               vllm_up: bool, report: Report) -> None:
-    """Auth, each key's models, chat and a tool call through to vLLM, each cloud model, and a refusal per client
-    for a model it may not call."""
+               model_up: bool, report: Report) -> None:
+    """Auth, each key's models, chat and a tool call through to the local model, each cloud model, and a refusal per
+    client for a model it may not call."""
     keys: dict[str, str] = {}
     try:
         no_key = http.request("GET", f"{url}/v1/models", timeout=30).status
@@ -235,45 +275,14 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
             have = sorted(answer.json()["info"]["models"])
         except (ValueError, KeyError, TypeError):
             have = []
-        want = sorted(client.models)
+        want = sorted(settings.key_models(client))
         if have == want:
             report.good(f"key {client.name} allows exactly: {', '.join(have)}")
         else:
             report.bad(f"key {client.name} allows: {', '.join(have) or 'unknown'} "
                        f"(litellm.keys.{client.name}.models: {', '.join(want)})")
 
-    served = settings.litellm.local_model
-    local = None if served is None else next(
-        ((c, served.name) for c in settings.litellm.clients if c.name in keys and served.name in c.models), None)
-    if served is None:
-        report.say("no local model in the model list (cloud-only), so no chat through to vLLM")
-    elif not vllm_up:
-        report.warn(f"vLLM isn't answering on :{settings.vllm.port}, so no chat through to it")
-    elif local is None:
-        report.warn("no client key may call a local model, so no chat through to vLLM")
-    else:
-        client, model = local
-        status, data = _chat(http, url, keys[client.name], {
-            "model": model, "max_tokens": 200, "messages": [{"role": "user", "content": CHAT_PROMPT}]})
-        reply = _reply_text(data) if status == 200 else ""
-        if reply:
-            report.good(f'chat through LiteLLM to vLLM: "{reply}"')
-        else:
-            report.bad(f"chat through LiteLLM to vLLM failed: HTTP {status} {_short(data)}")
-        # Native function calling (Open WebUI's web search): tools must reach vLLM and come back as tool_calls
-        status, data = _chat(http, url, keys[client.name], {
-            "model": model, "max_tokens": 1500, "tool_choice": "auto",
-            "messages": [{"role": "user", "content": "Search the web for the latest vLLM release."}],
-            "tools": [{"type": "function", "function": {
-                "name": "search_web", "description": "Search the web",
-                "parameters": {"type": "object", "properties": {"query": {"type": "string"}},
-                               "required": ["query"]}}}]})
-        try:
-            call = data["choices"][0]["message"]["tool_calls"][0]["function"]
-            report.good(f"tool call through LiteLLM to vLLM: {call['name']} {str(call['arguments'])[:60]}")
-        except (KeyError, IndexError, TypeError):
-            report.bad(f"no tool call came back: HTTP {status} {_short(data)}")
-
+    local_check(settings, http, url, keys, model_up, report)
     if not secrets_.has_cloud_key:
         report.warn("no OPENROUTER_API_KEY in litellm.env yet, so no cloud check")
         return
