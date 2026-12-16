@@ -42,7 +42,8 @@ Update them when a change makes them wrong or incomplete, in the same change. Ch
 - `docs/configuration.md` and the comments in the defaults, for a setting
 - `docs/setup.md` and `docs/troubleshooting.md`, when `setup` or `start` does something else or can stop on something new
 - `docs/models.md`, `docs/gateway.md` and `docs/apps.md`, for the models, the keys and the cloud models, and the apps
-- `docs/design.md`, when the change affects what can reach what, what is pinned, or where something is kept
+- `docs/design.md`, when the change affects what can reach what, what is pinned, where something is kept, or a decision
+  that page gives the reason for
 - `docs/project-structure.md` for new or moved files, `docs/testing.md` for CI and the tests, `docs/releasing.md` for pins
   and releases, and `CONTRIBUTING.md` for what a contributor does
 - `CHANGELOG.md`: a line under Unreleased for a change a user would notice, with what to run to apply it
