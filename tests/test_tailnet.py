@@ -99,6 +99,24 @@ def test_a_share_that_stays_up_is_a_failure() -> None:
     assert texts(r) == ["still shared: http://pc.tail1.ts.net:4000/v1 (Tailscale said: access denied)"]
 
 
+# What Tailscale 1.106.6 says on Linux to a user who may not change shares
+DENIED = """sending serve config: Access denied: serve config denied
+
+Use 'sudo tailscale serve --bg --http=4000 --set-path=/v1/ http://127.0.0.1:4000/v1/'.
+To not require root, use 'sudo tailscale set --operator=$USER' once.
+"""
+
+
+def test_linux_lets_only_root_share_until_told_otherwise() -> None:
+    allow = r"Allow it once with: sudo tailscale set --operator=\$USER"
+    with pytest.raises(ModelhearthError, match=allow) as e:
+        _tailnet.share(Tailscale(refuses=DENIED), SETTINGS, Report())
+    assert "sudo tailscale serve" not in str(e.value)
+    r = Report()
+    _tailnet.unshare(Tailscale(serve=SHARED, refuses=DENIED), SETTINGS, r)
+    assert not r.ok and "sudo tailscale set --operator=$USER" in texts(r)[0]
+
+
 def test_a_share_tailscale_does_not_list_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_tailnet, "shares", lambda runner, settings: [])
     r = Report()
@@ -131,6 +149,16 @@ def test_tailscale_that_is_not_on(state: str, why: str) -> None:
     with pytest.raises(NoTailscale, match="tailscale up") as e:
         _tailnet.share(runner, SETTINGS, Report())
     assert e.value.why == why and not any("--bg" in c for c in runner.calls)
+
+
+@pytest.mark.parametrize(("platform", "command"), [("linux", "(or run: sudo tailscale up)"),
+                                                   ("win32", "(or run: tailscale up)")])
+def test_signing_in_needs_root_on_linux(platform: str, command: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    for state in ("NeedsLogin", "Stopped"):
+        with pytest.raises(NoTailscale) as e:
+            _tailnet.share(Tailscale(state=state), SETTINGS, Report())
+        assert command in str(e.value)
 
 
 def test_tailscale_whose_service_does_not_answer() -> None:

@@ -2,6 +2,8 @@
 
 Run a local AI model on your own graphics card, use cloud models next to it, and give every app its own key.
 
+**It supports Windows 11 and Ubuntu.** A Mac runs cloud models only, for now.
+
 modelhearth sets up and runs three things on one computer:
 
 - **A local model** on an NVIDIA card. The default is Qwen4 35B-A3B, a mixture-of-experts model that runs on a 16 GB card
@@ -24,13 +26,15 @@ It is not a chat app. You connect the apps you already use: [docs/apps.md](docs/
 
 | | A local model and cloud models | Cloud models only |
 |---|---|---|
-| Computer | x86-64, Windows 11 or Linux (Debian or Ubuntu) | Windows 11, Linux, or a Mac |
+| Computer | x86-64, with Windows 11 or Ubuntu | Windows 11, Ubuntu, or a Mac |
 | Graphics card | NVIDIA RTX 50 series with 16 GB or more, driver 580 or newer | none |
 | RAM | 48 GB or more | no special need |
 | Free disk space | about 60 GB, on an SSD | about 5 GB |
 
 - **On Windows** it runs in WSL 2. When you don't have that yet, run `wsl --install -d Ubuntu`, restart, and create your
   Linux user when it asks.
+- **On Linux,** Ubuntu 24.04 and 26.04 are supported. What was tested:
+  [docs/setup.md](docs/setup.md#linux-distributions).
 - **On a Mac,** install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first. A Mac has no NVIDIA card,
   so it runs cloud models only ([#15](https://github.com/seanmccu/modelhearth/issues/15)).
 - **For cloud models** you need an [OpenRouter](https://openrouter.ai) account with some credit, and an API key from it.
@@ -48,15 +52,20 @@ winget install --id=astral-sh.uv -e
 winget install --id=Git.Git -e
 ```
 
-Open a new terminal, then:
+On Ubuntu:
+
+```sh
+sudo apt update && sudo apt install -y curl git
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+On a Mac, [install uv](https://docs.astral.sh/uv/getting-started/installation/). Open a new terminal, then on every
+system:
 
 ```powershell
 uv tool install git+https://github.com/seanmccu/modelhearth
 uv tool update-shell
 ```
-
-On Linux and a Mac the last two commands are the same, after
-[installing uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 Open a new terminal again, so it finds `modelhearth`, and set it up:
 
@@ -67,7 +76,8 @@ modelhearth setup
 It looks at your graphics card and asks whether you want the local model or cloud models only. It says how large each
 download is and asks before it starts (about 36 GB for the default local model). On Windows and Linux it asks for your
 Linux password to install Docker. When it stops, it says what to do. Then run it again: it only does what's still
-missing. At the end it offers to start everything, and to install Open WebUI if you want a chat page in your browser.
+missing. On Linux it stops once after it installed Docker: log out and back in, then run it again. At the end it offers
+to start everything, and to install Open WebUI if you want a chat page in your browser.
 
 ## First chat
 

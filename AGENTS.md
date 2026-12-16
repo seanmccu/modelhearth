@@ -2,8 +2,8 @@
 
 This repo sets up and runs a local AI stack on one computer: a local model on an NVIDIA card (on Basalt, or on vLLM), a
 LiteLLM gateway that gives each app its own key and adds cloud models through OpenRouter, and an optional Tailscale share.
-It runs on Windows (in WSL 2) and Linux, and for cloud models only on a Mac. Its whole point is that a fresh computer can
-be rebuilt from it. These rules apply to any agent changing this repo.
+It runs on Windows (in WSL 2) and Ubuntu, and for cloud models only on a Mac. Its whole point is that a fresh
+computer can be rebuilt from it. These rules apply to any agent changing this repo.
 
 Paths below are from this folder, the top of the repo; docs and messages name files the same way:
 `src/modelhearth/_setup.py`.

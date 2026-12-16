@@ -175,8 +175,9 @@ class Setup:
         ram = self._ram()
         if ram is not None:
             if ram < MIN_RAM_GIB - 1:
-                r.warn(f"{ram:.0f} GB RAM: the expert cache pins ~17 GiB, and Windows caps pinned memory near half "
-                       f"of RAM ({MIN_RAM_GIB} GB recommended)")
+                r.warn(f"{ram:.0f} GB RAM: the expert cache pins ~17 GiB" + (
+                    ", and Windows caps pinned memory near half of RAM" if self._windows else "")
+                    + f" ({MIN_RAM_GIB} GB recommended)")
             else:
                 r.good(f"{ram:.0f} GB RAM")
         if self._which("tailscale") or (self._windows and _TAILSCALE_WINDOWS.exists()):
