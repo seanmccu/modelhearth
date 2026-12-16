@@ -12,7 +12,12 @@ export DEBIAN_FRONTEND=noninteractive
 
 step='starting'
 tmp=$(mktemp -d)
-trap 'code=$?; rm -rf "$tmp"; [ "$code" = 0 ] || echo "stopped while $step (exit code $code)"' EXIT
+finish() {
+  code=$?
+  rm -rf "$tmp"
+  [ "$code" = 0 ] || echo "stopped while $step (exit code $code)"
+}
+trap finish EXIT
 
 has() { command -v "$1" >/dev/null 2>&1; }
 
