@@ -1,13 +1,14 @@
 # Local models
 
-One local model runs at a time. The default is Qwen4 35B-A3B on Basalt.
+One local model runs at a time. The default is Qwen4 35B-A3B on Basalt, the only one in the default list. To switch, add
+another one to your list first: [another model](#another-model-or-another-card).
 
 ## Download, switch, delete
 
 ```powershell
 modelhearth model list
-modelhearth model download local/qwen4-35b-a3b-vllm
-modelhearth model use local/qwen4-35b-a3b-vllm
+modelhearth model download local/gemma-4-26b-a4b
+modelhearth model use local/gemma-4-26b-a4b
 modelhearth model remove local/qwen4-35b-a3b
 ```
 
@@ -60,8 +61,30 @@ max_running = 4
 - `revision` is the model's commit on Hugging Face, and `sha256` is the file's, which its page there shows. They make sure
   you get the same model every time.
 - **How much a model needs from your card** is on its page in Basalt's list. Some need more than 16 GB.
-- **For an older card,** write an entry with `engine = "vllm"` and a model that fits on it. The default vLLM entry is made
-  for a 16 GB RTX 50 card: leave out its `[model.expert_cache]` and the `args` that only fit that model.
+- **For an older card, or a model that Basalt doesn't run,** write an entry for vLLM.
+
+### A model on vLLM
+
+The default list has no model on vLLM, so you choose one that fits on your card and write its entry. Start from this,
+with your own values:
+
+```toml
+[[model]]
+name = "local/my-model"
+title = "My model"
+engine = "vllm"
+repo = "organization/model"
+revision = "the 40 characters of its commit on Hugging Face"
+served_names = ["my-model"]
+context = 32768
+output = 8192
+args = ["--gpu-memory-utilization", "0.9"]
+```
+
+Agents need tool calls, which vLLM turns on for each model with flags in `args`: `"--enable-auto-tool-choice"`, and
+`"--tool-call-parser"` with the parser for that model
+([vLLM's list](https://docs.vllm.ai/en/latest/features/tool_calling/)). `modelhearth model use` checks a chat and a tool
+call after it starts the model.
 
 The [default list](../src/modelhearth/defaults/models.toml) describes every field.
 
@@ -73,17 +96,19 @@ a change to `context`, `output` or `served_names`.
 | Field | Effect |
 |---|---|
 | `context` | the longest conversation, in tokens. A longer one takes room on the card from the model, which makes it slower |
-| `vision` | `true` lets the model read images. On Basalt it takes room only while it reads one. On vLLM it takes about 850 MB all the time: lower `max_batched_tokens` to 1024 with it |
+| `vision` | `true` lets the model read images. On Basalt it takes room only while it reads one. On vLLM it takes room all the time |
 | `max_running` | Basalt: how many requests run at once. They share the room for one full conversation |
 | `kv` | Basalt: how the conversation is stored. `int8` is closer to full precision for Qwen, and `nvfp4` leaves more room for the model. Gemma uses `fp8` |
-| `kv_cache_bytes` | vLLM: the room for conversations. Change it together with `context`: `920000000` for 65536 tokens, `1400000000` for 131072 |
-| `max_batched_tokens` | vLLM: how much of a prompt is read at once. 2048 reads long prompts faster than 512, for about 0.7 GB of the card's memory |
+| `kv_cache_bytes` | vLLM: the room for conversations, in bytes. Change it together with `context`. Without it, vLLM uses what is left of the card |
+| `max_batched_tokens` | vLLM: how much of a prompt is read at once. More reads long prompts faster, and takes more of the card's memory |
 | `args` | the engine's other flags |
 | `image` | another version of the engine for this model only, with its digest |
 
-For the default vLLM entry there is also `[model.expert_cache]`. Its numbers follow
-[this guide for the RTX 5070 Ti](https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md),
-which also says how to change them for another card:
+vLLM keeps a whole model on the card. For some mixture-of-experts models larger than that, add `[model.expert_cache]` to the
+entry, which runs the vllm-expert-cache extension.
+[This guide for the RTX 5070 Ti](https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md),
+has the numbers and the `args` that go
+with them for Qwen4 35B-A3B on a 16 GB card, and says how to change them for another card:
 
 | Field | Effect |
 |---|---|
@@ -120,7 +145,8 @@ vLLM it also prints the engine's own counters. Stop other apps that use the mode
 `benchmarks` in modelhearth's home folder, with the settings, so you can compare before and after a change.
 
 Measured on an RTX 5070 Ti (PCIe 4.0 x16, 64 GB RAM, a desktop running on the card) on 2026-12-15, with Qwen4 35B-A3B and a
-context of 131072 tokens, in tokens a second:
+context of 131072 tokens, in tokens a second. The vLLM column ran the same model with the expert cache, from an entry that
+is no longer in the default list:
 
 | | Basalt 0.7.3 | vLLM |
 |---|---|---|

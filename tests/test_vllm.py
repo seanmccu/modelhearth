@@ -73,7 +73,7 @@ def test_the_compose_service() -> None:
     assert "--api-key" not in json.loads(render(SETTINGS, {}, "", None))["services"]["model"]["command"]
 
 
-# The default vLLM entry's whole command
+# The whole command of the vLLM entry in the tests' model list
 COMMAND = [
     "/models/Qwen4-35B-A3B-NVFP4", "--served-model-name", "qwen4", "qwen4-35b-a3b", "--trust-remote-code",
     "--max-model-len", "131072", "--kv-cache-dtype", "nvfp4", "--kv-cache-memory=1400000000",
@@ -97,15 +97,10 @@ def flag_values(command: list[str]) -> list[tuple[str, ...]]:
     return sorted(tuple(g) for g in groups)
 
 
-@pytest.mark.parametrize("models", ["stack", "settings"])
-def test_the_default_entry_s_command(models: str, tmp_path: Path) -> None:
-    """The vLLM entry in src/modelhearth/defaults/models.toml and the one in the test config.toml's model list,
-    which copies it."""
-    from modelhearth._settings import load_settings
-    (tmp_path / "config.toml").write_text('[model]\nuse = "local/qwen4-35b-a3b-vllm"\n', encoding="utf-8")
-    settings = SETTINGS if models == "settings" else load_settings(tmp_path / "config.toml")
-    assert _vllm.expert_cache(settings)
-    assert flag_values(_vllm.args(settings, None)) == flag_values(COMMAND)
+def test_the_whole_command() -> None:
+    """Every flag of the vLLM entry in the tests' model list."""
+    assert _vllm.expert_cache(SETTINGS)
+    assert flag_values(_vllm.args(SETTINGS, None)) == flag_values(COMMAND)
 
 
 def test_without_the_expert_cache_vllm_runs_plain() -> None:

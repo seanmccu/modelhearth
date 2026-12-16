@@ -82,7 +82,7 @@
       "dependencyDashboardApproval": true,
       "minimumReleaseAge": null,
       "prBodyNotes": [
-        "**Apply:** `uv run modelhearth model download local/qwen4-35b-a3b-vllm` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume) and `uv run modelhearth model use local/qwen4-35b-a3b-vllm`, then `uv run modelhearth restart model`, `uv run modelhearth test` and `uv run modelhearth model bench`. Check Nick's guide for changed flags first."
+        "**Apply:** with NAME a model on vLLM from your own models.toml (the default list has none): `uv run modelhearth model download NAME` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume) and `uv run modelhearth model use NAME`, then `uv run modelhearth restart model`, `uv run modelhearth test` and `uv run modelhearth model bench`. Check Nick's guide for changed flags first."
       ]
     },
     {
