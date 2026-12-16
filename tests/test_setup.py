@@ -495,6 +495,18 @@ def test_linux_a_new_docker_group_needs_a_new_login(tmp_path: Path) -> None:
     assert not report.ok and "me was just added to the docker group: log out and back in" in text(report)
 
 
+def test_too_little_ram(tmp_path: Path) -> None:
+    """The limit on pinned memory is Windows' own."""
+    for wsl in (True, False):
+        folder = tmp_path / str(wsl)
+        folder.mkdir()
+        stack = setup_stack(folder, SetupWorld(wsl=wsl))
+        stack._ram = lambda: 32.0
+        t = text(stack.setup())
+        assert "32 GB RAM: the expert cache pins ~17 GiB" in t and "(48 GB recommended)" in t
+        assert ("Windows caps pinned memory" in t) == wsl
+
+
 # A Mac
 
 
