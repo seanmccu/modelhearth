@@ -52,7 +52,7 @@ def test_switching_to_cloud_adds_to_the_settings(tmp_path: Path) -> None:
     ("[model\n", None, "config.toml: "),
     ('model.use = "local/qwen4-35b-a3b"\n', None, "can't change .* safely"),
     (None, (DEFAULTS.parent / "models.toml").read_text(encoding="utf-8"),
-     "models.toml has local/qwen4-35b-a3b: take the local models out of it, or rename it"),
+     "models.toml has local/qwen4-35b-a3b, local/qwen4-35b-a3b-vllm: take the local models out of it, or rename it"),
 ])
 def test_switching_to_cloud_replaces_nothing(tmp_path: Path, config: str | None, models: str | None, why: str) -> None:
     files = {tmp_path / name: text for name, text in (("config.toml", config), ("models.toml", models)) if text}

@@ -58,7 +58,7 @@ uv run mypy
 pyproject.toml, uv.lock            the Python package modelhearth and its pinned tools
 src/modelhearth/                   its code: cli.py is the command line, Stack its one entry point (internal)
   defaults/config.toml             the stack's settings: defaults that work for anyone, and the pins
-  defaults/models.toml             the default model list: the local model, on Basalt
+  defaults/models.toml             the default model list: the local model, on Basalt and on vLLM
   _config.py, _settings.py         reading the settings: the defaults and your config.toml on top, checked
   _setup.py                        modelhearth setup: the card, .wslconfig, the distro, Docker, images, the model
   _local.py                        modelhearth model: which local models are here, downloading and deleting them
@@ -128,7 +128,7 @@ Each PR's description says how to apply it:
 |---|---|
 | `[litellm] version` | `uv run python tools/pin.py litellm` (resolves and cosign-verifies the digest), commit `src/modelhearth/defaults/config.toml` to the branch, `uv run modelhearth restart litellm` |
 | `[postgres] image` | `uv run modelhearth start litellm` (recreates Postgres) |
-| `[vllm] image`, `[vllm.extension] commit` | with NAME a model on vLLM from your own `models.toml` (the default list has none): `uv run modelhearth model download NAME` (pulls the image, puts the extension in its volume), then `uv run modelhearth model use NAME` |
+| `[vllm] image`, `[vllm.extension] commit` | `uv run modelhearth model download local/qwen4-35b-a3b-vllm` (pulls the image, puts the extension in its volume), then `uv run modelhearth model use local/qwen4-35b-a3b-vllm` |
 | the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |
 | `[basalt.base]`, `[basalt.uv]` | `uv run modelhearth model download local/qwen4-35b-a3b` (builds the new image), then, with that model in use, `uv run modelhearth restart model` |
 | CI actions | nothing: CI on the PR is the test |

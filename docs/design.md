@@ -37,8 +37,8 @@ modelhearth makes the same stack on every computer.
 | Docker Engine and the NVIDIA Container Toolkit | not pinned: `setup` installs the current version from their makers |
 
 Versions are at least 14 days old when they are chosen, because a bad release is usually found in its first days: two
-releases of LiteLLM contained malware in 2026. The exception is Basalt 0.7.3, which was 4 days old. A new version of
-modelhearth brings new pins, each one tested together with the rest.
+releases of LiteLLM contained malware in 2026. The exceptions are Basalt 0.7.3, which was 4 days old, and NVIDIA's Qwen4
+for vLLM, which was 2 days old. A new version of modelhearth brings new pins, each one tested together with the rest.
 
 ## Where everything is
 
