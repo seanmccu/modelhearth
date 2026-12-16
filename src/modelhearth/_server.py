@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from datetime import datetime
 
-from ._docker import Compose, Docker
+from ._docker import Compose, Docker, check_image
 from ._engine import Engine
 from ._errors import CommandFailed, ModelhearthError, NotRunning
 from ._http import Http
@@ -222,7 +222,7 @@ class ModelServer:
         return PartStatus(Part.MODEL, "running", url, self._engine.runs)
 
     def test(self, r: Report) -> None:
-        """Health, the model list and one short chat."""
+        """Health, the model list, one short chat and the pinned image."""
         title, model = self._engine.title, self._engine.served_name
         if not self.client.healthy():
             r.bad(f"{title} is not answering on {self.client.base} (modelhearth start)")
@@ -241,6 +241,10 @@ class ModelServer:
             r.good(f"chat completion ({n} tokens)")
         except (ModelhearthError, KeyError, IndexError, ValueError) as e:
             r.bad(f"chat completion: {e}")
+        try:
+            check_image(self._compose(), MODEL_SERVICE, self._engine.image, self._engine.image_setting, r)
+        except ModelhearthError as e:
+            r.bad(str(e))
 
     def activity(self) -> Iterator[str]:
         """The live view, until the engine stops (or Ctrl+C)."""

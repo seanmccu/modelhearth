@@ -38,6 +38,14 @@ class Http(Protocol):
         ...
 
 
+def answers(http: Http, url: str) -> bool:
+    """Whether something answers there, with a success status."""
+    try:
+        return http.request("GET", url, timeout=5).ok
+    except NotRunning:
+        return False
+
+
 class UrllibHttp:
     """The real client, standard library only."""
 
