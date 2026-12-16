@@ -173,7 +173,7 @@ def _image(v: _config.Values, key: str, repo: str, tag: str, fix: str) -> ImageR
 
 def _vllm(v: _config.Values) -> VllmSettings:
     return VllmSettings(
-        image=_image(v, "vllm.image", "", v.text("vllm.image_tag"), "see README, Updates"),
+        image=_image(v, "vllm.image", "", v.text("vllm.image_tag"), "see docs/development.md, Updates"),
         extension=ExtensionRef(v.text("vllm.extension.repo"),
                                v.match("vllm.extension.commit", r"[0-9a-f]{40}", "a full commit hash")),
     )
@@ -184,8 +184,8 @@ def _basalt(v: _config.Values) -> BasaltSettings:
     return BasaltSettings(
         version=v.match("basalt.version", exact, "an exact version, like 0.7.3"),
         release_sha256=v.match("basalt.release_sha256", r"[0-9a-f]{64}", "the release archive's sha256"),
-        base=_image(v, "basalt.base.image", "", v.text("basalt.base.image_tag"), "see README, Updates"),
-        uv=_image(v, "basalt.uv.image", "", v.text("basalt.uv.image_tag"), "see README, Updates"),
+        base=_image(v, "basalt.base.image", "", v.text("basalt.base.image_tag"), "see docs/development.md, Updates"),
+        uv=_image(v, "basalt.uv.image", "", v.text("basalt.uv.image_tag"), "see docs/development.md, Updates"),
         python_version=v.match("basalt.python.version", exact, "an exact version, like 3.12.16"),
     )
 
@@ -224,9 +224,10 @@ def models_file(defaults: Path, config: Path | None) -> Path:
 def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> LiteLLMSettings:
     return LiteLLMSettings(
         image=_image(v, "litellm.image", v.text("litellm.image_repo"), v.match("litellm.version", _VERSION,
-                     "an exact version"), "see README, Updates"),
+                     "an exact version"), "see docs/development.md, Updates"),
         postgres_image=_image(v, "postgres.image", "docker.io/library/postgres",
-                              v.match("postgres.version", r"\d+", "a major version"), "see README, Updates"),
+                              v.match("postgres.version", r"\d+", "a major version"),
+                              "see docs/development.md, Updates"),
         port=v.port("litellm.port"),
         db_port=v.port("litellm.db_port"),
         models_file=path,

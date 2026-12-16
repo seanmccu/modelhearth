@@ -6,7 +6,7 @@
 - every '# renovate:' comment in the defaults is matched by one of renovate.json's custom managers
 - git's index stores text files with LF (.gitattributes decides the checkout line endings)
 - no PowerShell files (*.ps1, *.psm1, *.psd1)
-- the docs (README.md, AGENTS.md) name only paths that exist, and no PowerShell scripts
+- the docs (README.md, AGENTS.md, docs/) name only paths that exist and no PowerShell scripts, and their links work
 - the code that makes LiteLLM's config gives every OpenRouter model data_collection deny, the China-based providers
   to ignore, and (open-weight ones) fp8 or better; the default model list marks only open-weight models as open-weight
 - model names are <local|cloud>/<name>, and every model a client key in the defaults names is in the default model list
@@ -28,7 +28,6 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILE = "src/modelhearth/defaults/config.toml"
 MODELS_FILE = "src/modelhearth/defaults/models.toml"
 MODELS_CODE = "src/modelhearth/_models.py"
-DOCS = ("README.md", "AGENTS.md")
 # Settings that must be exact pins, and what each looks like
 EXACT = {
     "basalt.version": r"\d+\.\d+\.\d+",
@@ -40,7 +39,7 @@ EXACT = {
 # OpenRouter lists every host of these vendors' models with "unknown" quantization
 CLOSED_VENDORS = ("openai/", "anthropic/", "google/", "x-ai/")
 FULL_QUANTS = {"fp8", "fp16", "bf16", "fp32"}
-# China-based providers by parent company (OpenRouter lists some as SG); see README.md, LiteLLM gateway. A new one
+# China-based providers by parent company (OpenRouter lists some as SG); see docs/gateway.md. A new one
 # goes here and in CHINA_PROVIDERS in src/modelhearth/_models.py.
 CHINA_PROVIDERS = {"baidu", "alibaba", "deepseek", "z-ai", "streamlake", "stepfun", "siliconflow",
                    "moonshotai", "minimax", "tencent", "xiaomi", "novita", "nex-agi"}
@@ -50,8 +49,10 @@ MODEL_SETTING = re.compile(r"keys\.[^.]+\.models")
 # .\x.ps1 or .\folder\x.ps1 in a doc: a script the project doesn't have
 SCRIPT_RE = re.compile(r"\.\\((?:[\w-]+\\)*)([A-Za-z][\w-]*)\.ps1")
 # A path a doc names, from the top of the repo
-DOC_PATH_RE = re.compile(r"(?<![\w./-])((?:src|tests|ci|tools)/[\w./-]+\.(?:ps1|sh|py|ya?ml|json|md|toml)"
+DOC_PATH_RE = re.compile(r"(?<![\w./-])((?:src|tests|ci|tools|docs)/[\w./-]+\.(?:ps1|sh|py|ya?ml|json|md|toml)"
                          r"|\.github/[\w./-]+\.ya?ml)")
+# A Markdown link to a file here, a heading, or both
+LINK_RE = re.compile(r"\]\((?!https?:|mailto:)([^)#\s]*)(?:#([^)\s]+))?\)")
 MIN_AGE = re.compile(r'(?m)^exclude-newer\s*=\s*"(\d+) days"')
 
 
@@ -147,6 +148,26 @@ def doc_problems(root: Path, name: str, content: str) -> list[str]:
     return problems
 
 
+def headings(content: str) -> set[str]:
+    """A Markdown file's headings as GitHub names them in links: "Daily use" is #daily-use."""
+    prose = re.sub(r"(?ms)^```.*?^```", "", content)
+    return {re.sub(r"[^\w\- ]", "", m.group(1).lower()).strip().replace(" ", "-")
+            for m in re.finditer(r"(?m)^#+ (.+)$", prose)}
+
+
+def link_problems(root: Path, name: str, content: str) -> list[str]:
+    """Links between the docs: the file is there, and the heading is in it."""
+    problems = []
+    for lineno, line in enumerate(content.splitlines(), 1):
+        for m in LINK_RE.finditer(line):
+            path = (root / name).parent / m.group(1) if m.group(1) else root / name
+            if not path.exists():
+                problems.append(f"{name}:{lineno}: links to {m.group(1)}, which doesn't exist")
+            elif m.group(2) and path.suffix == ".md" and m.group(2) not in headings(text(path)):
+                problems.append(f"{name}:{lineno}: links to #{m.group(2)}, which {path.name} has no heading for")
+    return problems
+
+
 def code_constant(content: str, name: str) -> set[str] | None:
     """A tuple of strings assigned at the top of a module, or None when there is none."""
     for node in ast.parse(content).body:
@@ -225,9 +246,8 @@ def problems(root: Path = ROOT) -> list[str]:
     found += line_ending_problems(root)
     found += [f"{path}: a PowerShell file; the project has none (the package runs everything)"
               for path in git_files(root, "*.ps1", "*.psm1", "*.psd1")]
-    for name in DOCS:
-        if (root / name).exists():
-            found += doc_problems(root, name, text(root / name))
+    for name in git_files(root, "*.md"):
+        found += doc_problems(root, name, text(root / name)) + link_problems(root, name, text(root / name))
     found += privacy_filter_problems(text(root / MODELS_CODE))
     found += open_weight_problems(models)
     found += model_name_problems(cfg, models)

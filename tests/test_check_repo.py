@@ -73,6 +73,16 @@ def test_docs_name_only_paths_that_exist(tmp_path: Path) -> None:
     assert len(found) == 2 and any("src/b.py" in p for p in found) and "setup.ps1" in " ".join(found)
 
 
+def test_links_between_the_docs_must_work(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("# A\n## What it's doing\n```sh\n# not a heading\n```\n", encoding="utf-8")
+    good = "[a](docs/a.md), [b](docs/a.md#what-its-doing), [c](#here), [d](https://example.com/#x)\n# Here\n"
+    (tmp_path / "README.md").write_text(good, encoding="utf-8")
+    assert check.link_problems(tmp_path, "README.md", good) == []
+    found = check.link_problems(tmp_path, "README.md", "[a](docs/b.md)\n[b](docs/a.md#not-a-heading)\n")
+    assert len(found) == 2 and "README.md:1: links to docs/b.md" in found[0] and "#not-a-heading" in found[1]
+
+
 def test_the_privacy_filters_must_all_be_there() -> None:
     china = ", ".join(f'"{p}"' for p in sorted(check.CHINA_PROVIDERS))
     good = f'CHINA_PROVIDERS = ({china})\nFP8_OR_BETTER = ("fp8", "bf16")\nx = {{"data_collection": "deny"}}\n'

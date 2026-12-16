@@ -1,8 +1,9 @@
 # Working on modelhearth
 
-This repo sets up and runs a local AI stack on one Windows PC: vLLM in WSL2, a LiteLLM gateway that gives each
-client its own key and adds cloud models through OpenRouter, and a Tailscale share. Its whole point is that
-a fresh PC can be rebuilt from it. These rules apply to any agent changing this repo.
+This repo sets up and runs a local AI stack on one computer: a local model on an NVIDIA card (on Basalt, or on vLLM), a
+LiteLLM gateway that gives each app its own key and adds cloud models through OpenRouter, and an optional Tailscale share.
+It runs on Windows (in WSL 2) and Linux, and for cloud models only on a Mac. Its whole point is that a fresh computer can
+be rebuilt from it. These rules apply to any agent changing this repo.
 
 Paths below are from this folder, the top of the repo; docs and messages name files the same way:
 `src/modelhearth/_setup.py`.
@@ -27,19 +28,25 @@ Paths below are from this folder, the top of the repo; docs and messages name fi
 - Pin everything: container images by sha256 digest, packages and CLIs by exact version, each at least 14 days old
   when chosen. Upgrades happen through `tools/pin.py` or a reviewed edit.
 - If something is deliberately not captured (it lives in an admin console, or holds secrets), add it to "Not
-  captured here (by design)" in the README.
+  captured here (by design)" in `docs/design.md`.
 
-## Keep the README current
+## Keep the docs current
 
-Update `README.md` when a change makes it wrong or incomplete, in the same change. Check at least:
+The README is for someone new: what it is, what it needs, install, first chat, daily commands. It stays about 150 lines.
+Everything else is in `docs/`, a page for each subject. Write for a stranger: no one person's computer, apps, prices or
+other projects.
 
-- the commands blocks and switch lists for any command you touched (and its `--help`)
-- "What's captured" and "Layout" for new or moved files
-- ports, URLs, versions and `config.toml` settings it quotes
-- first-time steps, "After a reboot", "Moving to another PC" and troubleshooting
-- security notes, when the change affects what can reach what
+Update them when a change makes them wrong or incomplete, in the same change. Check at least:
 
-Then search the README and the commands' `--help` for the old name or value before calling it done.
+- `docs/cli.md`, and the README, for any command or switch you touched (and its `--help`)
+- `docs/configuration.md` and the comments in the defaults, for a setting
+- `docs/setup.md` and `docs/troubleshooting.md`, when `setup` or `start` does something else or can stop on something new
+- `docs/models.md`, `docs/gateway.md` and `docs/apps.md`, for the models, the keys and the cloud models, and the apps
+- `docs/design.md`, when the change affects what can reach what, what is pinned, or where something is kept
+- `docs/development.md` for new or moved files ("Layout"), CI, updates and releases
+
+Then search them and the commands' `--help` for the old name or value before calling it done. Users' pages say
+`modelhearth`; only `docs/development.md` says `uv run modelhearth`.
 
 ## Never
 
@@ -47,15 +54,15 @@ Then search the README and the commands' `--help` for the old name or value befo
   folder (`~\.modelhearth\`) and in Docker volumes, never in the repo. Check `.gitignore` covers any new generated file
   that could hold one.
 - Push, or commit to `main`. Commit on the working branch; the maintainer pushes after testing.
-- Loosen a security boundary without saying so in the commit and the README: vLLM stays off the tailnet (clients go
-  through LiteLLM keys).
+- Loosen a security boundary without saying so in the commit and `docs/design.md`: the local model's port stays off the
+  tailnet (clients go through LiteLLM keys).
 - Add a cloud model or model provider that may keep or train on prompts, or that can route them to a China-based
   provider. `src/modelhearth/_models.py` makes every OpenRouter model's LiteLLM entry from the model list
   (`models.toml`) and gives each one `provider.data_collection: deny` and `provider.ignore` with the China-based
   providers (by parent company; OpenRouter lists some as Singapore), and open-weight models also fp8-or-better
   `provider.quantizations`; a model list can't leave them out. `ci/check_repo.py` enforces this; when OpenRouter adds
   a China-based provider, add it to `CHINA_PROVIDERS` in both. A provider other than OpenRouter needs the same
-  guarantees before it's added; say how it meets them in the commit and the README.
+  guarantees before it's added; say how it meets them in the commit and `docs/gateway.md`.
 
 ## File conventions
 
@@ -66,7 +73,7 @@ Then search the README and the commands' `--help` for the old name or value befo
   Markdown: `text` (git stores LF, a Windows checkout has CRLF); keep a file's line endings as they are.
 - The Python package (`src/modelhearth/`): Python 3.12+, typed (mypy strict), standard library unless a dependency is
   agreed. The commands are the public interface: a change to a command, a switch or `--json` output is called out in
-  the PR and the README. The package exports no Python API. Only `cli.py` prints, reads the
+  the PR and `docs/cli.md`. The package exports no Python API. Only `cli.py` prints, reads the
   terminal or exits. Programs and HTTP go through the `Runner` and `Http` a class is given, so tests pass fakes.
   `src/modelhearth/payload/` holds the scripts that run outside the
   package (as root in WSL, in a container), which it copies in, never imports. Dependencies come through `uv add`,
@@ -86,7 +93,7 @@ Then search the README and the commands' `--help` for the old name or value befo
 
 ## Checking your work
 
-CI (the README, "Testing and CI") runs on every pull request, whatever branch it goes into, and on every push to
+CI (`docs/development.md`, "Testing and CI") runs on every pull request, whatever branch it goes into, and on every push to
 `main` and `feature/*`: the project's rules, shellcheck, actionlint, the compose file as `modelhearth` renders it, ruff, mypy and pytest on
 Linux, Windows and macOS (on Linux with coverage, and again on the newest Python), a run of the tool installed from its
 wheel, and a gitleaks scan. A change isn't done until CI passes. Run what you can before pushing, and say plainly what
@@ -108,7 +115,7 @@ commit.
 
 Work that takes several PRs and has to be tested as a whole goes into a `feature/<name>` branch off `main`. Each PR
 targets that branch, and the last one takes it to `main` once the maintainer has tested it. Changes land in it through
-PRs only, which an agent may merge once their CI has passed: GitHub requires CI only for `main`, so check that yourself.
+PRs only, which an agent merges once their CI has passed, without waiting for the maintainer: GitHub requires CI only for `main`, so check that yourself.
 The last PR is the maintainer's to review and merge. To keep the branch current, merge `main` into it (never rebase or
 force-push it, open PRs build on it).
 

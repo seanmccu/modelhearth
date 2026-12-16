@@ -1,0 +1,89 @@
+# Troubleshooting
+
+Every command marks what is wrong with `FAIL`, and what may become a problem with `!!`. Fix the first one, then run the
+same command again: it goes on from there.
+
+These show what is going on:
+
+```powershell
+modelhearth status
+modelhearth test
+modelhearth logs model
+modelhearth logs litellm
+modelhearth config
+```
+
+## Setup
+
+**`modelhearth` isn't recognized.** Open a new terminal after `uv tool update-shell`.
+
+**"no NVIDIA card found".** The computer has no NVIDIA card, or its driver is missing. Check with `nvidia-smi`. On Windows,
+install the driver from NVIDIA in Windows itself, not in WSL. Without a card, run `modelhearth setup --models cloud`.
+
+**"needs a Blackwell card".** The default model's engine only runs on the RTX 50 series. For another NVIDIA card, add a
+model that runs on vLLM: [models.md](models.md#another-model-or-another-card). Or use cloud models.
+
+**"update the NVIDIA driver".** Install a newer driver, restart, and run `setup` again.
+
+**WSL or Ubuntu isn't installed.** Run `wsl --install -d Ubuntu`, restart Windows if it asks, create your Linux user, then
+run `setup` again.
+
+**"WSL has to restart".** Save what you have open in WSL, run the `wsl` command it names, then `setup` again.
+
+**"was just added to the docker group" (Linux).** Log out and back in, then run `setup` again.
+
+**Not enough disk space.** The local model needs about 40 GB where Docker keeps its data. On Windows that is the drive with
+WSL's disk, usually `C:`. Space that you free inside WSL doesn't come back to Windows by itself.
+
+**"Hugging Face doesn't offer" the model at this version.** Its maker deleted or replaced it there. If you have it already,
+it goes on working. Otherwise use another model, or update modelhearth.
+
+**A download was cut off.** Run the command again. It goes on where it stopped.
+
+## Start
+
+**"waiting" for VRAM, then "giving up".** Other programs use the card's memory, such as a game, a browser or another model
+server. Close some, or raise `[model] start_max_used_mib` in your `config.toml`.
+
+**"holds port 8000".** Another container has the local model's port. `start` names it, and the commands that stop it. If
+"something else answers", close that program, or set another `[model] port`.
+
+**Port 4000 is taken.** Set another `[litellm] port`, run `modelhearth restart litellm`, and use the new port in your apps.
+
+**The local model stops while it loads.** `start` prints its last log lines. The most common cause is too little memory:
+
+- On Windows, WSL gets half of your RAM unless you say otherwise, and the default model needs about 24 GB there. Set
+  `[wsl] memory`, like `"48GB"` on a computer with 64 GB, and run `modelhearth setup`. When there's a
+  `.wslconfig` already, `setup` tells you which line to add to it.
+- The card is full. Close other programs, or lower the model's `context`: [models.md](models.md#tuning).
+
+**The gateway doesn't become ready.** `modelhearth logs litellm` shows why. After a mistake in `models.toml`,
+`modelhearth config` names it.
+
+## Apps
+
+**401, or an invalid key.** The app's key is wrong or was revoked. `modelhearth key show NAME` prints the right one. With no key
+yet, make one: `modelhearth key add NAME`.
+
+**The key isn't allowed to use the model.** Add the model to the key's `models` in your `config.toml`, then run
+`modelhearth start litellm`.
+
+**The local model isn't found.** Ask for `local/default`. A model's own name only works while that model runs.
+
+**The budget is used up.** `modelhearth key list` shows what each key spent. Raise its `budget` in your `config.toml` and run
+`modelhearth start litellm`, or wait for the 1st.
+
+**An app in a container can't connect.** Inside a container, `localhost` is that container: [apps.md](apps.md#address).
+
+**Another device can't connect.** Run `modelhearth share list` on this computer. Use the address with the computer's name
+in it, not the `100.x` one, and check that your tailnet's access rules let the device reach port 4000.
+
+**Cloud models fail and the local one works.** Store an OpenRouter key with `modelhearth openrouter-key`, and check that the
+account has credit. "No endpoints found" means that no provider of that model passes
+[the rules](gateway.md#which-providers-may-serve-them).
+
+## Still stuck
+
+[Open an issue](https://github.com/seanmccu/modelhearth/issues) with the output of the command that failed and of
+`modelhearth --version`. Neither prints a key, but read them before you post: they can hold names of your computer and your
+folders.
