@@ -29,4 +29,4 @@ class CommandFailed(ModelhearthError):
 
 
 class NotRunning(ModelhearthError):
-    """Something a command needs is not running or does not answer (Docker, vLLM, LiteLLM, Open WebUI)."""
+    """Something a command needs is not running or does not answer (Docker, the local model, LiteLLM)."""

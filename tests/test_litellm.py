@@ -4,6 +4,7 @@ Docker engine and a fake LiteLLM."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -61,7 +62,7 @@ def test_compose_ps_both_formats() -> None:
 def test_first_start_makes_secrets_and_keys(tmp_path: Path) -> None:
     world = World()
     stack = make(tmp_path, world)
-    report = stack.start(skip={"model", "openwebui"})
+    report = stack.start(skip={"model"})
     assert report.ok, lines(report)
     env = parse_env((tmp_path / "litellm" / "litellm.env").read_text())
     assert env["LITELLM_MASTER_KEY"].startswith("sk-") and "DATABASE_URL" not in env
@@ -73,9 +74,20 @@ def test_first_start_makes_secrets_and_keys(tmp_path: Path) -> None:
     assert "running the pinned image" in text and "no OPENROUTER_API_KEY" in text
 
     world.made = 0
-    again = stack.start(skip={"model", "openwebui"})
+    again = stack.start(skip={"model"})
     assert again.ok and world.made == 0
     assert any("key for opencode exists" in line for line in lines(again))
+
+
+def test_without_a_client_start_says_how_to_add_one(tmp_path: Path) -> None:
+    """The defaults have no client keys."""
+    world = World()
+    stack = make(tmp_path, world, replace(SETTINGS, litellm=replace(SETTINGS.litellm, clients=())))
+    report = stack.start(skip={"model"})
+    assert report.ok and any("none to make: add a [litellm.keys.<name>] table" in line for line in lines(report))
+    tested = stack.test(skip={"model"})
+    assert tested.ok and world.keys == {}
+    assert any("no client key may call a local model" in line for line in lines(tested))
 
 
 def test_start_leaves_no_part_to_the_scripts(tmp_path: Path) -> None:
@@ -89,7 +101,7 @@ def test_start_reports_a_gateway_that_never_gets_ready(tmp_path: Path) -> None:
     world = World()
     world.ready = False
     stack = make(tmp_path, world)
-    report = stack.start(skip={"model", "openwebui"})
+    report = stack.start(skip={"model"})
     assert not report.ok
     assert any("didn't become ready" in line for line in lines(report))
     assert any("litellm log line" in line for line in lines(report))
@@ -98,7 +110,7 @@ def test_start_reports_a_gateway_that_never_gets_ready(tmp_path: Path) -> None:
 def test_a_wrong_image_fails(tmp_path: Path) -> None:
     world = World()
     world.image_digests = ["ghcr.io/berriai/litellm@sha256:" + "0" * 64]
-    report = make(tmp_path, world).start(skip={"model", "openwebui"})
+    report = make(tmp_path, world).start(skip={"model"})
     assert not report.ok and any("doesn't match litellm.image" in line for line in lines(report))
 
 
@@ -109,7 +121,7 @@ def test_client_key_before_the_first_start(tmp_path: Path) -> None:
 
 def _started(tmp_path: Path, world: World, *, cloud: bool = True) -> Stack:
     stack = make(tmp_path, world)
-    assert stack.start(skip={"model", "openwebui"}).ok
+    assert stack.start(skip={"model"}).ok
     if cloud:
         path = tmp_path / "litellm" / "litellm.env"
         path.write_text(path.read_text() + "OPENROUTER_API_KEY=or-key\n")
@@ -119,7 +131,7 @@ def _started(tmp_path: Path, world: World, *, cloud: bool = True) -> Stack:
 def test_smoke_test(tmp_path: Path) -> None:
     world = World()
     stack = _started(tmp_path, world)
-    report = stack.test(skip={"model", "openwebui"})
+    report = stack.test(skip={"model"})
     text = "\n".join(lines(report))
     assert report.ok, text
     assert "requests without a key are refused" in text
@@ -136,7 +148,7 @@ def test_smoke_test_failures(tmp_path: Path) -> None:
     world.cloud_ok = False
     world.vllm_up = False
     world.keys["sk-made-zeroclaw"] = ["local/qwen4-35b-a3b"]
-    report = stack.test(skip={"model", "openwebui"})
+    report = stack.test(skip={"model"})
     text = "\n".join(lines(report))
     assert not report.ok
     assert "FAIL key zeroclaw allows: local/qwen4-35b-a3b (litellm.keys.zeroclaw.models:" in text
@@ -145,7 +157,7 @@ def test_smoke_test_failures(tmp_path: Path) -> None:
 
 
 def test_test_before_the_first_start(tmp_path: Path) -> None:
-    report = make(tmp_path, World()).test(skip={"model", "openwebui"})
+    report = make(tmp_path, World()).test(skip={"model"})
     assert not report.ok and any("not set up yet" in line for line in lines(report))
 
 
@@ -153,12 +165,11 @@ def test_status_and_stop(tmp_path: Path) -> None:
     world = World()
     stack = make(tmp_path, world)
     assert [s.state for s in stack.status()][1] == "missing"
-    assert stack.start(skip={"model", "openwebui"}).ok
+    assert stack.start(skip={"model"}).ok
     statuses = {s.part.value: s for s in stack.status()}
     assert statuses["litellm"].state == "running" and statuses["model"].state == "running"
     assert "not this stack's container" in statuses["model"].detail
-    assert statuses["openwebui"].state == "missing"
-    assert stack.stop(skip={"model", "openwebui"}).ok
+    assert stack.stop(skip={"model"}).ok
     assert any(c[-3:] == ("stop", "litellm", "db") for c in world.calls)
     assert not any("model" in c for c in world.calls if "stop" in c)
     assert {s.part.value: s for s in stack.status()}["litellm"].state == "stopped"

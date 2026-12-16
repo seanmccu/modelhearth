@@ -37,10 +37,13 @@ output = 32000
 
 STARTER_CONFIG = """\
 # Your settings, read on top of the defaults (defaults/config.toml in the modelhearth package; its comments describe
-# each one), written by modelhearth setup --models cloud. Which models each client key may use; run modelhearth
-# sync-keys after changing them.
-[litellm.keys.openwebui]
-models = ["cloud/deepseek-v4.1-flash", "cloud/glm-5.3"]
+# each one), written by modelhearth setup --models cloud.
+#
+# Each app that uses the models needs a key of its own. Take the # off these lines to make one (budget: USD per 30
+# days), then run modelhearth start, and modelhearth key myapp prints it:
+# [litellm.keys.myapp]
+# budget = 10
+# models = ["cloud/deepseek-v4.1-flash", "cloud/glm-5.3"]
 """
 
 

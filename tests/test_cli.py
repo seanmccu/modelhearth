@@ -15,7 +15,7 @@ from modelhearth._config import read
 from modelhearth.cli import build_parser, main, safe_stream
 
 COMMANDS = ["setup", "start", "stop", "status", "test", "logs", "restart", "key", "sync-keys", "openrouter-key",
-            "share", "backup", "restore", "pin", "bench", "config", "opencode"]
+            "share", "pin", "bench", "config", "opencode"]
 
 
 def run(*argv: str) -> tuple[int, str, str]:
@@ -37,7 +37,7 @@ def test_help_lists_every_command(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_skip_parts() -> None:
     p = build_parser()
-    assert p.parse_args(["start", "--skip", "model,openwebui"]).skip == ["model", "openwebui"]
+    assert p.parse_args(["start", "--skip", "model,litellm"]).skip == ["model", "litellm"]
     with pytest.raises(SystemExit):
         p.parse_args(["start", "--skip", "postgres"])
 
@@ -47,8 +47,7 @@ def test_config_prints_the_settings() -> None:
     assert code == 0
     assert json.loads(out)["litellm"]["port"] == 4000
     code, out, _ = run("config")
-    assert "    - name: openwebui" in out
-    assert "    - name: opencode" not in out
+    assert "  port: 4000" in out and "- name: opencode" not in out
     code, out, _ = run("--config", str(MINE), "config")
     assert "    - name: opencode" in out
     assert f"config: {MINE}" in out and f"defaults: {DEFAULTS}" in out
@@ -131,7 +130,7 @@ def test_pin_writes_only_the_defaults_of_a_checkout(tmp_path: Path, monkeypatch:
 def test_unknown_key_fails() -> None:
     code, _, err = run("key", "nobody")
     assert code == 1
-    assert "'nobody' is not a client key (litellm.keys has openwebui)" in err
+    assert "'nobody' is not a client key (litellm.keys has none)" in err
 
 
 def test_several_keys_print_as_name_key_lines(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,7 +144,7 @@ def test_several_keys_print_as_name_key_lines(monkeypatch: pytest.MonkeyPatch) -
 
 def test_an_unknown_name_among_several_prints_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Stack, "client_key", lambda self, name: f"sk-made-{name}")
-    code, out, err = run("key", "openwebui", "nobody")
+    code, out, err = run("--config", str(MINE), "key", "opencode", "nobody")
     assert code == 1 and out == ""
     assert "'nobody' is not a client key" in err
 
@@ -194,25 +193,25 @@ def test_openrouter_key_from_a_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_share_lists_what_it_published(monkeypatch: pytest.MonkeyPatch) -> None:
     ours = Share("http://pc.ts.net:4000/v1/", "http://127.0.0.1:4000/v1/", True)
     theirs = Share("https://pc.ts.net:8444/", "http://127.0.0.1:8100", False)
-    calls: list[tuple[str, bool]] = []
+    calls: list[str] = []
 
-    def share(self: Stack, *, openwebui: bool = True) -> list[Share]:
-        calls.append(("share", openwebui))
+    def share(self: Stack) -> list[Share]:
+        calls.append("share")
         return [ours, theirs]
 
-    def unshare(self: Stack, *, openwebui: bool = True) -> None:
-        calls.append(("unshare", openwebui))
+    def unshare(self: Stack) -> None:
+        calls.append("unshare")
     monkeypatch.setattr(Stack, "share", share)
     monkeypatch.setattr(Stack, "unshare", unshare)
     monkeypatch.setattr(Stack, "shares", lambda self: [theirs])
-    code, out, _ = run("share", "--no-openwebui")
-    assert code == 0 and calls == [("share", False)]
+    code, out, _ = run("share")
+    assert code == 0 and calls == ["share"]
     assert out.splitlines()[-2:] == ["http://pc.ts.net:4000/v1/ -> http://127.0.0.1:4000/v1/",
                                      "https://pc.ts.net:8444/ -> http://127.0.0.1:8100 (not ours)"]
     code, out, _ = run("share", "--status")
-    assert code == 0 and calls == [("share", False)] and "(not ours)" in out
+    assert code == 0 and calls == ["share"] and "(not ours)" in out
     code, _, _ = run("share", "--stop")
-    assert code == 0 and calls[-1] == ("unshare", True)
+    assert code == 0 and calls[-1] == "unshare"
 
 
 def test_status_says_when_tailscale_doesnt_answer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -227,18 +226,6 @@ def test_status_says_when_tailscale_doesnt_answer(monkeypatch: pytest.MonkeyPatc
     code, out, _ = run("status", "--json")
     data = json.loads(out)
     assert data["shares"] == [] and data["shares_error"].startswith("Tailscale CLI not found")
-
-
-def test_backup_and_restore_say_where(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(Stack, "backup", lambda self, dest_dir=None: tmp_path / "openwebui-1.zip")
-    restored: list[Path | None] = [tmp_path / "before", None]
-    monkeypatch.setattr(Stack, "restore", lambda self, zip_path: restored.pop(0))
-    code, out, _ = run("backup")
-    assert code == 0 and "openwebui-1.zip" in out and "keep it private" in out
-    code, out, _ = run("restore", str(tmp_path / "openwebui-1.zip"))
-    assert code == 0 and f"the data it replaced is in {tmp_path / 'before'}" in out
-    code, out, _ = run("restore", str(tmp_path / "openwebui-1.zip"))
-    assert code == 0 and out.strip().endswith("restored")
 
 
 def test_output_to_a_file_on_windows_survives_characters_cp1252_lacks() -> None:

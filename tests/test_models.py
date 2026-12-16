@@ -106,19 +106,19 @@ def test_a_config_without_one_keeps_the_default(tmp_path: Path) -> None:
 
 def test_a_key_may_only_name_models_in_the_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mine = tmp_path / "config.toml"
-    mine.write_text('[litellm.keys.openwebui]\nmodels = ["local/qwen4-35b-a3b", "cloud/glm-5.3"]\n',
+    mine.write_text('[litellm.keys.chat]\nbudget = 1\nmodels = ["local/qwen4-35b-a3b", "cloud/glm-5.3"]\n',
                     encoding="utf-8")
     with pytest.raises(SettingsError) as e:
         load_settings(mine)
-    assert e.value.problems == [f"litellm.keys.openwebui.models names cloud/glm-5.3, which "
+    assert e.value.problems == [f"litellm.keys.chat.models names cloud/glm-5.3, which "
                                 f"{DEFAULTS.parent / 'models.toml'} doesn't define"]
     # Named by its environment variable when that set it
-    monkeypatch.setenv("MODELHEARTH_LITELLM_KEYS_OPENWEBUI_MODELS", "cloud/glm-5.3")
+    monkeypatch.setenv("MODELHEARTH_LITELLM_KEYS_CHAT_MODELS", "cloud/glm-5.3")
     with pytest.raises(SettingsError) as e:
-        load_settings()
-    assert e.value.problems[0].startswith("MODELHEARTH_LITELLM_KEYS_OPENWEBUI_MODELS names cloud/glm-5.3, which")
+        load_settings(mine)
+    assert e.value.problems[0].startswith("MODELHEARTH_LITELLM_KEYS_CHAT_MODELS names cloud/glm-5.3, which")
     (tmp_path / "models.toml").write_text(LOCAL + CLOUD, encoding="utf-8")
-    assert load_settings(mine).litellm.client("openwebui") is not None
+    assert load_settings(mine).litellm.client("chat") is not None
 
 
 def test_every_cloud_model_gets_the_privacy_filters() -> None:
@@ -235,4 +235,4 @@ def test_the_opencode_command_writes_a_key_s_models(tmp_path: Path) -> None:
     err = io.StringIO()
     code = main(["--config", str(MINE), "opencode", "--key", "nobody"],
                 out=io.StringIO(), err=err)
-    assert code == 1 and err.getvalue().startswith("FAIL 'nobody' is not a client key (litellm.keys has openwebui")
+    assert code == 1 and err.getvalue().startswith("FAIL 'nobody' is not a client key (litellm.keys has chat")

@@ -31,8 +31,7 @@ class Registry:
     def __init__(self) -> None:
         self.manifests = {("ghcr.io", "berriai/litellm", "v1.108.15"): b'{"litellm": 1}',
                           ("registry-1.docker.io", "library/postgres", "16"): b'{"postgres": 16}',
-                          ("registry-1.docker.io", "vllm/vllm-openai", "qwen4"): b'{"vllm": 1}',
-                          ("ghcr.io", "open-webui/open-webui", "v0.14.0"): b'{"openwebui": 1}'}
+                          ("registry-1.docker.io", "vllm/vllm-openai", "qwen4"): b'{"vllm": 1}'}
         self.sums = checksums()
         self.binary = BINARY
         self.calls: list[str] = []
@@ -100,20 +99,18 @@ def test_pin_writes_every_image_and_keeps_the_rest(tmp_path: Path, monkeypatch: 
     config.write_bytes(text.encode())
     runner = Cosign(verifies=1)
     results = pin(reg, runner, config, tmp_path / "data", write=True)
-    vllm, litellm, postgres, owui = results
+    vllm, litellm, postgres = results
     assert not vllm.verified and (vllm.image, vllm.tag) == ("vllm/vllm-openai", "qwen4")
-    assert not owui.verified and (owui.image, owui.tag) == ("ghcr.io/open-webui/open-webui", "v0.14.0")
     assert litellm.verified and litellm.tag == "v1.108.15" and litellm.digest == digest(b'{"litellm": 1}')
     assert not postgres.verified and postgres.image == "docker.io/library/postgres"
     after = config.read_bytes().decode()
-    for name, ref in (("litellm", litellm), ("postgres", postgres), ("vllm", vllm), ("openwebui", owui)):
+    for name, ref in (("litellm", litellm), ("postgres", postgres), ("vllm", vllm)):
         assert read(config)[(name, "image")] == f"{ref.image}@{ref.digest}"
     assert f'image = "ghcr.io/berriai/litellm@{litellm.digest}"' in after   # in place, in its table
     new, old = after, text
-    for d in (litellm.digest, postgres.digest, vllm.digest, owui.digest):
+    for d in (litellm.digest, postgres.digest, vllm.digest):
         new = new.replace(f"@{d}", "")
-    for d in (SETTINGS.litellm.image.digest, SETTINGS.litellm.postgres_image.digest, SETTINGS.vllm.image.digest,
-              SETTINGS.openwebui.image.digest):
+    for d in (SETTINGS.litellm.image.digest, SETTINGS.litellm.postgres_image.digest, SETTINGS.vllm.image.digest):
         old = old.replace(f"@{d}", "")
     assert new == old   # nothing else in the file changed, its comments included
     verify = [c for c in runner.calls if "verify" in c]
@@ -175,7 +172,7 @@ def test_shares_are_marked_ours() -> None:
     shares = _tailnet.parse_shares(json.dumps(SERVE_STATUS), SETTINGS)
     assert [(s.url, s.target, s.ours) for s in shares] == [
         ("http://pc.tail1.ts.net:4000/v1/", "http://127.0.0.1:4000/v1/", True),
-        ("https://pc.tail1.ts.net:8443/", "http://127.0.0.1:3000", True),
+        ("https://pc.tail1.ts.net:8443/", "http://127.0.0.1:3000", False),
         ("https://pc.tail1.ts.net:8444/", "http://127.0.0.1:8100", False),
     ]
     assert _tailnet.parse_shares("not json", SETTINGS) == []
@@ -184,13 +181,12 @@ def test_shares_are_marked_ours() -> None:
 def test_share_and_unshare(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_tailnet, "tailscale_exe", lambda: "tailscale")
     runner = FakeRunner({("tailscale", "serve", "status"): Completed((), 0, json.dumps(SERVE_STATUS), "")})
-    ours = _tailnet.share(runner, SETTINGS, openwebui=False)
+    ours = _tailnet.share(runner, SETTINGS)
     assert ("tailscale", "serve", "--bg", "--http=4000", "--set-path=/v1/", "http://127.0.0.1:4000/v1/") in runner.calls
-    assert not any("--https=8443" in c for c in runner.calls)
-    assert [s.url for s in ours] == ["http://pc.tail1.ts.net:4000/v1/", "https://pc.tail1.ts.net:8443/"]
+    assert [s.url for s in ours] == ["http://pc.tail1.ts.net:4000/v1/"]
     _tailnet.unshare(runner, SETTINGS)
     assert ("tailscale", "serve", "--http=4000", "off") in runner.calls
-    assert ("tailscale", "serve", "--https=8443", "off") in runner.calls
+    assert len([c for c in runner.calls if "off" in c]) == 1   # other projects' shares stay
 
 
 def test_tailscale_failing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -202,7 +198,7 @@ def test_tailscale_failing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     with pytest.raises(ModelhearthError, match="tailscale serve failed"):
         _tailnet.share(refused, SETTINGS)
     mine = tmp_path / "config.toml"
-    mine.write_text('[tailnet]\nlitellm_http_port = ""\nopenwebui_https_port = ""\n', encoding="utf-8")
+    mine.write_text('[tailnet]\nlitellm_http_port = ""\n', encoding="utf-8")
     nothing = load_settings(mine)
     with pytest.raises(ModelhearthError, match="nothing to share"):
         _tailnet.share(FakeRunner(), nothing)

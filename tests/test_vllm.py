@@ -68,7 +68,7 @@ def test_the_compose_service() -> None:
     env = vllm["environment"]
     assert SERVED.expert_cache is not None
     assert env["PAPE_EXPERT_CACHE_HOST_ROWS"] == str(256 - SERVED.expert_cache.active + 6)   # auto
-    # A connection Open WebUI's database keeps from before may name the service vllm
+    # A container on the network may still name the service vllm
     assert vllm["networks"] == {"default": {"aliases": ["vllm"]}}
     assert "--api-key" not in json.loads(render(SETTINGS, {}, "", None))["services"]["model"]["command"]
 
@@ -126,13 +126,13 @@ def test_without_the_expert_cache_start_needs_no_extension_volume(tmp_path: Path
     stack = make(tmp_path, world, no_expert_cache())
     world.volumes.discard("modelhearth_vllm-ext")
     world.ext_head = "0" * 40   # would fail the extension check, which is skipped
-    report = stack.start(skip={"openwebui"})
+    report = stack.start()
     assert report.ok, "\n".join(lines(report))
 
 
 def test_start_reports_the_milestones_until_ready(tmp_path: Path) -> None:
     world, stack = booting(tmp_path)
-    report = stack.start(skip={"openwebui"})
+    report = stack.start()
     text = "\n".join(lines(report))
     assert report.ok, text
     ups = [c for c in world.calls if "up" in c and "model" in c]
@@ -146,7 +146,7 @@ def test_start_reports_the_milestones_until_ready(tmp_path: Path) -> None:
     # LiteLLM starts while vLLM boots: its section comes before the wait
     assert text.index("Starting Postgres and LiteLLM") < text.index("Waiting for vLLM")
     # A second start leaves the running vLLM alone
-    again = stack.start(skip={"openwebui", "litellm"})
+    again = stack.start(skip={"litellm"})
     assert again.ok and any("already running on" in line for line in lines(again))
     assert len([c for c in world.calls if "up" in c and "model" in c]) == 1
 
@@ -154,38 +154,38 @@ def test_start_reports_the_milestones_until_ready(tmp_path: Path) -> None:
 def test_the_milestones_start_at_this_run(tmp_path: Path) -> None:
     world, stack = booting(tmp_path, boot_after=3)
     world.started_at = "2026-12-11T07:30:20.458986289Z"   # a container started again keeps its earlier runs' log
-    assert stack.start(skip={"openwebui", "litellm"}).ok
+    assert stack.start(skip={"litellm"}).ok
     assert world.log_since[0] == "2026-12-11T07:30:20.458986289Z"
     world2, stack2 = booting(tmp_path / "never", boot_after=3)   # Docker's zero time: from the start
-    assert stack2.start(skip={"openwebui", "litellm"}).ok
+    assert stack2.start(skip={"litellm"}).ok
     assert world2.log_since[0] == "1970-01-01T00:00:00Z"
 
 
 def test_start_shows_a_status_line_while_it_waits(tmp_path: Path) -> None:
     world, stack = booting(tmp_path, boot_after=8, wsl=True)
-    report = stack.start(skip={"openwebui", "litellm"})
+    report = stack.start(skip={"litellm"})
     text = "\n".join(lines(report))
     assert report.ok, text
     assert "| VRAM 0.4/15.9 GiB | RAM used 24 GiB" in text
     assert world.spawned and world.spawned[0][-1] == "exec -a modelhearth-keep-wsl-up sleep infinity"
     assert "WSL stays up without a window" in text
-    stack.start(skip={"openwebui", "litellm"})
+    stack.start(skip={"litellm"})
     assert len(world.spawned) == 1   # one keep-alive, not one per start
-    kept = stack.stop(skip={"openwebui"})
-    assert kept.ok and world.keep_alive   # Open WebUI still runs, so WSL must stay up
+    kept = stack.stop(skip={"litellm"})
+    assert kept.ok and world.keep_alive   # LiteLLM may still run, so WSL must stay up
     stopped = stack.stop()
     assert stopped.ok and not world.keep_alive and "WSL may shut down" in "\n".join(lines(stopped))
 
 
 def test_the_vram_guard(tmp_path: Path) -> None:
     world, stack = booting(tmp_path, vram=[9000, 9000, 9000, 900])
-    report = stack.start(skip={"openwebui", "litellm"})
+    report = stack.start(skip={"litellm"})
     text = "\n".join(lines(report))
     assert report.ok and "waiting for VRAM: 9000 MiB in use, need < 1600" in text
     assert "VRAM in use before start: 900 MiB" in text
 
     world, stack = booting(tmp_path / "2", vram=[9000])
-    report = stack.start(skip={"openwebui", "litellm"})
+    report = stack.start(skip={"litellm"})
     assert not report.ok and any("giving up: 9000 MiB" in line for line in lines(report))
     assert not any("up" in c and "model" in c for c in world.calls)
 
@@ -194,21 +194,21 @@ def test_start_needs_the_model_and_the_extension_in_their_volumes(tmp_path: Path
     world, stack = booting(tmp_path)
     world.volumes.discard("modelhearth_models")
     with pytest.raises(ModelhearthError, match="no volume modelhearth_models yet: modelhearth setup downloads them"):
-        stack.start(skip={"openwebui", "litellm"})
+        stack.start(skip={"litellm"})
     world.volumes.add("modelhearth_models")
     world.model_in_volume = False
     with pytest.raises(ModelhearthError, match="isn't in the volume modelhearth_models"):
-        stack.start(skip={"openwebui", "litellm"})
+        stack.start(skip={"litellm"})
     world.model_in_volume = True
     world.ext_head = "0123456789ab" + "0" * 28
     with pytest.raises(ModelhearthError,
                        match=r"at 0123456789ab, vllm.extension.commit is 5ea32b949052: run modelhearth "):
-        stack.start(skip={"openwebui", "litellm"})
+        stack.start(skip={"litellm"})
 
 
 def test_a_container_that_dies_shows_its_last_lines(tmp_path: Path) -> None:
     world, stack = booting(tmp_path, vllm_dies=True)
-    report = stack.start(skip={"openwebui", "litellm"})
+    report = stack.start(skip={"litellm"})
     text = "\n".join(lines(report))
     assert not report.ok and "the container stopped. Its last log lines:" in text and "model log line" in text
 
@@ -216,7 +216,7 @@ def test_a_container_that_dies_shows_its_last_lines(tmp_path: Path) -> None:
 def test_a_failed_docker_call_while_booting_is_not_a_stopped_container(tmp_path: Path) -> None:
     world, stack = booting(tmp_path, boot_after=6)
     world.inspect_failures = 2   # as when WSL is busy loading the model
-    report = stack.start(skip={"openwebui", "litellm"})
+    report = stack.start(skip={"litellm"})
     text = "\n".join(lines(report))
     assert report.ok and "the container stopped" not in text and "ready on http://localhost:8000" in text, text
 
@@ -224,7 +224,7 @@ def test_a_failed_docker_call_while_booting_is_not_a_stopped_container(tmp_path:
 def test_start_refuses_a_second_vllm(tmp_path: Path) -> None:
     world = World()
     stack = make(tmp_path, world)   # something else answers on :8000
-    report = stack.start(skip={"openwebui", "litellm"})
+    report = stack.start(skip={"litellm"})
     assert not report.ok and any("something else answers" in line for line in lines(report))
     assert not any("up" in c and "model" in c for c in world.calls)
 
@@ -234,7 +234,7 @@ def test_start_names_an_older_container_on_the_port_and_starts_litellm_anyway(tm
     # (still loading, so nothing answered yet), vLLM's start failed and LiteLLM never came up.
     world, stack = booting(tmp_path, on_8000=["vllm"])
     world.created.add("model")   # this stack's container, stopped
-    report = stack.start(skip={"openwebui"})
+    report = stack.start()
     text = "\n".join(lines(report))
     assert not report.ok and "the container vllm, not this stack's, holds port 8000" in text, text
     assert "docker update --restart=no vllm, then docker stop vllm" in text
@@ -252,7 +252,7 @@ def test_a_container_from_before_the_rename_goes_first(tmp_path: Path) -> None:
     world, stack = booting(tmp_path)
     world.created.add("vllm")
     world.running.add("vllm")
-    report = stack.start(skip={"openwebui", "litellm"})
+    report = stack.start(skip={"litellm"})
     text = "\n".join(lines(report))
     assert report.ok and "removed the container of the part's old name, vllm" in text, text
     assert "vllm" not in world.created and "model" in world.running
@@ -261,7 +261,7 @@ def test_a_container_from_before_the_rename_goes_first(tmp_path: Path) -> None:
 
     world.created.add("vllm")
     world.running.add("vllm")
-    assert stack.stop(skip={"openwebui", "litellm"}).ok and not world.running
+    assert stack.stop(skip={"litellm"}).ok and not world.running
 
 
 def test_the_key_file_is_also_read_where_it_was_before(tmp_path: Path) -> None:
@@ -279,11 +279,11 @@ def test_restart_status_and_test(tmp_path: Path) -> None:
     world, stack = booting(tmp_path)
     statuses = {s.part.value: s for s in stack.status()}
     assert statuses["model"].state == "missing"
-    assert stack.start(skip={"openwebui", "litellm"}).ok
+    assert stack.start(skip={"litellm"}).ok
     vllm = {s.part.value: s for s in stack.status()}["model"]
     assert (vllm.state, vllm.detail) == ("running", "local/qwen4-35b-a3b on vLLM")
 
-    tested = stack.test(skip={"openwebui", "litellm"})
+    tested = stack.test(skip={"litellm"})
     text = "\n".join(lines(tested))
     assert tested.ok, text
     assert "model list includes qwen4" in text and "chat completion (8 tokens)" in text
@@ -294,9 +294,9 @@ def test_restart_status_and_test(tmp_path: Path) -> None:
     assert any(c[-2:] == ("stop", "model") for c in world.calls)
     assert any("--force-recreate" in c for c in world.calls)
 
-    stack.stop(skip={"openwebui", "litellm"})
+    stack.stop(skip={"litellm"})
     assert {s.part.value: s for s in stack.status()}["model"].state == "stopped"
-    failed = stack.test(skip={"openwebui", "litellm"})
+    failed = stack.test(skip={"litellm"})
     assert not failed.ok and any("not answering" in line for line in lines(failed))
 
 
@@ -308,7 +308,7 @@ def test_logs(tmp_path: Path) -> None:
 
 def test_activity(tmp_path: Path) -> None:
     world, stack = booting(tmp_path)
-    assert stack.start(skip={"openwebui", "litellm"}).ok
+    assert stack.start(skip={"litellm"}).ok
     world.metrics = [prom(), prom(running=1), prom(running=1, live_ptok=800),
                      prom(done=1, ptok=3200, computed=800, pre_t=1.0, gtok=440, dec_t=5.0, live_ptok=800,
                           live_gtok=440)]

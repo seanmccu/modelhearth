@@ -5,7 +5,6 @@ Internal, like the rest of the Python API: the commands are the public interface
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -14,10 +13,9 @@ from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from secrets import token_urlsafe
 from typing import Literal
 
-from . import _bench, _compose, _config, _litellm, _openwebui, _pin, _project, _setup, _tailnet, _use, _userconfig
+from . import _bench, _compose, _config, _litellm, _pin, _project, _setup, _tailnet, _use, _userconfig
 from ._docker import Compose, Docker
 from ._engine import Engine, Place
 from ._engines import engine_for
@@ -30,12 +28,9 @@ from ._server import ModelServer, remove_old_container
 from ._settings import APP_NAME, HOME_ENV_VAR, Part, Settings
 from ._types import BenchResult, PartState, PartStatus, PinResult, Share
 
-OWUI_LIMIT = 5 * 60                         # seconds Open WebUI may take (it migrates its database on start)
-OWUI_OFF = "Open WebUI is off (openwebui.enabled), so this stack runs without it"
-
 
 def parts(names: Collection[Part | str]) -> set[Part]:
-    """Part names checked: SettingsError for one that isn't model, litellm or openwebui."""
+    """Part names checked: SettingsError for one that isn't model or litellm."""
     found = set()
     for name in names:
         try:
@@ -55,7 +50,7 @@ def _repo_digest(image: str) -> str:
 
 
 class Stack:
-    """The local AI stack on this computer: the local model (with an NVIDIA GPU), LiteLLM with its Postgres, Open WebUI.
+    """The local AI stack on this computer: the local model (with an NVIDIA GPU), LiteLLM with its Postgres.
 
     runner and http default to the real ones; tests pass fakes. data_dir is where secrets, keys and reports are
     kept (default: the home folder, ~/.modelhearth or the one MODELHEARTH_HOME names).
@@ -72,7 +67,6 @@ class Stack:
         self._sleep: Callable[[float], None] = time.sleep
         self._clock: Callable[[], float] = time.monotonic
         self._environ: Mapping[str, str] = os.environ
-        self._backups = Path.home() / "openwebui-backups"   # Open WebUI's backups, as the PowerShell scripts kept them
         # What setup looks at on this computer (tests replace them)
         self._home = Path.home()
         self._which: Callable[[str], str | None] = shutil.which
@@ -106,12 +100,10 @@ class Stack:
             server.check_files()      # before LiteLLM is pointed at a model that can't start
         if Part.MODEL not in chosen and Part.LITELLM in chosen:
             self._warn_old_container(r)
-        # LiteLLM and Open WebUI first: they don't need the GPU, so a model that has to wait for VRAM or can't
-        # start (its port taken) doesn't keep the gateway down
+        # LiteLLM first: it doesn't need the GPU, so a model that has to wait for VRAM or can't start (its port
+        # taken) doesn't keep the gateway down
         if Part.LITELLM in chosen:
             self._start_litellm(r)
-        if Part.OPENWEBUI in chosen:
-            self._start_openwebui(r)   # after LiteLLM, which makes its key
         if server is not None and server.launch(r) and wait:
             server.wait(r)
         return r
@@ -124,10 +116,6 @@ class Stack:
             return r
         self._docker.check(self._sleep)
         compose = self._compose()
-        if Part.OPENWEBUI in chosen:
-            r.section("Open WebUI")
-            compose.stop(["openwebui"])
-            r.good("stopped (its accounts and chats stay in their volume)")
         if Part.LITELLM in chosen:
             r.section("LiteLLM")
             compose.stop(["litellm", "db"])
@@ -147,12 +135,7 @@ class Stack:
         the local model's entry)."""
         p = parts([part]).pop()
         r = Report(on_line)
-        if p is Part.OPENWEBUI and not self._settings.openwebui.enabled:
-            raise SettingsError([f"{OWUI_OFF}: modelhearth setup --openwebui yes turns it on"])
         self._docker_ready(r)
-        if p is Part.OPENWEBUI:
-            self._start_openwebui(r, recreate=True)
-            return r
         if p is Part.MODEL:
             server = self._model_server()
             if self._no_model is not None or server is None:
@@ -227,13 +210,13 @@ class Stack:
         if booting and server.wait(r):
             self._test_model(r)
             if gateway is not None:
-                keys = {c.name: key for c in settings.clients if (key := self._secrets.key(c.name))}
+                keys = {c.name: key for c in settings.litellm.clients if (key := self._secrets.key(c.name))}
                 r.section("Through LiteLLM")
                 _litellm.local_check(settings, self._http, self.gateway_url, keys, True, r)
 
     def status(self) -> list[PartStatus]:
         """One status per part."""
-        return [self._model_status(), self._litellm_status(), self._openwebui_status()]
+        return [self._model_status(), self._litellm_status()]
 
     def test(self, *, skip: Collection[Part | str] = (), on_line: OnLine | None = None) -> Report:
         """Each part's checks: answers, pinned images, cloud models through LiteLLM, the client keys' limits."""
@@ -243,8 +226,6 @@ class Stack:
             self._test_model(r)
         if Part.LITELLM in chosen:
             self._test_litellm(r)
-        if Part.OPENWEBUI in chosen:
-            self._test_openwebui(r)
         return r
 
     def _test_model(self, r: Report) -> None:
@@ -307,11 +288,9 @@ class Stack:
     def client_key(self, name: str) -> str:
         """The LiteLLM key of one client (a [litellm.keys.<name>] table). NotRunning before the first start."""
         if self._settings.litellm.client(name) is None:
-            names = " ".join(c.name for c in self._settings.litellm.clients)
+            names = " ".join(c.name for c in self._settings.litellm.clients) or "none"
             raise SettingsError([f"'{name}' is not a client key (litellm.keys has {names})"])
         key = self._secrets.key(name)
-        if key is None and name not in {c.name for c in self._settings.clients}:
-            raise NotRunning(f"no key for {name}: {OWUI_OFF}")
         if key is None:
             raise NotRunning(f"no key for {name} yet: modelhearth start (or modelhearth sync-keys) makes it")
         return key
@@ -329,61 +308,17 @@ class Stack:
 
     # Tailnet
 
-    def share(self, *, openwebui: bool = True) -> list[Share]:
-        """Shares LiteLLM's /v1 (and Open WebUI over HTTPS, unless it is off) on the tailnet."""
-        return _tailnet.share(self._runner, self._settings, openwebui=openwebui)
+    def share(self) -> list[Share]:
+        """Shares LiteLLM's /v1 on the tailnet."""
+        return _tailnet.share(self._runner, self._settings)
 
-    def unshare(self, *, openwebui: bool = True) -> None:
-        """Stops this stack's tailnet shares. Other projects' shares stay."""
-        _tailnet.unshare(self._runner, self._settings, openwebui=openwebui)
+    def unshare(self) -> None:
+        """Stops this stack's tailnet share. Other projects' shares stay."""
+        _tailnet.unshare(self._runner, self._settings)
 
     def shares(self) -> list[Share]:
         """Every tailnet share on this computer, this stack's and other projects'."""
         return _tailnet.shares(self._runner, self._settings)
-
-    # Open WebUI's data
-
-    def backup(self, dest_dir: Path | None = None) -> Path:
-        """Open WebUI's data (accounts, chats, settings, uploads, its secret key) as a zip in dest_dir (default
-        ~/openwebui-backups). Open WebUI stops for it and starts again. Returns the zip's path."""
-        self._docker.check(self._sleep)
-        if self._docker.inspect("volume", self._owui_volume) is None:
-            raise ModelhearthError(f"no Open WebUI data yet (no volume {self._owui_volume})")
-        compose = self._compose()
-        was_running = self._owui_running(compose)
-        if was_running:
-            compose.stop(["openwebui"])   # its database is consistent only when nothing writes to it
-        try:
-            return self._backup_volume(dest_dir or self._backups)
-        finally:
-            if was_running:
-                compose.up(["openwebui"])
-
-    def restore(self, zip_path: Path) -> Path | None:
-        """Replaces Open WebUI's data with a backup (made by `backup` or the PowerShell version's script). The data
-        it replaces is backed up first; returns that zip, or None when there was none. Open WebUI starts again if it
-        ran."""
-        zip_path = zip_path.resolve()
-        if "data/webui.db" not in _openwebui.entries(zip_path):
-            raise ModelhearthError(f"{zip_path} is not an Open WebUI backup: there is no data/webui.db in it")
-        self._docker.check(self._sleep)
-        compose = self._compose()
-        was_running = self._owui_running(compose)
-        if was_running:
-            compose.stop(["openwebui"])
-        before = None
-        if self._docker.inspect("volume", self._owui_volume) is not None:
-            before = self._backup_volume(self._backups, "before-restore")
-        volume = self._docker.create_volume(_project.PROJECT, _project.OWUI_VOLUME)
-        self._owui_python(["-v", f"{volume}:/data", "-v", f"{self._docker.host_path(zip_path.parent)}:/backup:ro"],
-                          _openwebui.restore_script(zip_path.name))
-        self._owui_python(["-v", f"{volume}:{_openwebui.DATA}"], _openwebui.connection_fix_script(self._settings))
-        secret = _openwebui.secret_in(zip_path)
-        if secret:
-            _litellm.write_private(self._owui_secret_file, secret + "\n")
-        if was_running:
-            self._compose().up(["openwebui"], recreate=True)
-        return before
 
     # Setup and upgrades
 
@@ -424,7 +359,7 @@ class Stack:
             f"(config) image={engine.image.rpartition('sha256:')[2]}")
         gpu = self._docker.gpu_query("name,driver_version,memory.used,memory.total")
         say(", ".join(gpu) if gpu else "GPU: nvidia-smi didn't answer")
-        say("note: other clients (Open WebUI, tailnet users, agents) skew results; pause them first")
+        say("note: other clients (apps, tailnet users, agents) skew results; pause them first")
         rates: list[float] = []
         totals: dict[int, float] = {}
         prefill: float | None = None
@@ -477,13 +412,10 @@ class Stack:
 
     def _in_use(self, chosen: set[Part], r: Report) -> set[Part]:
         """The parts this stack uses, without --skip for the others: a cloud-only stack, or one on a Mac, leaves the
-        local model out, and one with openwebui.enabled off leaves Open WebUI out."""
+        local model out."""
         if Part.MODEL in chosen and self._no_model is not None:
             r.say(self._no_model)
             chosen = chosen - {Part.MODEL}
-        if Part.OPENWEBUI in chosen and not self._settings.openwebui.enabled:
-            r.say(OWUI_OFF)
-            chosen = chosen - {Part.OPENWEBUI}
         return chosen
 
     def _docker_ready(self, r: Report) -> None:
@@ -517,10 +449,8 @@ class Stack:
 
     def _compose_for(self, secrets: _litellm.Secrets | None) -> Compose:
         env, password = (secrets.litellm_env, secrets.db_password) if secrets else ({}, "")
-        owui_key = self._secrets.key("openwebui") if self._settings.litellm.client("openwebui") else None
-        text = _compose.render(self._settings, env, password, self._model_key(),
-                               owui_secret=self._owui_secret() or "", owui_key=owui_key)
-        return self._docker.compose(_project.PROJECT, text)
+        return self._docker.compose(_project.PROJECT,
+                                    _compose.render(self._settings, env, password, self._model_key()))
 
     def _compose(self) -> Compose:
         """The project, with LiteLLM's secrets when it is set up (the model doesn't need them)."""
@@ -620,143 +550,3 @@ class Stack:
             url = f"http://localhost:{self._settings.model.port}/v1"
             return PartStatus(Part.MODEL, "running", url, "not in the model list (cloud-only)")
         return server.status()
-
-    def _openwebui_status(self) -> PartStatus:
-        url = self._owui_url
-        if not self._settings.openwebui.enabled:
-            try:
-                running = self._owui_running(self._compose())
-            except (CommandFailed, NotRunning):
-                running = False
-            if running:
-                return PartStatus(Part.OPENWEBUI, "running", url, "turned off in the settings, but still running "
-                                  "(modelhearth stop --skip model,litellm)")
-            return PartStatus(Part.OPENWEBUI, "off", None, "turned off (openwebui.enabled)")
-        up = self._answers(f"{url}/health")
-        try:
-            c = self._compose().container("openwebui")
-        except (CommandFailed, NotRunning) as e:
-            return PartStatus(Part.OPENWEBUI, "running" if up else "stopped", url,
-                              f"Docker isn't answering: {str(e)[:100]}")
-        if c is None:
-            if up:
-                return PartStatus(Part.OPENWEBUI, "running", url, "not this stack's container")
-            return PartStatus(Part.OPENWEBUI, "missing", url, "not started yet (modelhearth start)")
-        if c.state != "running":
-            return PartStatus(Part.OPENWEBUI, "stopped", url, "stopped (modelhearth start)")
-        if not up:
-            return PartStatus(Part.OPENWEBUI, "starting", url, "starting (modelhearth logs openwebui)")
-        return PartStatus(Part.OPENWEBUI, "running", url, f"compose project {_project.PROJECT}")
-
-    # Open WebUI
-
-    @property
-    def _owui_url(self) -> str:
-        return f"http://localhost:{self._settings.openwebui.port}"
-
-    @property
-    def _owui_volume(self) -> str:
-        return _project.volume(_project.OWUI_VOLUME)
-
-    @property
-    def _owui_secret_file(self) -> Path:
-        return self._data_dir / "openwebui" / "secret_key"
-
-    def _owui_secret(self) -> str | None:
-        """Open WebUI's WEBUI_SECRET_KEY (<data>/openwebui/secret_key): it signs logins, so it must not change."""
-        try:
-            return self._owui_secret_file.read_text(encoding="utf-8").strip() or None
-        except FileNotFoundError:
-            return None
-
-    def _owui_running(self, compose: Compose) -> bool:
-        c = compose.container("openwebui")
-        return c is not None and c.state == "running"
-
-    def _owui_python(self, mounts: list[str], script: str) -> str:
-        """Runs a Python script in Open WebUI's image (sent on stdin) with these mounts; returns what it printed."""
-        user: list[str] = []
-        getuid, getgid = getattr(os, "getuid", None), getattr(os, "getgid", None)
-        if self._docker.mode == "native" and getuid and getgid:
-            user = ["--user", f"{getuid()}:{getgid()}"]   # files it writes in your folders stay yours
-        done = self._docker.run(["run", "--rm", "-i", *user, *mounts, "--entrypoint", "python3",
-                                 self._settings.openwebui.image.pinned, "-"], input=script, timeout=900)
-        return done.stdout.strip()
-
-    def _backup_volume(self, dest_dir: Path, label: str = "") -> Path:
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        name = f"openwebui-{datetime.now():%Y%m%d-%H%M%S}{'-' + label if label else ''}.zip"
-        self._owui_python(["-v", f"{self._owui_volume}:/data:ro", "-v", f"{self._docker.host_path(dest_dir)}:/backup"],
-                          _openwebui.backup_script(name, self._owui_secret()))
-        return dest_dir / name
-
-    def _start_openwebui(self, r: Report, *, recreate: bool = False) -> None:
-        r.section("Open WebUI")
-        url = self._owui_url
-        compose = self._compose()
-        c = compose.container("openwebui")
-        if c is not None and c.state == "running" and not recreate and self._answers(f"{url}/health"):
-            r.good(f"already running on {url}")
-            return
-        if c is None and self._answers(f"{url}/health"):
-            r.bad(f"something else answers on {url} (another Open WebUI?): not "
-                  "starting a second one")
-            return
-        if self._owui_secret() is None:
-            _litellm.write_private(self._owui_secret_file, token_urlsafe(32) + "\n")
-            r.good(f"made Open WebUI's secret key ({self._owui_secret_file}; it keeps logins valid)")
-        if self._settings.litellm.client("openwebui") is None or self._secrets.key("openwebui") is None:
-            r.warn("no LiteLLM key for openwebui ([litellm.keys.openwebui], then modelhearth start): a new install "
-                   "talks to the local model directly")
-        compose = self._compose()   # again, with the secret key
-        compose.up(["openwebui"], recreate=recreate)
-        t0 = self._clock()
-        while not self._answers(f"{url}/health"):
-            if not self._owui_running(compose):
-                r.bad("Open WebUI's container stopped. Its last log lines:")
-                lines = compose.logs("openwebui", tail=25, follow=False)
-                for line in lines if isinstance(lines, list) else []:
-                    r.say(f"  {line}")
-                return
-            if self._clock() - t0 >= OWUI_LIMIT:
-                r.bad("Open WebUI isn't answering after 5 min: modelhearth logs openwebui --follow shows why")
-                return
-            self._sleep(3)
-        r.good(f"ready on {url}")
-        self._check_digest(compose, "openwebui", self._settings.openwebui.image.pinned, "openwebui.image", r)
-
-    def _test_openwebui(self, r: Report) -> None:
-        url = self._owui_url
-        r.section(f"Open WebUI on {url}")
-        if not self._answers(f"{url}/health"):
-            r.bad(f"not answering on {url} (modelhearth start)")
-            return
-        r.good("Open WebUI health")
-        compose = self._compose()
-        try:
-            self._check_digest(compose, "openwebui", self._settings.openwebui.image.pinned, "openwebui.image", r)
-        except ModelhearthError as e:
-            r.bad(str(e))
-        c = compose.container("openwebui")
-        if c is None:
-            return
-        done = self._docker.run(["exec", "-i", c.id, "python3", "-"], input=_openwebui.check_script(
-            self._settings.litellm.port), check=False, timeout=60)
-        try:
-            found = json.loads(done.stdout.strip().splitlines()[-1])
-        except (ValueError, IndexError):
-            r.bad(f"couldn't check Open WebUI's connections: {(done.stderr or done.stdout)[-200:]}")
-            return
-        target = f"http://litellm:{self._settings.litellm.port}"
-        if found.get("litellm") == "200":
-            r.good(f"reaches LiteLLM at {target} on the project's network")
-        else:
-            r.bad(f"can't reach LiteLLM at {target}: {found.get('litellm')}")
-        urls = [u for u in found.get("urls", []) if isinstance(u, str)]
-        stale = [u for u in urls if u.startswith(tuple(_openwebui.moves(self._settings)))]
-        if stale:
-            r.bad(f"its connection {stale[0]} points at localhost, which the container can't reach: Admin Panel > "
-                  f"Settings > Connections, use {target}/v1")
-        elif urls:
-            r.good(f"connections: {', '.join(urls)}")
-

@@ -4,9 +4,8 @@ it stops with a clear message where you have to act.
 
 On Windows: the NVIDIA driver, .wslconfig, the WSL distro, then the Linux steps in it. On Linux: the Linux steps
 (Docker Engine, the NVIDIA Container Toolkit, the images, the extension and the model). On a Mac, or without an
-NVIDIA GPU: Docker and the images LiteLLM and Open WebUI need, since the local model can't run there. With no
-local model in the model list (a cloud-only stack): the same, on any computer. Open WebUI's image only when it is on
-([openwebui] enabled).
+NVIDIA GPU: Docker and the images LiteLLM needs, since the local model can't run there. With no local model in the
+model list (a cloud-only stack): the same, on any computer.
 """
 
 from __future__ import annotations
@@ -130,13 +129,12 @@ class Setup:
     def _this_computer(self, r: Report) -> bool:
         """The checks before anything is installed. Returns whether the local model can run here (an NVIDIA GPU)."""
         r.section("This computer")
-        rest = "LiteLLM and Open WebUI" if self._settings.openwebui.enabled else "LiteLLM"
         if self._settings.local_model is None:
             r.good(f"no local model in the model list ({self._settings.litellm.models_file}): no GPU needed, setting "
-                   f"up {rest} only")
+                   "up LiteLLM only")
             return False
         if self._docker.platform == "darwin":
-            r.warn(f"a Mac has no NVIDIA GPU, so it can't run the local model: setting up {rest} "
+            r.warn("a Mac has no NVIDIA GPU, so it can't run the local model: setting up LiteLLM "
                    "only, for cloud models (modelhearth start leaves the model out here)")
             return False
         found = self._windows_gpu() if self._windows else self._docker.gpu_query("name,driver_version,memory.total")
@@ -144,7 +142,7 @@ class Setup:
             if self._windows:
                 r.bad("nvidia-smi not found: install the NVIDIA driver (with WSL support) first")
                 return False
-            r.warn(f"no NVIDIA GPU (nvidia-smi): the local model can't run here, setting up {rest} only")
+            r.warn("no NVIDIA GPU (nvidia-smi): the local model can't run here, setting up LiteLLM only")
             return False
         r.good(f"{found[0]}, driver {found[1]}, {found[2]}")
         ram = self._ram()
@@ -285,12 +283,7 @@ class Setup:
     def _images(self, r: Report) -> None:
         r.section("Images (pinned by digest in the defaults)")
         s = self._settings
-        images = [s.litellm.image, s.litellm.postgres_image]
-        if s.openwebui.enabled:
-            images.append(s.openwebui.image)
-        else:
-            r.say("Open WebUI is off (openwebui.enabled), so not its image")
-        for image in images:
+        for image in (s.litellm.image, s.litellm.postgres_image):
             if self._docker.inspect("image", image.pinned) is not None:
                 r.good(f"{image.repo}:{image.tag} is here")
                 continue

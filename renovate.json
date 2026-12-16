@@ -43,14 +43,6 @@
   ],
   "packageRules": [
     {
-      "description": "Open WebUI (tailnet-exposed): the official image, tag and digest. Its database migrates on start and may not go back.",
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["ghcr.io/open-webui/open-webui"],
-      "prBodyNotes": [
-        "**Apply:** `uv run modelhearth backup` first (keep the zip it names), then `uv run modelhearth restart openwebui`. **Rollback:** revert, then `uv run modelhearth restore <that zip>` and `uv run modelhearth restart openwebui`: the new version may have migrated the database. Then run `uv run modelhearth test`."
-      ]
-    },
-    {
       "description": "LiteLLM (tailnet-exposed): the 1.108 LTS line only. Renovate bumps the version; modelhearth pin resolves and cosign-verifies the digest.",
       "matchDatasources": ["pypi"],
       "matchPackageNames": ["litellm"],
@@ -80,7 +72,7 @@
       "matchPackageNames": ["docker.io/library/postgres"],
       "allowedVersions": "/^16$/",
       "prBodyNotes": [
-        "**Apply:** `uv run modelhearth start --skip model,openwebui` (recreates Postgres on the new digest), then `uv run modelhearth test`."
+        "**Apply:** `uv run modelhearth start --skip model` (recreates Postgres on the new digest), then `uv run modelhearth test`."
       ]
     },
     {

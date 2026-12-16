@@ -217,7 +217,7 @@ def test_start_status_and_test(tmp_path: Path) -> None:
     world.volumes.add("modelhearth_models")
     s = settings(tmp_path / "mine")
     stack = make(tmp_path / "data", world, s)
-    started = stack.start(skip={"openwebui"})
+    started = stack.start()
     text = "\n".join(lines(started))
     assert started.ok, text
     assert "launched (context 131072, up to 4 requests at once, KV int8, vision on, name: qwen4, api key: off)" in text
@@ -449,10 +449,10 @@ def test_an_upgrade_without_setup_leaves_the_running_model(tmp_path: Path) -> No
     with pytest.raises(ModelhearthError, match="modelhearth setup makes it"):
         stack.start()
     assert "vllm" in world.running and "litellm" not in world.running
-    report = stack.start(skip={"model", "openwebui"})
+    report = stack.start(skip={"model"})
     assert "still runs in the container of its old name, vllm" in "\n".join(lines(report))
     world.image_here, world.boot_after = True, 0
-    stack.start(skip={"openwebui"})
+    stack.start()
     assert "vllm" not in world.running and "model" in world.running
 
 

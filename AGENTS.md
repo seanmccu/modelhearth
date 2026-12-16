@@ -1,7 +1,7 @@
 # Working on modelhearth
 
 This repo sets up and runs a local AI stack on one Windows PC: vLLM in WSL2, a LiteLLM gateway that gives each
-client its own key and adds cloud models through OpenRouter, Open WebUI and Tailscale shares. Its whole point is that
+client its own key and adds cloud models through OpenRouter, and a Tailscale share. Its whole point is that
 a fresh PC can be rebuilt from it. These rules apply to any agent changing this repo.
 
 Paths below are from this folder, the top of the repo; docs and messages name files the same way:
@@ -12,7 +12,7 @@ Paths below are from this folder, the top of the repo; docs and messages name fi
 - Any change to the local setup that a fresh PC would need must land in the repo in the same change: what a computer
   needs (WSL, `.wslconfig`, Docker, the NVIDIA toolkit, the volumes) in `modelhearth setup` (`src/modelhearth/_setup.py`,
   and `src/modelhearth/payload/host-setup.sh` for what runs as root), container and process flags in the package
-  (`src/modelhearth/_compose.py`, `src/modelhearth/_vllm.py`, `src/modelhearth/_openwebui.py`), a local model's engine and
+  (`src/modelhearth/_compose.py`, `src/modelhearth/_vllm.py`, `src/modelhearth/_basalt.py`), a local model's engine and
   its own flags in its entry in `src/modelhearth/defaults/models.toml`, settings in `src/modelhearth/defaults/config.toml`.
   A manual fix on the machine that isn't captured here is lost on the next PC.
 - `setup` and `start` are idempotent: safe to re-run after a failure, with checks before installs. Keep them that
@@ -44,7 +44,7 @@ Then search the README and the commands' `--help` for the old name or value befo
 
 ## Never
 
-- Commit secrets, keys, tokens or private data (Open WebUI backups, LiteLLM keys). Secrets live in the package's home
+- Commit secrets, keys, tokens or private data (LiteLLM keys). Secrets live in the package's home
   folder (`~\.modelhearth\`) and in Docker volumes, never in the repo. Check `.gitignore` covers any new generated file
   that could hold one.
 - Push, or commit to `main`. Commit on the working branch; the maintainer pushes after testing.

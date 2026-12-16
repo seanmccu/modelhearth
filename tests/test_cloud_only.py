@@ -22,7 +22,7 @@ def test_start_and_test_leave_vllm_out_without_skip(tmp_path: Path) -> None:
     text = "\n".join(lines(report))
     assert report.ok, text
     assert "there is no local model in the model list" in text
-    assert "model" not in world.running and {"litellm", "openwebui"} <= world.running
+    assert "model" not in world.running and {"db", "litellm"} <= world.running
     path = tmp_path / "litellm" / "litellm.env"
     path.write_text(path.read_text() + "OPENROUTER_API_KEY=or-key\n")
     report = s.test()

@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from ._settings import Part
 
-# off: not used (a cloud-only stack has no local model, and Open WebUI can be turned off)
+# off: not used (a cloud-only stack, or one on a Mac, has no local model)
 PartState = Literal["running", "starting", "stopped", "missing", "off"]
 
 
@@ -22,8 +22,8 @@ class PartStatus:
 
 @dataclass(frozen=True)
 class Share:
-    url: str                 # https://<pc>.<tailnet>.ts.net:8443/
-    target: str              # http://127.0.0.1:3000
+    url: str                 # http://<pc>.<tailnet>.ts.net:4000/v1/
+    target: str              # http://127.0.0.1:4000/v1/
     ours: bool               # False: another project's share, left alone
 
 
