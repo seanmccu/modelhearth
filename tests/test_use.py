@@ -13,9 +13,11 @@ import pytest
 from conftest import MINE
 from stackworld import World, cloud_only, lines, make
 
-from modelhearth import Settings, SettingsError, Stack, _use, load_settings
+from modelhearth import ModelhearthError, Settings, SettingsError, Stack, _use, load_settings
 from modelhearth._litellm import SecretStore
 from modelhearth._report import Report
+from modelhearth._server import ModelServer
+from modelhearth._stack import _repo_digest
 from modelhearth.cli import main
 
 A, B = "local/qwen4-35b-a3b", "local/qwen4-small"
@@ -98,6 +100,34 @@ def test_a_model_that_does_not_start_says_how_to_go_back(tmp_path: Path) -> None
     report = stack.use(B)
     text = "\n".join(lines(report))
     assert not report.ok and "the container stopped" in text and f"to go back: modelhearth use {A}" in text
+
+
+def test_an_error_halfway_says_how_to_go_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, stack = booted(tmp_path)
+
+    def fail(self: ModelServer, r: Report, *, recreate: bool = False) -> bool:
+        raise ModelhearthError("the port is taken")
+    monkeypatch.setattr(ModelServer, "launch", fail)
+    report = stack.use(B)
+    text = "\n".join(lines(report))
+    assert not report.ok and "the port is taken" in text and f"to go back: modelhearth use {A}" in text
+
+
+def test_use_does_not_put_an_unread_model_list_in_use(tmp_path: Path) -> None:
+    unread = tmp_path / "models.toml"
+    unread.write_text("", encoding="utf-8")
+    with pytest.raises(SettingsError, match="isn't in use, since there's no config.toml beside it"):
+        _use.check_list(tmp_path / "config.toml", tmp_path / "defaults" / "models.toml")
+    (tmp_path / "config.toml").write_text("", encoding="utf-8")
+    _use.check_list(tmp_path / "config.toml", unread)
+
+
+@pytest.mark.parametrize("written", ["org/x@sha256:1", "docker.io/org/x@sha256:1", "org/x:tag@sha256:1",
+                                     "docker.io/org/x:tag@sha256:1"])
+def test_an_image_is_compared_the_way_docker_lists_it(written: str) -> None:
+    assert _repo_digest(written) == "org/x@sha256:1"
+    assert _repo_digest("localhost:5000/x@sha256:1") == "localhost:5000/x@sha256:1"
+    assert _repo_digest("modelhearth-basalt:0.7.3-abc") == "modelhearth-basalt:0.7.3-abc"
 
 
 def test_use_leaves_a_stopped_litellm_alone(tmp_path: Path) -> None:

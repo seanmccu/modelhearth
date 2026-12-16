@@ -17,6 +17,11 @@ import time
 import urllib.error
 import urllib.request
 
+try:
+    import fcntl
+except ImportError:                  # the tests on Windows: the container is Linux
+    fcntl = None
+
 HEADER = struct.Struct("<8sIIQ")     # magic, version, sections, the file's size
 ENTRY = struct.Struct("<64sQQ")      # a section's name, offset and size, then its sha256 and padding
 ENTRY_SIZE, TABLE_AT, HEADER_SIZE = 128, 64, 65536
@@ -85,6 +90,7 @@ def download(url, part, size):
         first = have if first is None else first
         if have >= size:
             break
+        before = have
         try:
             with fetch(url, have) as answer, open(part, "ab") as out:
                 if answer.status != 206:
@@ -98,6 +104,8 @@ def download(url, part, size):
                         speed = (have - first) / max(time.monotonic() - t0, 0.001) / 1e6
                         print(f"    {have * 100 // size:3}%  {have / 1e9:.1f} of {size / 1e9:.1f} GB  "
                               f"{speed:.0f} MB/s", flush=True)
+            if have == before:
+                misses += 1          # an answer with nothing in it
         except urllib.error.HTTPError as e:
             if e.code < 500 and e.code != 429:
                 raise Stop(f"the download stopped: HTTP {e.code}") from e
@@ -111,9 +119,23 @@ def download(url, part, size):
                 time.sleep(min(2 ** misses, 60))
 
 
+def lock(folder):
+    """One download at a time in the folder: two would write into the same file. Held until this program ends."""
+    if fcntl is None:
+        return None
+    held = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise Stop("another download of it is still running, in another terminal or left by one that was closed: run "
+                   "this again when it has finished") from None
+    return held
+
+
 def main(url, path, sha256, version, architectures):
     size = check(url, int(version), architectures.split(","))
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    lock(os.path.dirname(path))
     part, done = path + ".part", path + ".sha256"
     if os.path.exists(path) and not os.path.exists(part):
         os.replace(path, part)       # there without its .sha256, or another file's: checked again below

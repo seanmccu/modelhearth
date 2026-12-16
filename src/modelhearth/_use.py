@@ -11,6 +11,7 @@ from typing import Any
 
 from . import _config
 from ._errors import SettingsError
+from ._models import MODELS_NAME
 from ._settings import ENV_PREFIX, Settings
 
 _TABLE = re.compile(r"(?m)^[ \t]*\[[ \t]*model[ \t]*\][ \t]*(#.*)?$")
@@ -33,6 +34,15 @@ def check(settings: Settings, name: str, environ: Mapping[str, str]) -> None:
     if environ.get(variable, name) != name:
         raise SettingsError([f"the environment variable {variable} is {environ[variable]}, which wins over "
                              "config.toml: unset it first"])
+
+
+def check_list(config: Path, models_file: Path | None) -> None:
+    """SettingsError when making the user's config.toml would put another model list in use: one beside it that isn't
+    read yet, because there is no config.toml."""
+    beside = config.parent / MODELS_NAME
+    if not config.is_file() and beside.is_file() and beside != models_file:
+        raise SettingsError([f"{beside} isn't in use, since there's no {config.name} beside it, and modelhearth use "
+                             f"would make one: rename {beside.name}, or make an empty {config.name} to use that list"])
 
 
 def with_use(text: str, name: str) -> str | None:

@@ -35,6 +35,8 @@ class Builder(FakeRunner):
 
     def run(self, args: Sequence[str], **kwargs: object) -> Completed:
         self.calls.append(tuple(args))
+        if tuple(args[-2:]) == ("buildx", "version"):
+            return Completed(tuple(args), 0, "", "")
         assert tuple(args[-4:-1]) == ("docker", "image", "inspect"), args
         here = args[-1] in self.images
         return Completed(tuple(args), 0 if here else 1, "[{}]" if here else "[]", "")

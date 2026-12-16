@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -14,6 +15,8 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from conftest import MINE
@@ -67,6 +70,7 @@ class BasaltWorld(World):
         super().__init__()
         self.written = SHA                 # the .sha256 beside the file; "": no file
         self.image_here = True
+        self.buildx = True
         self.card = "12.0, 610.88"
         self.code = 0                      # the download's exit code
         self.downloads: list[tuple[tuple[str, ...], str]] = []
@@ -81,6 +85,8 @@ class BasaltWorld(World):
     def _docker(self, d: tuple[str, ...], args: tuple[str, ...]) -> Completed:
         if d[:2] == ("image", "inspect") and d[2].startswith("modelhearth-basalt") and not self.image_here:
             return self._done(args, code=1)
+        if d[:2] == ("buildx", "version"):
+            return self._done(args, code=0 if self.buildx else 1)
         if d[0] == "run" and ".sha256" in d[-1]:
             return self._done(args, f"{self.written}\n", 0 if self.written else 1)
         return super()._docker(d, args)
@@ -135,7 +141,7 @@ def test_its_service(tmp_path: Path) -> None:
     assert service["image"] == image_name(s)
     assert service["volumes"] == ["models:/models:ro", "basalt:/data"]
     command = service["command"]
-    assert command[:6] == ["serve", "/models/basalt/X.basalt", "--alias", "qwen4", "--host", "0.0.0.0"]
+    assert command[:6] == ["serve", f"/models/basalt/{SHA[:12]}/X.basalt", "--alias", "qwen4", "--host", "0.0.0.0"]
     given = dict(zip(command, command[1:], strict=False))
     assert (given["--port"], given["--max-context"], given["--max-running"]) == ("8000", "131072", "4")
     assert (given["--kv"], given["--vision"], given["--health-loading"]) == ("int8", "dynamic", "503")
@@ -269,7 +275,7 @@ def test_setup_builds_the_image_and_downloads_the_model_once(tmp_path: Path) -> 
     engine(s).setup_files(where, r, skip_model=False)
     (command, script), = world.downloads
     assert command[-6:] == ("-", f"https://huggingface.co/org/X-Basalt/resolve/{'0' * 40}/X.basalt",
-                            "/models/basalt/X.basalt", SHA, str(PACK_VERSION), ",".join(ARCHITECTURES))
+                            f"/models/basalt/{SHA[:12]}/X.basalt", SHA, str(PACK_VERSION), ",".join(ARCHITECTURES))
     assert script == files("modelhearth").joinpath("payload/basalt_pack.py").read_text(encoding="utf-8")
     engine(s).setup_files(where, r, skip_model=False)
     assert r.ok and len(world.downloads) == 1
@@ -318,6 +324,7 @@ class Files:
     def __init__(self) -> None:
         self.data = b""
         self.cuts = 0                  # answers to stop halfway
+        self.empty = False             # answer the download with nothing
         self.sent = 0
         self.starts: list[int] = []
         outer = self
@@ -327,6 +334,8 @@ class Files:
                 first, _, last = self.headers["Range"].removeprefix("bytes=").partition("-")
                 part = outer.data[int(first):int(last) + 1 if last else None]
                 outer.starts.append(int(first))
+                if not last and outer.empty:
+                    part = b""
                 self.send_response(206)
                 self.send_header("Content-Length", str(len(part)))
                 self.end_headers()
@@ -393,6 +402,58 @@ def test_a_wrong_hash_leaves_nothing(tmp_path: Path, web: Files) -> None:
     done = fetch(web, tmp_path / "X.basalt", "e" * 64)
     assert done.returncode == 1 and "deleted it" in done.stdout
     assert list(tmp_path.iterdir()) == []
+
+
+def test_empty_answers_stop_the_download(tmp_path: Path, web: Files) -> None:
+    web.data, web.empty = pack(), True
+    script = files("modelhearth").joinpath("payload/basalt_pack.py").read_text(encoding="utf-8")
+    space: dict[str, Any] = {"__name__": "basalt_pack"}
+    exec(compile(script, "basalt_pack.py", "exec"), space)
+    space["time"] = SimpleNamespace(sleep=lambda seconds: None, monotonic=lambda: 0.0)
+    with pytest.raises(space["Stop"], match="the download keeps stopping"):
+        space["download"](web.url, str(tmp_path / "X.basalt.part"), len(web.data))
+    assert len(web.starts) == space["TRIES"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the lock is the container's, which runs Linux")
+def test_a_second_download_stops(tmp_path: Path, web: Files) -> None:
+    import fcntl
+    web.data = pack()
+    held = os.open(tmp_path, os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        done = fetch(web, tmp_path / "X.basalt")
+    finally:
+        os.close(held)
+    assert done.returncode == 1 and "another download of it is still running" in done.stdout
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_setup_says_when_docker_can_not_build(tmp_path: Path) -> None:
+    s = settings(tmp_path / "mine")
+    world = BasaltWorld()
+    world.image_here, world.buildx = False, False
+    r = Report()
+    assert not engine(s).setup_image(place(tmp_path, world, s), r)
+    assert "Docker has no buildx here" in "\n".join(lines(r)) and not any("build" in c for c in world.calls)
+
+
+def test_an_upgrade_without_setup_leaves_the_running_model(tmp_path: Path) -> None:
+    """An earlier modelhearth's container, of the service's old name, runs vLLM; the new default isn't here yet."""
+    world = BasaltWorld()
+    world.volumes.add("modelhearth_models")
+    world.image_here = False
+    stack = make(tmp_path / "data", world, settings(tmp_path / "mine"))
+    world.running.add("vllm")
+    world.created.add("vllm")
+    with pytest.raises(ModelhearthError, match="modelhearth setup makes it"):
+        stack.start()
+    assert "vllm" in world.running and "litellm" not in world.running
+    report = stack.start(skip={"model", "openwebui"})
+    assert "still runs in the container of its old name, vllm" in "\n".join(lines(report))
+    world.image_here, world.boot_after = True, 0
+    stack.start(skip={"openwebui"})
+    assert "vllm" not in world.running and "model" in world.running
 
 
 @pytest.mark.parametrize(("data", "said"), [

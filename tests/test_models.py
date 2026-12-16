@@ -188,6 +188,7 @@ def test_a_list_without_the_local_model_is_cloud_only(tmp_path: Path) -> None:
     ('[[model]]\nname = "cloud/x"\nopenrouter = "a/b"\ncontext = 1\noutput = 1\nprice = 3\n', "unknown price"),
     (LOCAL_X.replace("local/x", "local/default"), "local/default is the gateway's name for the local model in use"),
     (LOCAL + LOCAL, "defines local/qwen4-35b-a3b twice"),
+    (LOCAL + LOCAL_X.replace("org/", "other/"), "are different models in the same folder, X-1B"),
     ('model = "x"\n', "must be a list of [[model]] tables"),
     ('[other]\n', "only [[model]] tables belong here"),
     ("[[model\n", "isn't valid TOML"),

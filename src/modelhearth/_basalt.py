@@ -42,9 +42,15 @@ _LOADING = re.compile(rf"loading model weights\s+\[.*?\]\s+{_NUMBER}/{_NUMBER} G
 _SETTLED = ("no api key", "AVX-512", "rotational disk", "max tokens reached while thinking")
 
 
+def pack_path(pack: BasaltModel) -> str:
+    """A model file's place in the volume. Its folder is named by its sha256, so a newer version, or another repo's file
+    of the same name, never takes the place of one that's in use."""
+    return f"{PACKS}/{pack.sha256[:12]}/{pack.file}"
+
+
 def args(settings: Settings, model: GatewayModel, pack: BasaltModel, api_key: str | None) -> list[str]:
     """Its command in the container: `basalt serve` with the flags the model's entry gives, then the entry's own."""
-    words = ["serve", f"{PACKS}/{pack.file}", "--alias", pack.served_name, "--host", "0.0.0.0",
+    words = ["serve", pack_path(pack), "--alias", pack.served_name, "--host", "0.0.0.0",
              "--port", str(_project.MODEL_PORT),
              # The names other containers reach it by: it refuses requests for any other name but localhost, so a web
              # page can't reach it by pointing a name of its own here
@@ -170,7 +176,7 @@ class BasaltEngine(Engine):
         volume = _project.volume(_project.MODEL_VOLUME)
         if docker.inspect("volume", volume) is None:
             return False
-        path = f"{PACKS}/{self._pack.file}"
+        path = pack_path(self._pack)
         done = docker.run(["run", "--rm", "-v", f"{volume}:/models:ro", "--entrypoint", "sh", self.image, "-c",
                            f"test -s '{path}' && cat '{path}.sha256'"], check=False, timeout=600)
         return done.ok and done.stdout.strip() == self._pack.sha256
@@ -216,7 +222,7 @@ class BasaltEngine(Engine):
         volume = docker.create_volume(_project.PROJECT, _project.MODEL_VOLUME)
         url = f"https://huggingface.co/{p.repo}/resolve/{p.revision}/{p.file}"
         code = docker.interactive(["run", "--rm", "-i", "-v", f"{volume}:/models", "--entrypoint", PYTHON, self.image,
-                                   "-", url, f"{PACKS}/{p.file}", p.sha256, str(PACK_VERSION),
+                                   "-", url, pack_path(p), p.sha256, str(PACK_VERSION),
                                    ",".join(ARCHITECTURES)], input=_project.payload("basalt_pack.py"))
         if code != 0:
             r.bad(f"{p.file} isn't in the volume (what stopped it is above). Run the command again to go on where "
