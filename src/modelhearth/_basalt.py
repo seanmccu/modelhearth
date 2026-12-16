@@ -10,8 +10,9 @@ import sys
 from typing import Any
 
 from . import _basalt_image, _hub, _project
+from ._card import Card
 from ._docker import Docker
-from ._engine import Client, Engine, Milestones, Place, Watch, gpu_in_container
+from ._engine import Client, Engine, Milestones, Place, Watch, gpu_in_container, no_card
 from ._errors import ModelhearthError, NotRunning, SettingsError
 from ._http import Http
 from ._models import BasaltModel, GatewayModel
@@ -227,21 +228,19 @@ class BasaltEngine(Engine):
                                    f"{_project.volume(_project.MODEL_VOLUME)}: modelhearth model download "
                                    f"{self.model.name}")
 
-    def check_card(self, docker: Docker, r: Report) -> bool:
-        found = docker.gpu_query("compute_cap,driver_version")
-        if not found:
-            r.bad("no NVIDIA GPU (nvidia-smi doesn't answer): Basalt needs a Blackwell card, like an RTX 50 series one")
+    def check_card(self, card: Card | None, r: Report) -> bool:
+        if card is None:
+            no_card("Basalt needs a Blackwell one, like an RTX 50 series card", r)
             return False
-        if len(found) > 1:
-            if _float(found[0]) < COMPUTE_CAPABILITY:
-                r.bad(f"this card's compute capability is {found[0]}: Basalt needs a Blackwell card "
-                      f"({COMPUTE_CAPABILITY}), like an RTX 50 series one. Use a model on vLLM instead "
-                      "(modelhearth model list)")
-                return False
-            if _float(found[1].partition(".")[0]) < DRIVER:
-                r.bad(f"the NVIDIA driver is {found[1]}: Basalt needs {DRIVER} or newer")
-                return False
-            r.good(f"compute capability {found[0]}, driver {found[1]}")
+        if card.compute is not None and card.compute < COMPUTE_CAPABILITY:
+            r.bad(f"{card.name}: Basalt, which runs {self.model.name}, needs a Blackwell card, like an RTX 50 series "
+                  "one. An older card needs a model list entry of its own, on vLLM")
+            return False
+        if card.driver_major < DRIVER:
+            r.bad(f"{card.name}'s driver is {card.driver}, and Basalt needs {DRIVER} or newer: update "
+                  "the NVIDIA driver")
+            return False
+        r.good(str(card))
         return True
 
     def setup_image(self, place: Place, r: Report) -> bool:
@@ -254,12 +253,9 @@ class BasaltEngine(Engine):
             return False
         return gpu_in_container(docker, self.image, r)
 
-    def setup_files(self, place: Place, r: Report, *, skip_model: bool) -> None:
+    def setup_files(self, place: Place, r: Report) -> None:
         p, docker = self._pack, place.docker
         r.section(f"Model {p.repo} @ {p.revision[:12]}, {p.file} (downloads it the first time)")
-        if skip_model:
-            r.good("skipped (--skip-model)")
-            return
         if self._in_volume(docker):
             r.good(f"in the volume {_project.volume(_project.MODEL_VOLUME)}")
             return
@@ -287,11 +283,4 @@ class BasaltEngine(Engine):
         except (NotRunning, ValueError):
             data = {}
         return (data, []) if isinstance(data, dict) else ({}, [])
-
-
-def _float(text: str) -> float:
-    try:
-        return float(text)
-    except ValueError:
-        return 0.0
 

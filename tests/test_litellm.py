@@ -72,7 +72,7 @@ def test_first_start_makes_secrets_and_keys(tmp_path: Path) -> None:
         assert stack.client_key(client.name) == f"sk-made-{client.name}"
     assert any(env["LITELLM_MASTER_KEY"] in text for text in world.inputs)   # secrets go in on stdin, not a file
     text = "\n".join(lines(report))
-    assert "running the pinned image" in text and "no OPENROUTER_API_KEY" in text
+    assert "running the pinned image" in text and "no OpenRouter key yet" in text
 
     world.made = 0
     again = stack.start("litellm")

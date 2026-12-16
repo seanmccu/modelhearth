@@ -34,6 +34,9 @@ BOOT_LOG = [
     "2026-12-11T10:01:00.000000001Z INFO 12-11 10:01:00 [api.py:4] Application startup complete.",
 ]
 
+# The card, as nvidia-smi names its fields
+CARD = {"name": "NVIDIA GeForce RTX 5070 Ti", "driver_version": "590.1", "memory.total": "16303", "compute_cap": "12.0"}
+
 
 class World:
     def __init__(self, *, wsl: bool = False) -> None:
@@ -70,6 +73,7 @@ class World:
         self.started_at = "0001-01-01T00:00:00Z"   # what docker inspect says (Docker's zero time: never started)
         self.labels: dict[str, str] = {}    # the model container's, from the compose file it was made from
         self.log_since: list[str] = []      # docker logs --since, as asked
+        self.card: dict[str, str] | None = dict(CARD)
         self.on_8000: list[str] = []        # containers outside the project that publish port 8000
         self.hub = [{"type": "directory", "path": "assets", "size": 0},   # what Hugging Face lists for every repo
                     {"type": "file", "path": "config.json", "size": 1000},
@@ -116,12 +120,14 @@ class World:
         return Completed(args, code, out, err)
 
     def _gpu(self, args: tuple[str, ...]) -> Completed:
-        used = self.vram.pop(0) if len(self.vram) > 1 else self.vram[0]
-        if "name" in args[1]:
-            return self._done(args, f"NVIDIA GeForce RTX 5070 Ti, 590.1, {used}, 16303\n")
-        if "memory.total" in args[1]:
-            return self._done(args, f"{used}, 16303\n")
-        return self._done(args, f"{used}\n")
+        """nvidia-smi --query-gpu=a,b: each field from the card, the memory in use from vram."""
+        asked = args[1].removeprefix("--query-gpu=").split(",")
+        if self.card is None or not set(asked) <= {*self.card, "memory.used"}:
+            return self._done(args, code=1)
+        values = dict(self.card)
+        if "memory.used" in asked:
+            values["memory.used"] = str(self.vram.pop(0) if len(self.vram) > 1 else self.vram[0])
+        return self._done(args, ", ".join(values[f] for f in asked) + "\n")
 
     def _wsl(self, inner: tuple[str, ...], args: tuple[str, ...]) -> Completed:
         if inner[0] == "/usr/lib/wsl/lib/nvidia-smi":

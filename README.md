@@ -56,11 +56,11 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 - The GPU on a CPU-attached PCIe x16 slot (experts that aren't on the card come over PCIe)
 - [uv](https://docs.astral.sh/uv/) for `modelhearth`: `winget install --id=astral-sh.uv -e`, and git
 - On Linux: the same, without WSL (`modelhearth setup` installs Docker Engine with get.docker.com and the NVIDIA
-  Container Toolkit with apt). Without an NVIDIA GPU, only LiteLLM (cloud models) runs: start with
-  `modelhearth start litellm`
+  Container Toolkit with apt). Without an NVIDIA GPU it runs cloud models only, which `modelhearth setup`
+  sets up for you
 - **On a Mac: no local models.** Basalt and vLLM need an NVIDIA GPU, and a Mac has none, so a
   Mac runs cloud models only, through LiteLLM. Install Docker Desktop and uv (`brew install uv`)
-  first. A first `modelhearth setup` sets up cloud models without asking ([Cloud only](#cloud-only)), and `start`,
+  first. A first `modelhearth setup` sets up cloud models ([Cloud only](#cloud-only)), and `start`,
   `test` and `status` leave the local model out by themselves. Local models on a Mac are
   [issue #15](https://github.com/seanmccu/modelhearth/issues/15)
 - **Cloud models only** (no GPU, no model to download): put a `models.toml` without the local model, only cloud ones,
@@ -85,37 +85,48 @@ cd ~/git/modelhearth
 uv run modelhearth setup
 ```
 
-On a first setup (no `config.toml` of yours found yet) in a terminal, `modelhearth setup` asks whether to run a local model on
-this computer's NVIDIA GPU or cloud models only. `--models local` or `--models cloud` answers it ahead, for a
-script. On a Mac it doesn't ask: a Mac can't run the local model, so it takes cloud.
+`modelhearth setup` looks at the graphics card before it installs or asks anything. On a first setup (no `config.toml` of
+yours yet) in a terminal it then asks which models you want. `--models local` or `--models cloud` answers that ahead.
 
-- **local:** the steps below, with the defaults (local models only).
+- **local:** the default local model, with no file to write. Offered when the card and its driver can run it.
 - **cloud:** it writes a starter `config.toml` and `models.toml` into `modelhearth`'s home folder,
   `%USERPROFILE%\.modelhearth` (or the `config.toml` that `--config` or `MODELHEARTH_CONFIG` names, with `models.toml`
-  beside it): a model list of two OpenRouter models (DeepSeek V4.1 Flash, GLM 5.3), and a
-  `config.toml` for your own settings. It then asks for your OpenRouter API key without showing it
-  (Enter skips it; `modelhearth openrouter-key` adds it later), and sets up without the GPU, WSL's NVIDIA tools, the
-  engine's image or the model ([Cloud only](#cloud-only)). It never replaces a file that's already there. Every
-  command finds the home folder's files by itself; a file named with `--config` needs `--config` on every command,
-  or `MODELHEARTH_CONFIG` set to it (`setx MODELHEARTH_CONFIG "<file>"` and a new terminal), as it says.
+  beside it): a model list of two OpenRouter models (DeepSeek V4.1 Flash, GLM 5.3), and a `config.toml` for your own
+  settings. It then asks for your OpenRouter API key without showing it (Enter skips it; `modelhearth openrouter-key`
+  adds it later), and sets up without the GPU, WSL's NVIDIA tools or an engine ([Cloud only](#cloud-only)). Every
+  command finds the home folder's files by itself; a file named with `--config` needs `--config` on every command, or
+  `MODELHEARTH_CONFIG` set to it (`setx MODELHEARTH_CONFIG "<file>"` and a new terminal), as it says.
 
-With a local model, `modelhearth setup` checks the NVIDIA driver and RAM, says whether Tailscale is there (it's optional), writes `.wslconfig` (`wsl.memory`, `wsl.swap`), then
-in WSL installs what's missing (systemd, git, Docker Engine, the NVIDIA Container Toolkit; sudo asks for your Linux
-password), builds Basalt's image, checks the card and the GPU in containers, pulls the other pinned images, and puts the
-model into the `modelhearth` project's volumes. For a model on vLLM it pulls vLLM's image instead, runs the pinned-memory
-probe once per driver, and puts the extension at `vllm.extension.commit` into its volume too. It
-restarts WSL itself when systemd or the docker group needs it, and stops with a clear message where you have to
-act: when Ubuntu isn't installed, run `wsl --install -d Ubuntu`, create your Linux user, then run it again.
+A computer that can't run the local model (no NVIDIA card, an older one, or a Mac) is set up for cloud models: it says
+why, and asks first (not on a Mac).
 
-On first run it downloads about 36 GB (what Basalt's image is built from, and the model), or 63 GB for vLLM. `--skip-model` leaves the model out. Cloud only, it
-installs Docker in WSL and pulls the LiteLLM and Postgres images.
+**From local to cloud later:** `modelhearth setup --models cloud`. It adds the cloud model list to your settings and takes
+the local model out of use. Nothing else in your files changes: when something would have to (a key that names the local
+model, or a model list of yours with local models), it stops and says what.
 
-Then bring up the rest, in this order:
+With a local model, `modelhearth setup` then checks the RAM, says whether Tailscale is there (it's optional), writes
+`.wslconfig` (`wsl.memory`, `wsl.swap`), and in WSL installs what's missing (systemd, git, Docker Engine, the NVIDIA
+Container Toolkit; sudo asks for your Linux password). It pulls LiteLLM's and Postgres' images, builds Basalt's, checks
+the GPU in containers, and puts the model into the `modelhearth` project's volumes. For a model on vLLM it pulls vLLM's
+image instead, runs the pinned-memory probe once per driver, and puts the extension at `vllm.extension.commit` into its
+volume too. It stops with a clear message where you have to act: when Ubuntu isn't installed, run
+`wsl --install -d Ubuntu`, create your Linux user, then run it again.
+
+**What it asks:** before it downloads the engine and the model, with their sizes and the free disk space (about 2 GB and
+34 GB for the default ones; 20 GB and 43 GB on vLLM), and before it restarts WSL, which ends everything that runs there.
+After a no to a download it sets up the rest, and `modelhearth model download <name>` gets the model later. At the end it
+offers to start the stack.
+
+**In a script:** `--yes` answers the downloads and the WSL restart, and `--skip-model` leaves the model and its engine
+out. With neither and without a terminal, it sets up the rest, says what's missing and exits 1. Where WSL has to restart,
+it stops and says what to run. It never starts the stack by itself.
+
+After setup:
 
 ```powershell
-uv run modelhearth start            # the local model (~1 min, with its milestones), LiteLLM + Postgres,
-                                                 # secrets, keys
+uv run modelhearth start            # the local model (~1 min, with its milestones), LiteLLM + Postgres
 uv run modelhearth test
+uv run modelhearth key add myapp    # a key for your first app, with the address and the model's name
 ```
 
 For cloud models with a local one, or to change the key, store OpenRouter's key (typed without showing it, or
@@ -129,8 +140,7 @@ uv run modelhearth restart litellm
 The secrets and keys `modelhearth` makes go in its home folder, `~\.modelhearth` (`MODELHEARTH_HOME` moves it), which the
 Claude desktop app sees the same as a real terminal, so `modelhearth` works from either.
 
-The defaults make no key, so make one for each app that should use the models: `modelhearth key add <name>`
-([LiteLLM gateway](#litellm-gateway)). The image digests are already pinned in
+More about keys: [LiteLLM gateway](#litellm-gateway). The image digests are already pinned in
 `src/modelhearth/defaults/config.toml`. From then on,
 `modelhearth start` starts the stack (see Daily use); the top README's "Running both" adds the agent sandboxes.
 To share it on your tailnet (optional, with Tailscale installed): `modelhearth share start`.
@@ -414,7 +424,7 @@ vLLM's, reached the same way and no further: on this PC's loopback, and by LiteL
 network. It refuses requests for any other host name.
 
 <a id="cloud-only"></a>**Cloud only:** a model list with no model that has an `engine` has no local model.
-`modelhearth setup --models cloud` writes such a list for you (above). `modelhearth setup` then skips the GPU check, the NVIDIA tools, the engine's image and the model download, on any
+`modelhearth setup --models cloud` writes such a list for you (above), also when you had a local model before. `modelhearth setup` then skips the GPU check, the NVIDIA tools, the engine's image and the model download, on any
 computer, and `modelhearth start`, `test` and `status` leave the local model out by themselves (`status` shows it as
 `off`; `stop` still stops a model server left from before). A Mac leaves the local model out the same way, whatever its model list
 says. Each key's `models` in your `config.toml` has to name
@@ -728,9 +738,9 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   defaults/config.toml             the stack's settings: defaults that work for anyone, and the pins
   defaults/models.toml             the default model list: the local model, on Basalt and on vLLM
   _config.py, _settings.py         reading the settings: the defaults and your config.toml on top, checked
-  _setup.py                        modelhearth setup: .wslconfig, the distro, Docker, the GPU, the probe, images, extension, model
+  _setup.py                        modelhearth setup: the card, .wslconfig, the distro, Docker, images, the model
   _local.py                        modelhearth model: which local models are here, downloading and deleting them
-  _hub.py, _disk.py                what Hugging Face has of a model, and how much Docker can still store
+  _card.py, _hub.py, _disk.py      this computer's card, what Hugging Face has of a model, how much Docker can still store
   _userconfig.py                   writes a setting or a key's table to your config.toml and keeps the rest
   _starter.py                      the starter config.toml and models.toml modelhearth setup --models cloud writes
   _docker.py, _compose.py          Docker natively or in WSL ([docker] mode); the compose project modelhearth, rendered

@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 from conftest import MINE
-from stackworld import World, lines, make
+from stackworld import CARD, World, lines, make
 
 from modelhearth._basalt import ARCHITECTURES, PACK_VERSION, BasaltEngine, BasaltMilestones, activity
 from modelhearth._basalt_image import image_name
@@ -74,7 +74,6 @@ class BasaltWorld(World):
         self.written = SHA                 # the .sha256 beside the file; "": no file
         self.image_here = True
         self.buildx = True
-        self.card = "12.0, 610.88"
         self.code = 0                      # the download's exit code
         self.downloads: list[tuple[tuple[str, ...], str]] = []
         self.hub = [{"type": "file", "path": "X.basalt", "size": 34 * 10**9, "lfs": {"oid": SHA}}]
@@ -89,11 +88,6 @@ class BasaltWorld(World):
             assert "def check(" in more["input"]
             return self._done(tuple(args), f"    {self.refused}\n", 1 if self.refused else 0)
         return super().run(args, **more)
-
-    def _gpu(self, args: tuple[str, ...]) -> Completed:
-        if "compute_cap" in args[1]:
-            return self._done(args, f"{self.card}\n", 0 if self.card else 1)
-        return super()._gpu(args)
 
     def _docker(self, d: tuple[str, ...], args: tuple[str, ...]) -> Completed:
         if d[:2] == ("image", "inspect") and d[2].startswith("modelhearth-basalt") and not self.image_here:
@@ -285,12 +279,12 @@ def test_setup_builds_the_image_and_downloads_the_model_once(tmp_path: Path) -> 
     r, where = Report(), place(tmp_path, world, s)
     assert engine(s).setup_image(where, r), lines(r)
     assert any("build" in c and image_name(s) in c for c in world.calls)
-    engine(s).setup_files(where, r, skip_model=False)
+    engine(s).setup_files(where, r)
     (command, script), = world.downloads
     assert command[-6:] == ("-", f"https://huggingface.co/org/X-Basalt/resolve/{'0' * 40}/X.basalt",
                             f"/models/basalt/{SHA[:12]}/X.basalt", SHA, str(PACK_VERSION), ",".join(ARCHITECTURES))
     assert script == files("modelhearth").joinpath("payload/basalt_pack.py").read_text(encoding="utf-8")
-    engine(s).setup_files(where, r, skip_model=False)
+    engine(s).setup_files(where, r)
     assert r.ok and len(world.downloads) == 1
 
 
@@ -299,24 +293,30 @@ def test_setup_says_when_the_download_fails(tmp_path: Path) -> None:
     world = BasaltWorld()
     world.written, world.code = "", 1
     r, where = Report(), place(tmp_path, world, s)
-    engine(s).setup_files(where, r, skip_model=True)
-    assert r.ok and not world.downloads
-    engine(s).setup_files(where, r, skip_model=False)
+    engine(s).setup_files(where, r)
     assert not r.ok and "Run the command again to go on where it stopped" in "\n".join(lines(r))
 
 
 @pytest.mark.parametrize(("card", "said"), [
-    ("8.9, 610.88", "this card's compute capability is 8.9: Basalt needs a Blackwell card"),
-    ("12.0, 572.16", "the NVIDIA driver is 572.16: Basalt needs 580 or newer"),
-    ("", "no NVIDIA GPU"),
+    ({**CARD, "name": "RTX 4090", "compute_cap": "8.9"}, "RTX 4090: Basalt, which runs local/basalt, needs a"),
+    ({**CARD, "driver_version": "572.16"}, "driver is 572.16, and Basalt needs 580 or newer"),
+    # A driver too old to know compute_cap
+    ({k: v for k, v in CARD.items() if k != "compute_cap"} | {"driver_version": "470.1"}, "driver is 470.1"),
+    (None, "no NVIDIA card found"),
 ])
-def test_setup_stops_on_a_card_basalt_can_not_use(tmp_path: Path, card: str, said: str) -> None:
+def test_a_card_basalt_can_not_use(tmp_path: Path, card: dict[str, str] | None, said: str) -> None:
     s = settings(tmp_path / "mine")
     world = BasaltWorld()
-    world.card, world.image_here = card, False
+    world.card = card
     r = Report()
-    assert not engine(s).check_card(place(tmp_path, world, s).docker, r)
-    assert said in "\n".join(lines(r)) and not any("build" in c for c in world.calls)
+    assert not engine(s).check_card(place(tmp_path, world, s).card(), r)
+    assert said in "\n".join(lines(r))
+
+
+def test_a_card_basalt_can_use(tmp_path: Path) -> None:
+    s, r = settings(tmp_path / "mine"), Report()
+    assert engine(s).check_card(place(tmp_path, BasaltWorld(), s).card(), r)
+    assert lines(r) == ["    ok NVIDIA GeForce RTX 5070 Ti, 16 GB, driver 590.1"]
 
 
 # The download (payload/basalt_pack.py), against a web server of its own

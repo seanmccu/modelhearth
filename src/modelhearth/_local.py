@@ -4,7 +4,7 @@ Stack.use_model switches between them."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from . import _project
 from ._engine import Engine, Place
@@ -17,6 +17,14 @@ from ._types import ModelStatus
 # Asks the user a yes-or-no question. None: there is nobody to ask, and no --yes
 Ask = Callable[[str], bool | None]
 MARGIN = 2 * 10**9          # bytes to leave free on the disk
+
+
+@dataclass(frozen=True)
+class Missing:
+    """What of a model isn't on this computer."""
+
+    engine: bool
+    model: bool
 
 
 def nobody(question: str) -> bool | None:
@@ -91,7 +99,7 @@ class LocalModels:
         """Whether the model could start now: this computer can run it, and everything it needs is here."""
         name = engine.model.name
         r.section(f"Checking {engine.runs}")
-        if not engine.check_card(self._docker, r):
+        if not engine.check_card(self._place.card(), r):
             return False
         if not engine.installed(self._docker) or not self._model_here(engine):
             r.bad(f"{name} isn't on this computer yet: modelhearth model download {name}")
@@ -106,27 +114,36 @@ class LocalModels:
 
     # Getting one
 
+    def missing(self, engine: Engine) -> Missing:
+        return Missing(not engine.installed(self._docker), not self._model_here(engine))
+
     def download(self, engine: Engine, ask: Ask, r: Report) -> bool:
         """Puts the model and its engine on this computer, and returns whether they are there now. First the checks,
         then the questions, one for the engine and one for the model, then the downloads: after the last question
-        nothing needs the user."""
-        r.section(f"Checking {engine.runs}")
-        if not engine.check_card(self._docker, r):
-            return False
-        have_engine, have_model = engine.installed(self._docker), self._model_here(engine)
-        if not (have_engine and have_model) and not self._agreed(engine, have_engine, have_model, ask, r):
-            return False
-        if not engine.setup_image(self._place, r):
-            return False
-        engine.setup_files(self._place, r, skip_model=False)
-        return r.ok
-
-    def _agreed(self, engine: Engine, have_engine: bool, have_model: bool, ask: Ask, r: Report) -> bool:
-        """Checks the model at its source and the disk space, then asks for what's missing."""
+        nothing needs the user. With nobody to ask, a model whose engine is here is downloaded."""
         name, title = engine.model.name, engine.title
-        size = 0 if have_model else engine.model_size(self._place)
-        here = 0 if have_model else min(self._size(engine), size)
-        need = size - here + (0 if have_engine else engine.disk_gb * 10**9)
+        r.section(f"Checking {engine.runs}")
+        if not engine.check_card(self._place.card(), r):
+            return False
+        missing = self.missing(engine)
+        if missing.engine or missing.model:
+            answer = self.agreed(engine, missing, ask, r)
+            if answer is None and missing.engine:
+                r.bad(f"{name} runs on {title}, which isn't on this computer yet (about {engine.download_gb} GB): add "
+                      "--yes to download both")
+            elif answer is False and r.ok:
+                r.bad("nothing downloaded" + (f": {name} can't run without {title}" if missing.engine else ""))
+            if not r.ok:
+                return False
+        return self.fetch(engine, r)
+
+    def agreed(self, engine: Engine, missing: Missing, ask: Ask, r: Report) -> bool | None:
+        """Checks the model at its source and the disk space, then asks for what's missing. None: nobody to ask.
+        Without enough space it reports that, and asks nothing."""
+        name, title = engine.model.name, engine.title
+        size = engine.model_size(self._place) if missing.model else 0
+        here = min(self._size(engine), size) if missing.model else 0
+        need = size - here + (engine.disk_gb * 10**9 if missing.engine else 0)
         free = self._free()
         if free is None:
             r.warn(f"can't tell how much disk space is free: this needs {gb(need)}")
@@ -135,23 +152,23 @@ class LocalModels:
             return False
         else:
             r.good(f"needs {gb(need)} of disk space, {gb(free)} is free")
-        if not have_engine:
+        if missing.engine:
             answer = ask(f"{name} runs on {title}, which isn't on this computer yet. Download {title} (about "
                          f"{engine.download_gb} GB, {engine.disk_gb} GB on disk)?")
-            if answer is None:
-                r.bad(f"{name} runs on {title}, which isn't on this computer yet (about {engine.download_gb} GB): add "
-                      "--yes to download both")
-                return False
             if not answer:
-                r.bad(f"nothing downloaded: {name} can't run without {title}")
-                return False
-        if not have_model:
-            what = f"the rest of {engine.model.title} ({gb(size - here)} of {gb(size)})" if here else \
-                f"{engine.model.title} ({gb(size)})"
-            if ask(f"Download {what}?") is False:
-                r.bad("nothing downloaded")
-                return False
-        return True
+                return answer
+        if not missing.model:
+            return True
+        what = f"the rest of {engine.model.title} ({gb(size - here)} of {gb(size)})" if here else \
+            f"{engine.model.title} ({gb(size)})"
+        return ask(f"Download {what}?")
+
+    def fetch(self, engine: Engine, r: Report) -> bool:
+        """Gets what's missing and checks what's there, without a question."""
+        if not engine.setup_image(self._place, r):
+            return False
+        engine.setup_files(self._place, r)
+        return r.ok
 
     # Deleting one
 

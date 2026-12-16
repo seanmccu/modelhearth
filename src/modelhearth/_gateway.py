@@ -40,15 +40,12 @@ class Gateway:
             return
         r.section("Keys")
         self._apply_keys(secrets, r)
-        if secrets.has_cloud_key:
-            r.good("OpenRouter key present (cloud/* models)")
-        else:
-            r.warn(f"no OPENROUTER_API_KEY in {self._secrets.dir / 'litellm.env'}: cloud models fail until you add "
-                   "it (then modelhearth restart litellm)")
-        r.say(f"Endpoint: {self.url}/v1 (on this computer)   Admin UI: {self.url}/ui "
-              "(log in with LITELLM_MASTER_KEY from litellm.env)")
-        if self._settings.keys:
-            r.say("To print a key: modelhearth key show NAME")
+        if any(m.cloud for m in self._settings.litellm.models):
+            if secrets.has_cloud_key:
+                r.good("OpenRouter key present (cloud/* models)")
+            else:
+                r.warn("no OpenRouter key yet, so the cloud models don't answer: modelhearth openrouter-key stores it")
+        r.say(f"Admin UI: {self.url}/ui (log in with LITELLM_MASTER_KEY from {self._secrets.dir / 'litellm.env'})")
 
     def recreate(self, title: str, r: Report) -> None:
         """Recreates LiteLLM with the current settings, and applies the keys' models: local/* in them is another name

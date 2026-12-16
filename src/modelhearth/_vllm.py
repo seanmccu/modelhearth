@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from . import _hub, _project
+from ._card import Card
 from ._docker import Docker
-from ._engine import Client, Engine, Milestones, Place, Watch, gpu_in_container
+from ._engine import Client, Engine, Milestones, Place, Watch, gpu_in_container, no_card
 from ._errors import CommandFailed, ModelhearthError, NotRunning, SettingsError
 from ._http import Http
 from ._models import ExpertCache, GatewayModel, VllmModel
@@ -419,12 +420,11 @@ class VllmEngine(Engine):
     def folder(self) -> str:
         return self._vm.folder
 
-    def check_card(self, docker: Docker, r: Report) -> bool:
-        found = docker.gpu_query("name,driver_version")
-        if not found:
-            r.bad("no NVIDIA GPU (nvidia-smi doesn't answer), which vLLM needs")
+    def check_card(self, card: Card | None, r: Report) -> bool:
+        if card is None:
+            no_card("vLLM needs one", r)
             return False
-        r.good(", driver ".join(found[:2]))
+        r.good(str(card))
         return True
 
     def _record(self, place: Place) -> Path:
@@ -509,11 +509,11 @@ class VllmEngine(Engine):
         r.good(last[0])
         return True
 
-    def setup_files(self, place: Place, r: Report, *, skip_model: bool) -> None:
+    def setup_files(self, place: Place, r: Report) -> None:
         if self._vm.expert_cache is not None:
             self._extension(place, r)
         if r.ok:
-            self._model(place, r, skip_model)
+            self._model(place, r)
 
     def _extension(self, place: Place, r: Report) -> None:
         ext = self.settings.vllm.extension
@@ -564,12 +564,9 @@ class VllmEngine(Engine):
             return None
         return place.docker.host_path(local), lambda: shutil.rmtree(local, ignore_errors=True)
 
-    def _model(self, place: Place, r: Report, skip_model: bool) -> None:
+    def _model(self, place: Place, r: Report) -> None:
         m = self._vm
         r.section(f"Model {m.repo} @ {m.revision[:12]} (downloads it the first time)")
-        if skip_model:
-            r.good("skipped (--skip-model)")
-            return
         volume = place.docker.create_volume(_project.PROJECT, _project.MODEL_VOLUME)
         if self.downloaded(place, self.image):
             r.good(f"in the volume {volume}")
