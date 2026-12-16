@@ -193,7 +193,7 @@ def test_the_vram_guard(tmp_path: Path) -> None:
 def test_start_needs_the_model_and_the_extension_in_their_volumes(tmp_path: Path) -> None:
     world, stack = booting(tmp_path)
     world.volumes.discard("modelhearth_models")
-    with pytest.raises(ModelhearthError, match="no volume modelhearth_models yet: modelhearth setup downloads them"):
+    with pytest.raises(ModelhearthError, match="no volume modelhearth_models yet: modelhearth model download local/"):
         stack.start("model")
     world.volumes.add("modelhearth_models")
     world.model_in_volume = False
@@ -202,7 +202,7 @@ def test_start_needs_the_model_and_the_extension_in_their_volumes(tmp_path: Path
     world.model_in_volume = True
     world.ext_head = "0123456789ab" + "0" * 28
     with pytest.raises(ModelhearthError,
-                       match=r"at 0123456789ab, vllm.extension.commit is 5ea32b949052: run modelhearth "):
+                       match=r"at 0123456789ab, vllm.extension.commit is 5ea32b949052: modelhearth "):
         stack.start("model")
 
 

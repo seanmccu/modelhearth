@@ -71,6 +71,12 @@ class World:
         self.labels: dict[str, str] = {}    # the model container's, from the compose file it was made from
         self.log_since: list[str] = []      # docker logs --since, as asked
         self.on_8000: list[str] = []        # containers outside the project that publish port 8000
+        self.hub = [{"type": "directory", "path": "assets", "size": 0},   # what Hugging Face lists for every repo
+                    {"type": "file", "path": "config.json", "size": 1000},
+                    {"type": "file", "path": "model.safetensors", "size": 43 * 10**9, "lfs": {"oid": "c" * 64}}]
+        self.in_folder = 0                  # bytes in a model's folder
+        self.missing: set[str] = set()      # images that aren't here
+        self.removed: list[str] = []        # folders deleted from the models volume
 
     # vLLM's state
 
@@ -151,6 +157,14 @@ class World:
             return self._done(args, json.dumps([{"Image": f"sha256:{service}", "State": {
                 "Running": service in self.running, "StartedAt": self.started_at},
                 "Config": {"Labels": self.labels if service == "model" else {}}}]))
+        if d[:2] == ("image", "inspect") and d[2] in self.missing:
+            return self._done(args, code=1)
+        if d[0] == "run" and "du" in d:
+            return self._done(args, f"{self.in_folder}\t{d[-1]}\n")
+        if d[0] == "run" and "rm" in d:
+            self.removed.append(d[-1])
+            self.in_folder = 0
+            return self._done(args)
         if d[:2] == ("image", "inspect"):
             return self._done(args, json.dumps([{"RepoDigests": self.image_digests,
                                                 "RepoTags": self.image_tags}]))
@@ -219,6 +233,8 @@ class World:
                 timeout: float = 30) -> Response:
         auth = (headers or {}).get("Authorization", "")
         self.urls.append(url)
+        if url.startswith("https://huggingface.co/api/models/"):
+            return self._answer(200, self.hub) if self.hub else self._answer(404, {"error": "Repository not found"})
         if url.startswith("http://localhost:8000"):
             return self._vllm(method, url[len("http://localhost:8000"):], json)
         assert url.startswith("http://localhost:4000"), url
@@ -322,6 +338,7 @@ def make(tmp_path: Path, world: World, settings: Settings = SETTINGS) -> Stack:
     stack._sleep = lambda s: None
     ticks = iter(range(0, 10**6, 5))
     stack._clock = lambda: float(next(ticks))
+    stack._free = lambda: 500 * 10**9
     stack._docker = Docker(world, DockerSettings("wsl" if world.wsl else "native", "Ubuntu", None, None),
                            platform="win32" if world.wsl else "linux", spawn=world.spawn)
     stack._secrets.dir.mkdir(parents=True, exist_ok=True)

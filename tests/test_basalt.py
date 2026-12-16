@@ -77,12 +77,22 @@ class BasaltWorld(World):
         self.card = "12.0, 610.88"
         self.code = 0                      # the download's exit code
         self.downloads: list[tuple[tuple[str, ...], str]] = []
+        self.hub = [{"type": "file", "path": "X.basalt", "size": 34 * 10**9, "lfs": {"oid": SHA}}]
+        self.checked: list[tuple[str, ...]] = []      # the file's header, read before the questions
+        self.refused = ""                             # what that says against it
         self.boot_log = ["2026-12-15T18:17:17Z [server] planning weight allocation",
                          "2026-12-15T18:17:40Z [server] weights  loaded, ctx=131072 images=off"]
 
+    def run(self, args: Sequence[str], **more: Any) -> Completed:
+        if args[0] == sys.executable:
+            self.checked.append(tuple(args))
+            assert "def check(" in more["input"]
+            return self._done(tuple(args), f"    {self.refused}\n", 1 if self.refused else 0)
+        return super().run(args, **more)
+
     def _gpu(self, args: tuple[str, ...]) -> Completed:
         if "compute_cap" in args[1]:
-            return self._done(args, f"{self.card}\n")
+            return self._done(args, f"{self.card}\n", 0 if self.card else 1)
         return super()._gpu(args)
 
     def _docker(self, d: tuple[str, ...], args: tuple[str, ...]) -> Completed:
@@ -254,10 +264,10 @@ def test_start_says_what_setup_has_to_fetch(tmp_path: Path) -> None:
     world.volumes.add("modelhearth_models")
     engine(s).check_files(docker)
     world.written = "c" * 64          # another file's
-    with pytest.raises(ModelhearthError, match="modelhearth setup downloads it"):
+    with pytest.raises(ModelhearthError, match="modelhearth model download local/basalt"):
         engine(s).check_files(docker)
     world.image_here = False
-    with pytest.raises(ModelhearthError, match="no image modelhearth-basalt:.* modelhearth setup makes it"):
+    with pytest.raises(ModelhearthError, match="no image modelhearth-basalt:.* model download local/basalt makes it"):
         engine(s).check_files(docker)
 
 
@@ -265,7 +275,7 @@ def test_start_says_what_setup_has_to_fetch(tmp_path: Path) -> None:
 
 
 def place(tmp_path: Path, world: BasaltWorld, s: Settings) -> Place:
-    return Place(make(tmp_path / "data", world, s)._docker, world, tmp_path, False)
+    return Place(make(tmp_path / "data", world, s)._docker, world, world, tmp_path, False)
 
 
 def test_setup_builds_the_image_and_downloads_the_model_once(tmp_path: Path) -> None:
@@ -298,13 +308,14 @@ def test_setup_says_when_the_download_fails(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("card", "said"), [
     ("8.9, 610.88", "this card's compute capability is 8.9: Basalt needs a Blackwell card"),
     ("12.0, 572.16", "the NVIDIA driver is 572.16: Basalt needs 580 or newer"),
+    ("", "no NVIDIA GPU"),
 ])
 def test_setup_stops_on_a_card_basalt_can_not_use(tmp_path: Path, card: str, said: str) -> None:
     s = settings(tmp_path / "mine")
     world = BasaltWorld()
     world.card, world.image_here = card, False
     r = Report()
-    assert not engine(s).setup_image(place(tmp_path, world, s), r)
+    assert not engine(s).check_card(place(tmp_path, world, s).docker, r)
     assert said in "\n".join(lines(r)) and not any("build" in c for c in world.calls)
 
 

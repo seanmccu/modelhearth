@@ -52,7 +52,7 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 - An x86-64 PC with Windows 11, NVIDIA driver with WSL support, an RTX 5070 Ti (or another 16 GB Blackwell card)
 - 48 GB+ RAM recommended (the experts that don't fit on the card are pinned in RAM, ~17 GiB; Windows caps pinned memory near 50% of RAM)
 - ~60 GB free disk on an SSD (Basalt's image ~6 GB, its model ~34 GB, plus headroom). To run the model on vLLM too, ~110 GB
-  more (its image ~20 GB, its model ~43 GB, plus headroom)
+  more (its image ~35 GB, its model ~43 GB, plus headroom)
 - The GPU on a CPU-attached PCIe x16 slot (experts that aren't on the card come over PCIe)
 - [uv](https://docs.astral.sh/uv/) for `modelhearth`: `winget install --id=astral-sh.uv -e`, and git
 - On Linux: the same, without WSL (`modelhearth setup` installs Docker Engine with get.docker.com and the NVIDIA
@@ -150,13 +150,15 @@ modelhearth logs model --activity          # live activity: prefill and decode s
 modelhearth logs model --follow            # its whole log (or litellm); --tail N for the last N lines (200)
 modelhearth start litellm                 # start, stop and test take one part too
 modelhearth test --quiet                  # any command: print only the !! and FAIL lines (--config FILE works with any too)
-modelhearth use                           # the model list's local models, the one in use marked
-modelhearth use local/<name>              # switch to another one (below)
+modelhearth model list                    # the model list's local models: which are here, and which one is in use (*)
+modelhearth model download local/<name>   # put one on this computer, with its engine; asks first (below)
+modelhearth model use local/<name>        # switch to one that's here (below)
+modelhearth model remove local/<name>     # delete one's files; asks first
 modelhearth restart model                 # after changing the local model in the model list (or litellm)
 modelhearth share start                   # once; persists across reboots; shares LiteLLM's /v1
 modelhearth share stop                    # stop sharing it, and check that it's gone
 modelhearth share list                    # every share on this PC, other projects' too
-modelhearth bench                         # writing and reading speed; report saved in ~\.modelhearth\benchmarks
+modelhearth model bench                   # writing and reading speed; report saved in ~\.modelhearth\benchmarks
 ```
 
 No window has to stay open. WSL shuts down a while after its last session ends, which would stop Docker, so
@@ -355,14 +357,23 @@ gives a cloud-only stack (below). A local model's entry also says which engine r
 
 **Several local models:** the list can have more than one, each with its `engine` and settings, and, when it needs
 another version than the pinned one, its own engine `image` (with its digest). The card runs one at a time: the one
-`[model] use` names in your `config.toml`, or the list's first. `modelhearth setup` downloads that one, LiteLLM offers
-it and the cloud models, and a key may name the others too, for when they run.
+`[model] use` names in your `config.toml`, or the list's first. `modelhearth setup` downloads that one,
+`modelhearth model download` any of them, LiteLLM offers the one in use and the cloud models, and a key may name the others too, for when they run.
 
-<a id="switching"></a>**Switching between them:** `modelhearth use local/<name>` downloads the model if it isn't here
-(the running one goes on meanwhile), writes `[model] use` to your `config.toml` (making the file if there is none),
-stops the old one, starts the new one, recreates LiteLLM and checks it with a chat and a tool call. The local model is
-away while the new one loads; the cloud models only for the seconds LiteLLM takes to restart. If the new one doesn't
-start, it says the command that goes back.
+**Downloading one:** `modelhearth model download local/<name>` first checks that the card and driver can run the model's
+engine, that Hugging Face has the model at its pinned revision (and for Basalt, that this version can run it), and
+that there's room for it. On Windows that looks at the drive WSL's disk is on too, not only at the space inside WSL. It
+then says how large the engine (when it isn't here yet) and the model are, and asks before each. What runs goes on
+meanwhile. Run again, it goes on where it stopped. For a script, `--yes` answers both questions; without it and without
+a terminal, it downloads a model whose engine is here, and stops when the engine is missing.
+`modelhearth model remove local/<name>` deletes a model's files, never those of the one in use. Its entry stays in the
+list, and so does the engine's image.
+
+<a id="switching"></a>**Switching between them:** `modelhearth model use local/<name>` writes `[model] use` to your
+`config.toml` (making the file if there is none), stops the old one, starts the new one, recreates LiteLLM and checks
+it with a chat and a tool call. It never downloads: without the model or its engine it changes nothing and says what to
+run. The local model is away while the new one loads; the cloud models only for the seconds LiteLLM takes to restart. If
+the new one doesn't start, it says the command that goes back.
 
 Clients that name `local/default` go on working across a switch; a client that names one model gets an error while
 another runs. So for a client whose settings name one model, put `local/default` in its key's `models` and in those
@@ -394,10 +405,11 @@ max_running = 4
 Some need a larger card than 16 GB: each model's page there says what it takes. Basalt can keep the experts of some in RAM
 (Qwen4 35B-A3B and Gemma 4 26B-A4B, for example). Others, like Qwen3.6 35B-A3B, must fit on the card whole.
 
-`modelhearth setup` (or `use`) builds Basalt's image, reads the start of the model's file over the network and stops if
-this Basalt can't run the model, before it downloads the rest. A download that stopped goes on where it was, and the
+`modelhearth setup` (or `model download`) builds Basalt's image, reads the start of the model's file over the network and
+stops if this Basalt can't run the model, before it downloads the rest. A download that stopped goes on where it was, and the
 whole file's sha256 is checked. Each file has a folder of its own in the models volume, `basalt/<the first 12 digits of its
-sha256>`, so a newer version never replaces the one in use; delete the folders you no longer need. Keep the model on an SSD: Basalt reads part of it while it answers. Its API is like
+sha256>`, so a newer version never replaces the one in use. To free a model's space, run `modelhearth model remove` before you change
+its entry. Keep the model on an SSD: Basalt reads part of it while it answers. Its API is like
 vLLM's, reached the same way and no further: on this PC's loopback, and by LiteLLM on the project's
 network. It refuses requests for any other host name.
 
@@ -566,8 +578,8 @@ You can resize vLLM's bank live: `curl -s -X POST localhost:8000/collective_rpc 
 ## Benchmarks
 
 ```powershell
-modelhearth bench                 # writing speed x2 (cold, warm), prompt reading, vLLM's counters, VRAM
-modelhearth bench decode          # writing only; or prefill, reading only
+modelhearth model bench           # writing speed x2 (cold, warm), prompt reading, vLLM's counters, VRAM
+modelhearth model bench decode    # writing only; or prefill, reading only
 ```
 
 Each run is saved to `~\.modelhearth\benchmarks\<timestamp>.txt` with the engine, its settings and VRAM recorded alongside, so you can
@@ -637,9 +649,9 @@ Each PR's description says how to apply it:
 |---|---|
 | `[litellm] version` | `uv run python tools/pin.py litellm` (resolves and cosign-verifies the digest), commit `src/modelhearth/defaults/config.toml` to the branch, `uv run modelhearth restart litellm` |
 | `[postgres] image` | `uv run modelhearth start litellm` (recreates Postgres) |
-| `[vllm] image`, `[vllm.extension] commit` | with a model on vLLM in use (`uv run modelhearth use local/qwen4-35b-a3b-vllm`): `uv run modelhearth setup` (pulls the image, puts the extension in its volume), then `uv run modelhearth restart model` |
+| `[vllm] image`, `[vllm.extension] commit` | `uv run modelhearth model download local/qwen4-35b-a3b-vllm` (pulls the image, puts the extension in its volume), then `uv run modelhearth model use local/qwen4-35b-a3b-vllm` |
 | the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |
-| `[basalt.base]`, `[basalt.uv]` | with a model on Basalt in use: `uv run modelhearth setup` (builds the new image), then `uv run modelhearth restart model` |
+| `[basalt.base]`, `[basalt.uv]` | `uv run modelhearth model download local/qwen4-35b-a3b` (builds the new image), then, with that model in use, `uv run modelhearth restart model` |
 | CI actions | nothing: CI on the PR is the test |
 
 Then run `modelhearth test` and merge. CI has already checked the PR: a bad pin or a moved `# renovate:` comment fails
@@ -717,8 +729,9 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   defaults/models.toml             the default model list: the local model, on Basalt and on vLLM
   _config.py, _settings.py         reading the settings: the defaults and your config.toml on top, checked
   _setup.py                        modelhearth setup: .wslconfig, the distro, Docker, the GPU, the probe, images, extension, model
-  _use.py                          modelhearth use: which local model is in use
-  _userconfig.py                   writes one setting to your config.toml and keeps the rest (use)
+  _local.py                        modelhearth model: which local models are here, downloading and deleting them
+  _hub.py, _disk.py                what Hugging Face has of a model, and how much Docker can still store
+  _userconfig.py                   writes a setting or a key's table to your config.toml and keeps the rest
   _starter.py                      the starter config.toml and models.toml modelhearth setup --models cloud writes
   _docker.py, _compose.py          Docker natively or in WSL ([docker] mode); the compose project modelhearth, rendered
   _engine.py, _engines.py          what an engine (the program that runs the local model) tells the rest; which one is used

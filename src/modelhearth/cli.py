@@ -18,11 +18,12 @@ from . import _config, _starter
 from ._errors import ModelhearthError, NoTailscale, SettingsError
 from ._keys import DEFAULT_BUDGET
 from ._keys import unknown as unknown_key
+from ._local import Ask
 from ._paths import home_dir
 from ._report import Level, Line, Report
 from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, HOME_ENV_VAR, Part, Settings, as_tables, load_settings
 from ._stack import Stack
-from ._types import KeyStatus, NewKey, Share
+from ._types import KeyStatus, ModelStatus, NewKey, Share
 
 PROG = "modelhearth"
 PARTS = [p.value for p in Part]
@@ -98,9 +99,22 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--activity", action="store_true", help="model: one line per request with its speed")
     c = cmd("restart", "recreate one part, e.g. after changing the model list")
     c.add_argument("part", choices=PARTS)
-    c = cmd("use", "switch to another local model in the model list (no name: list them)")
-    c.add_argument("name", nargs="?", metavar="MODEL", help="its name in the model list, like local/qwen4-35b-a3b; "
-                   "downloads it if needed, sets [model] use in your config.toml, restarts the local model and LiteLLM")
+    model = cmd("model", "the local models in the model list: download one, switch to it, delete it, benchmark it")
+    group = model.add_subparsers(dest="action", metavar="<action>", required=True)
+    cmd("list", "the local models, which are on this computer and which one is in use (*)", group)
+    c = cmd("download", "put a local model and its engine on this computer (it says how large they are and asks "
+            "first). Run again, it goes on where it stopped", group)
+    c.add_argument("name", metavar="MODEL", help="its name in the model list, like local/qwen4-35b-a3b")
+    c.add_argument("--yes", action="store_true", help="download without asking, for a script")
+    c = cmd("use", "switch to a local model that is on this computer: sets [model] use in your config.toml, restarts "
+            "the local model and LiteLLM, and tests it", group)
+    c.add_argument("name", metavar="MODEL")
+    c = cmd("remove", "delete a local model's files (it asks first). Its entry in the model list stays", group)
+    c.add_argument("name", metavar="MODEL")
+    c.add_argument("--yes", action="store_true", help="delete without asking, for a script")
+    c = cmd("bench", "benchmark the running local model: writing speed with one, two and four requests at once, and "
+            "prompt reading", group)
+    c.add_argument("kind", nargs="?", choices=["all", "decode", "prefill"], default="all")
     key = cmd("key", "keys for the apps, devices and people that use the models, each with its own models and budget")
     group = key.add_subparsers(dest="action", metavar="<action>", required=True)
     cmd("list", "every key with its models, its budget and what it spent this month", group)
@@ -125,9 +139,6 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("start", "share LiteLLM's /v1 on your tailnet, until you stop it", group)
     cmd("stop", "stop sharing it", group)
     cmd("list", "every share on this computer, other projects' too", group)
-    c = cmd("bench", "benchmark the running local model: writing speed with one, two and four requests at once, and "
-            "prompt reading")
-    c.add_argument("kind", nargs="?", choices=["all", "decode", "prefill"], default="all")
     c = cmd("config", "print the settings this tool reads, checked")
     c.add_argument("--json", action="store_true", help="as JSON")
     return p
@@ -193,14 +204,14 @@ def _print_config(settings: Settings, as_json: bool, out: TextIO) -> None:
     walk(data, "")
 
 
-def _print_local_models(settings: Settings, out: TextIO) -> None:
-    """Every local model in the model list, the one in use marked."""
-    local = [m for m in settings.litellm.models if not m.cloud]
-    if not local:
-        print(f"{settings.litellm.models_file} has no local model (cloud-only)", file=out)
-    for m in local:
-        print(f"{'*' if m == settings.local_model else ' '} {m.name:32} {m.title} on {m.engine}, context {m.context}",
-              file=out)
+def _model_line(m: ModelStatus) -> str:
+    if m.downloaded is None:
+        here = "Docker isn't running, so this can't tell whether it's downloaded"
+    elif m.downloaded:
+        here = "downloaded" if m.engine_here else f"downloaded, but {m.engine} isn't"
+    else:
+        here = "not downloaded"
+    return f"{'*' if m.in_use else ' '} {m.name:32} {m.title} on {m.engine}, context {m.context}: {here}"
 
 
 def _key_line(key: KeyStatus) -> str:
@@ -257,6 +268,15 @@ def _ask(question: str, prompt: str, answers: dict[str, str], out: TextIO) -> st
             return answers[reply]
 
 
+def _yes_or_no(yes: bool, out: TextIO) -> Ask:
+    """How a command asks before a download or a deletion: --yes answers, else the terminal, else nobody."""
+    def ask(question: str) -> bool | None:
+        if yes:
+            return True
+        return _ask(question, "yes or no: ", YES_NO, out) == "yes" if _interactive() else None
+    return ask
+
+
 def _setup_settings(args: argparse.Namespace, out: TextIO) -> tuple[Settings, bool]:
     """setup's question, asked only on a first setup (no config.toml of the user's found) in a terminal: the local
     model, or cloud models only with a starter config.toml and models.toml. --models answers it ahead. On a Mac, which
@@ -309,9 +329,6 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
     if args.command == "config":
         _print_config(settings, args.json, out)
         return 0
-    if args.command == "use" and args.name is None:
-        _print_local_models(settings, out)
-        return 0
     if args.command in SAY_SETTINGS and not args.quiet and not getattr(args, "json", False):
         _print_settings(settings, out)
     stack = stack_factory(settings)
@@ -362,8 +379,23 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
             for line in stack.logs(args.part, follow=args.follow, tail=args.tail, activity=args.activity):
                 print(line, file=out, flush=True)
             return 0
-        case "use":
-            report = stack.use(args.name, on_line=show)
+        case "model" if args.action == "list":
+            models = stack.models()
+            for m in models:
+                print(_model_line(m), file=out)
+            if not models:
+                print(f"{settings.litellm.models_file} has no local model (cloud-only)", file=out)
+            return 0
+        case "model" if args.action == "download":
+            report = stack.download_model(args.name, ask=_yes_or_no(args.yes, out), on_line=show)
+        case "model" if args.action == "use":
+            report = stack.use_model(args.name, on_line=show)
+        case "model" if args.action == "remove":
+            report = stack.remove_model(args.name, ask=_yes_or_no(args.yes, out), on_line=show)
+        case "model":
+            result = stack.bench(args.kind, on_line=show)
+            print(f"report: {result.report_path}", file=out)
+            return 0
         case "restart":
             report = stack.restart(args.part, on_line=show)
         case "key" if args.action == "list":
@@ -405,10 +437,6 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
                 print(_share(share), file=out)
             if not shares:
                 print("nothing is shared", file=out)
-            return 0
-        case "bench":
-            result = stack.bench(args.kind, on_line=show)
-            print(f"report: {result.report_path}", file=out)
             return 0
     return 0 if report is None or report.ok else 1
 

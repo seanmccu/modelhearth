@@ -85,10 +85,11 @@ class Watch(ABC):
 
 @dataclass(frozen=True)
 class Place:
-    """Where setup puts an engine's files: this computer's Docker and modelhearth's home folder."""
+    """Where an engine's files go: this computer's Docker and modelhearth's home folder."""
 
     docker: Docker
     runner: Runner
+    http: Http
     data_dir: Path
     in_wsl: bool         # Docker Engine in WSL, on Windows
 
@@ -100,6 +101,8 @@ class Engine(ABC):
     title: ClassVar[str]         # in messages, like vLLM
     start_time: ClassVar[str]    # how long a start takes, like "~3 min"
     pin: ClassVar[str]           # the setting that pins its image, like vllm.image
+    download_gb: ClassVar[int]   # about what getting its image downloads
+    disk_gb: ClassVar[int]       # about what its image takes on disk
 
     def __init__(self, settings: Settings, model: GatewayModel) -> None:
         self.settings = settings
@@ -162,13 +165,39 @@ class Engine(ABC):
 
     # Getting it ready
 
+    @property
+    @abstractmethod
+    def folder(self) -> str:
+        """The model's folder in the models volume."""
+
+    @abstractmethod
+    def check_card(self, docker: Docker, r: Report) -> bool:
+        """Whether this computer's card and driver can run the engine. Reports what it found."""
+
+    def installed(self, docker: Docker) -> bool:
+        """Whether its image is on this computer."""
+        return docker.inspect("image", self.image) is not None
+
+    @abstractmethod
+    def downloaded(self, place: Place, viewer: str) -> bool:
+        """Whether the whole model is in its volume, which must be there. viewer: an image to look into it with."""
+
+    @abstractmethod
+    def model_size(self, place: Place) -> int:
+        """The model's size in bytes, asked where it's downloaded from. ModelhearthError when it isn't there, or as
+        far as that can be told ahead, when the engine can't run it."""
+
+    def forget(self, place: Place) -> None:  # noqa: B027 - most engines keep no record
+        """Deletes what modelhearth's home folder says about the model's files, after they were deleted."""
+
     @abstractmethod
     def check_files(self, docker: Docker) -> None:
-        """ModelhearthError saying what is missing when setup hasn't fetched everything this model needs."""
+        """ModelhearthError saying what is missing when not everything this model needs is here."""
 
     @abstractmethod
     def setup_image(self, place: Place, r: Report) -> bool:
-        """Gets the image and checks that a container can use the GPU with it. False when something failed."""
+        """Gets the image and checks that a container can use the GPU with it, after check_card. False when something
+        failed."""
 
     @abstractmethod
     def setup_files(self, place: Place, r: Report, *, skip_model: bool) -> None:
