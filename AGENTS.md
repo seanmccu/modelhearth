@@ -44,6 +44,7 @@ Update them when a change makes them wrong or incomplete, in the same change. Ch
 - `docs/models.md`, `docs/gateway.md` and `docs/apps.md`, for the models, the keys and the cloud models, and the apps
 - `docs/design.md`, when the change affects what can reach what, what is pinned, or where something is kept
 - `docs/development.md` for new or moved files ("Layout"), CI, updates and releases
+- `CHANGELOG.md`: a line under Unreleased for a change a user would notice, with what to run to apply it
 
 Then search them and the commands' `--help` for the old name or value before calling it done. Users' pages say
 `modelhearth`; only `docs/development.md` says `uv run modelhearth`.
