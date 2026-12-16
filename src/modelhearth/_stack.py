@@ -164,7 +164,11 @@ class Stack:
         self._warn_old_container(r)
         compose = self._litellm_compose()
         compose.up(["litellm"], recreate=True)
-        self._after_up(compose, r)
+        secrets = self._secrets.load()
+        if self._after_up(compose, r) and secrets is not None:
+            # local/* in a key's models is another name after a change of model
+            _litellm.ensure_keys(self._settings, self._secrets,
+                                 _litellm.LiteLLMAdmin(self._http, self.gateway_url, secrets.master_key), r)
         return r
 
     def use(self, name: str, *, on_line: OnLine | None = None) -> Report:

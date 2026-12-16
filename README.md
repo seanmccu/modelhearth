@@ -317,7 +317,7 @@ models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]   # applied to the
   setup keeps its connection: run `modelhearth key openwebui`, then in Admin Panel > Settings > Connections edit the
   existing OpenAI connection: URL `http://litellm:4000/v1` (LiteLLM's name on the compose project's network;
   `localhost` is the container itself), Auth `Bearer`, key = that value. Edit it rather than adding a second
-  connection. Through LiteLLM the model is named as in its key's `models` (`local/default` with the defaults), so check its web search settings again
+  connection. Through LiteLLM the model is named as in its key's `models` (the local model in use, by its own name, with the defaults), so check its web search settings again
   (see [Web search](#web-search-native-function-calling)). `modelhearth test` fails while a connection points at
   `localhost`.
 - Agent sandboxes (`sandcrew`): a key each, added like the other clients. `modelhearth key` with several names
@@ -366,8 +366,9 @@ away while the new one loads; the cloud models only for the seconds LiteLLM take
 start, it says the command that goes back.
 
 Clients that name `local/default` go on working across a switch; a client that names one model gets an error while
-another runs. So give a client's key `local/default` in its `models`, and that name in the client's own settings. The
-defaults do that for Open WebUI's key.
+another runs. So for a client whose settings name one model, put `local/default` in its key's `models` and in those
+settings. For one that lists the models to pick from, put `local/*` in its key's `models`: the model in use, by its own
+name. Open WebUI's key has that in the defaults; after a switch, pick the new name in the chats you go on with.
 
 <a id="basalt"></a>**Basalt** is the engine the default local model runs on: `engine = "basalt"` in its entry. vLLM is the other.
 [Basalt](https://github.com/jesdga95/basalt) is one program with hand-made kernels for NVIDIA Blackwell cards (RTX 50

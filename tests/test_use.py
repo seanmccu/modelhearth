@@ -70,6 +70,27 @@ def test_use_switches_the_model_and_litellm(tmp_path: Path) -> None:
         next(iter(services["configs"].values()))["content"])["model_list"]]
     assert offered[:2] == ["local/default", B] and A not in offered
     assert {s.part.value: s for s in stack.status()}["model"].detail == f"{B} on vLLM"
+    # Open WebUI's key (local/* in the defaults) has it by its own name
+    assert "key for openwebui exists (models: " + B + ")" in text
+    assert [B] in world.keys.values() and [A, B] not in world.keys.values()
+
+
+def test_restart_litellm_gives_the_keys_the_model_in_use(tmp_path: Path) -> None:
+    """After [model] use was changed by hand."""
+    world, stack = booted(tmp_path)
+    config = tmp_path / "mine" / "config.toml"
+    _use.write(config, B)
+    changed = make(tmp_path / "data", world, load_settings(config, environ={}))
+    assert changed.restart("litellm").ok
+    assert [B] in world.keys.values()
+
+
+def test_a_key_names_the_model_in_use_once(tmp_path: Path) -> None:
+    s = two_models(tmp_path / "mine")
+    client = s.litellm.clients[0]
+    assert s.key_models(client) == (A,)
+    assert s.key_models(replace(client, models=("local/default", "local/*", A, "cloud/x"))) == \
+        ("local/default", A, "cloud/x")
 
 
 def test_the_old_settings_say_another_model_runs(tmp_path: Path) -> None:
@@ -187,8 +208,8 @@ def test_use_without_a_name_lists_them(tmp_path: Path) -> None:
 def test_local_default_needs_a_local_model(tmp_path: Path) -> None:
     (tmp_path / "models.toml").write_text('[[model]]\nname = "cloud/x"\nopenrouter = "a/b"\ncontext = 1\n'
                                           "output = 1\n", encoding="utf-8")
-    (tmp_path / "config.toml").write_text("", encoding="utf-8")   # the default key names local/default
-    with pytest.raises(SettingsError, match="names local/default, but .* has no local model"):
+    (tmp_path / "config.toml").write_text("", encoding="utf-8")   # the default key names local/*
+    with pytest.raises(SettingsError, match=r"names local/\*, but .* has no local model"):
         load_settings(tmp_path / "config.toml", environ={})
 
 

@@ -193,7 +193,7 @@ def _opencode(settings: Settings, key: str | None, path: Path | None, out: TextI
         if client is None:
             names = " ".join(c.name for c in settings.litellm.clients)
             raise SettingsError([f"'{key}' is not a client key (litellm.keys has {names})"])
-        models = tuple(m for m in models if m.name in client.models)
+        models = tuple(m for m in models if m.name in settings.key_models(client))
     text = _models.opencode_config(models, f"http://localhost:{settings.litellm.port}/v1")
     if path is None:
         out.write(text)

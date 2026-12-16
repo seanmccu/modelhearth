@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import _config
-from ._models import DEFAULT_LOCAL, MODELS_NAME, GatewayModel, read_models
+from ._models import ANY_LOCAL, DEFAULT_LOCAL, MODELS_NAME, GatewayModel, read_models
 from ._paths import home_dir
 
 APP_NAME = "modelhearth"
@@ -178,6 +178,12 @@ class Settings:
         named = (replace(local, name=DEFAULT_LOCAL, title="Local model"), local) if local else ()
         return (*named, *(m for m in self.litellm.models if m.cloud))
 
+    def key_models(self, client: ClientKey) -> tuple[str, ...]:
+        """The models a client's key may call, local/* as the name of the local model in use."""
+        local = self.local_model
+        names = [local.name if name == ANY_LOCAL and local else name for name in client.models]
+        return tuple(dict.fromkeys(names))
+
 
 def _image(v: _config.Values, key: str, repo: str, tag: str, fix: str) -> ImageRef:
     value = v.match(key, (re.escape(repo) if repo else r"[^@\s]+") + "@" + _DIGEST,
@@ -252,10 +258,10 @@ def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) ->
     clients = _clients(v)
     names = {m.name for m in models}
     if any(not m.cloud for m in models):
-        names.add(DEFAULT_LOCAL)
+        names |= {DEFAULT_LOCAL, ANY_LOCAL}
     for client in clients:
         for name in client.models:
-            if name == DEFAULT_LOCAL and name not in names:
+            if name in (DEFAULT_LOCAL, ANY_LOCAL) and name not in names:
                 v.problem(f"{v.name(('litellm', 'keys', client.name, 'models'))} names {name}, but {path} has no "
                           "local model")
             elif name not in names:
