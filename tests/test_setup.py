@@ -164,7 +164,7 @@ def test_tailscale_is_optional(tmp_path: Path) -> None:
     assert "Tailscale isn't installed. It's optional: only modelhearth share needs it" in text(report)
     assert not any("Tailscale" in line.text for line in report.warnings)
     stack._which = lambda name: "/usr/bin/tailscale" if name == "tailscale" else None
-    assert "Tailscale found (modelhearth share)" in text(stack.setup())
+    assert "Tailscale found (modelhearth share start)" in text(stack.setup())
 
 
 # Windows, Docker in WSL
@@ -387,7 +387,7 @@ def test_linux_without_a_gpu_sets_up_the_rest(tmp_path: Path) -> None:
     assert report.ok, t
     assert "no NVIDIA GPU (nvidia-smi): the local model can't run here" in t
     assert world.sudo == [("sudo", "sh", "/tmp/tmp.setup", "me", "0", "0")]   # no toolkit
-    assert "next: modelhearth start --skip model" in t
+    assert "next: modelhearth start litellm" in t
     assert "vllm-expert-cache" not in t and "Model " not in t
 
 
@@ -411,7 +411,7 @@ def test_mac_sets_up_litellm(tmp_path: Path) -> None:
     assert report.ok, t
     assert "a Mac has no NVIDIA GPU, so it can't run the local model" in t
     assert world.pulls == [SETTINGS.litellm.image.pinned]
-    assert not world.sudo and "next: modelhearth start (see" in t and "--skip model" not in t
+    assert not world.sudo and "next: modelhearth start (see" in t and "start litellm" not in t
 
 
 def test_mac_without_docker_desktop(tmp_path: Path) -> None:
@@ -430,6 +430,6 @@ def test_a_cloud_only_stack_needs_no_gpu(tmp_path: Path) -> None:
     t = text(report)
     assert report.ok, t
     assert "no local model in the model list" in t and "no GPU needed" in t
-    assert "next: modelhearth start (see" in t and "--skip model" not in t
+    assert "next: modelhearth start (see" in t and "start litellm" not in t
     assert world.downloads == 0
     assert not any(VLLM_PINNED in " ".join(c) for c in world.calls)

@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from . import _config, _starter
-from ._errors import ModelhearthError, NotRunning, SettingsError
+from ._errors import ModelhearthError, NoTailscale, SettingsError
 from ._paths import home_dir
 from ._report import Level, Line, Report
 from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, HOME_ENV_VAR, Part, Settings, as_tables, load_settings
 from ._stack import Stack
+from ._types import Share
 
 PROG = "modelhearth"
 PARTS = [p.value for p in Part]
@@ -33,17 +34,22 @@ def _version() -> str:
         return "0+unknown"
 
 
-def _skip_list(text: str) -> list[str]:
-    names = [n for n in text.replace(" ", ",").split(",") if n]
-    for name in names:
-        if name not in PARTS:
-            raise argparse.ArgumentTypeError(f"'{name}' is not a part: use {', '.join(PARTS)}")
-    return names
+def _parts(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("parts", nargs="*", choices=PARTS, metavar="part",
+                        help=f"{' or '.join(PARTS)} (default: both)")
 
 
-def _skip(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--skip", type=_skip_list, default=[], metavar="PARTS",
-                        help=f"leave these out, comma-separated ({','.join(PARTS)})")
+def _everywhere(parser: argparse.ArgumentParser, default: Any) -> None:
+    """The switches that work before and after a command. default: what a parser sets when one isn't given; after a
+    command that is nothing (argparse.SUPPRESS), so it doesn't undo the one before it."""
+    def out_of(value: Any) -> Any:
+        return default if default is argparse.SUPPRESS else value
+    parser.add_argument("--config", type=Path, metavar="FILE", default=out_of(None),
+                        help=f"your config.toml, read on top of the defaults (default: {CONFIG_ENV_VAR}, else "
+                             f"~/.{APP_NAME}/config.toml when there is one)")
+    # Another defaults file (the defaults and pins), for tests and maintainers
+    parser.add_argument("--defaults", type=Path, metavar="PATH", default=out_of(None), help=argparse.SUPPRESS)
+    parser.add_argument("--quiet", action="store_true", default=out_of(False), help="print only !! and FAIL lines")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,28 +58,26 @@ def build_parser() -> argparse.ArgumentParser:
         description="A local AI stack in Docker: a local model on an NVIDIA GPU, and LiteLLM as the gateway to local "
                     "and cloud models. Optional: sharing on your tailnet with Tailscale.",
         epilog="Parts: model (the local model), litellm (with its Postgres).")
-    p.add_argument("--config", type=Path, metavar="FILE",
-                   help=f"your config.toml, read on top of the defaults (default: {CONFIG_ENV_VAR}, else "
-                        f"~/.{APP_NAME}/config.toml when there is one)")
-    # Another defaults file (the defaults and pins), for tests and maintainers
-    p.add_argument("--defaults", type=Path, metavar="PATH", help=argparse.SUPPRESS)
-    p.add_argument("--quiet", action="store_true", help="print only !! and FAIL lines")
+    _everywhere(p, None)
     p.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = p.add_subparsers(dest="command", metavar="<command>", required=True)
 
-    def cmd(name: str, help: str) -> argparse.ArgumentParser:
-        return sub.add_parser(name, help=help, description=help[0].upper() + help[1:] + ".")
+    def cmd(name: str, help: str, group: Any = sub) -> argparse.ArgumentParser:
+        parser: argparse.ArgumentParser = group.add_parser(name, help=help,
+                                                           description=help[0].upper() + help[1:] + ".")
+        _everywhere(parser, argparse.SUPPRESS)
+        return parser
 
     c = cmd("setup", "check and install what this computer needs, pull the images, download the model")
     c.add_argument("--skip-model", action="store_true", help="don't download the model")
     c.add_argument("--models", choices=["local", "cloud"],
                    help="local: the local model (an NVIDIA GPU); cloud: cloud models only, with a starter "
                         "config.toml and models.toml. Asked on a first setup in a terminal when left out")
-    _skip(cmd("start", "start the parts and wait until they answer"))
-    _skip(cmd("stop", "stop the parts (their data stays)"))
+    _parts(cmd("start", "start the parts and wait until they answer"))
+    _parts(cmd("stop", "stop the parts (their data stays)"))
     c = cmd("status", "one line per part, and the tailnet shares")
     c.add_argument("--json", action="store_true", help="as JSON")
-    _skip(cmd("test", "check each part, the cloud models and the client keys"))
+    _parts(cmd("test", "check each part, the cloud models and the client keys"))
     c = cmd("logs", "a part's log")
     c.add_argument("part", choices=PARTS)
     c.add_argument("--follow", action="store_true", help="keep printing new lines")
@@ -88,10 +92,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("names", nargs="+", metavar="name", help="a client, as in [keys.<name>]")
     cmd("sync-keys", "make the missing client keys and apply each key's models (start does it too)")
     cmd("openrouter-key", "store OpenRouter's API key for the cloud models (piped in, or typed without showing it)")
-    c = cmd("share", "share LiteLLM's /v1 on the tailnet (optional: needs Tailscale)")
-    which = c.add_mutually_exclusive_group()
-    which.add_argument("--stop", action="store_true", help="stop sharing")
-    which.add_argument("--status", action="store_true", help="list every share on this computer")
+    share = cmd("share", "let your other devices reach the models through Tailscale (optional)")
+    group = share.add_subparsers(dest="action", metavar="<action>", required=True)
+    cmd("start", "share LiteLLM's /v1 on your tailnet, until you stop it", group)
+    cmd("stop", "stop sharing it", group)
+    cmd("list", "every share on this computer, other projects' too", group)
     c = cmd("bench", "benchmark the running local model: writing speed with one, two and four requests at once, and "
             "prompt reading")
     c.add_argument("kind", nargs="?", choices=["all", "decode", "prefill"], default="all")
@@ -168,6 +173,10 @@ def _print_local_models(settings: Settings, out: TextIO) -> None:
     for m in local:
         print(f"{'*' if m == settings.local_model else ' '} {m.name:32} {m.title} on {m.engine}, context {m.context}",
               file=out)
+
+
+def _share(share: Share) -> str:
+    return f"{share.url} -> {share.target}" + ("" if share.ours else " (not ours)")
 
 
 def _interactive() -> bool:
@@ -270,28 +279,30 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
                   "modelhearth restart litellm", file=out)
             return 0
         case "start":
-            report = stack.start(skip=args.skip, on_line=show)
+            report = stack.start(*args.parts, on_line=show)
         case "stop":
-            report = stack.stop(skip=args.skip, on_line=show)
+            report = stack.stop(*args.parts, on_line=show)
         case "test":
-            report = stack.test(skip=args.skip, on_line=show)
+            report = stack.test(*args.parts, on_line=show)
         case "status" if args.json:
             data: dict[str, Any] = {"parts": plain(stack.status())}
             try:
                 data["shares"] = plain(stack.shares())
-            except NotRunning as e:
-                data["shares"], data["shares_error"] = [], str(e)
+            except NoTailscale as e:
+                data["shares"], data["shares_error"] = [], e.why
             print(json.dumps(data, indent=2), file=out)
             return 0
         case "status":
             for s in stack.status():
                 print(f"{s.part.value:10} {s.state:9} {s.url or '':28} {s.detail}", file=out)
             try:
-                for share in stack.shares():
-                    print(f"tailnet    {share.url} -> {share.target}" + ("" if share.ours else " (not ours)"),
-                          file=out)
-            except NotRunning as e:
-                print(f"tailnet    {e}", file=out)
+                shares = stack.shares()
+                if not any(share.ours for share in shares):
+                    print("tailnet    not shared", file=out)
+                for share in shares:
+                    print(f"tailnet    {_share(share)}", file=out)
+            except NoTailscale as e:
+                print(f"tailnet    not shared ({e.why})", file=out)
             return 0
         case "logs":
             for line in stack.logs(args.part, follow=args.follow, tail=args.tail, activity=args.activity):
@@ -316,19 +327,23 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
             return 0
         case "sync-keys":
             report = stack.ensure_keys(on_line=show)
+        case "share" if args.action == "start":
+            report = stack.share(on_line=show)
+        case "share" if args.action == "stop":
+            report = stack.unshare(on_line=show)
         case "share":
-            if args.stop:
-                stack.unshare()
-                return 0
-            shares = stack.shares() if args.status else stack.share()
+            shares = stack.shares()
             for share in shares:
-                print(f"{share.url} -> {share.target}" + ("" if share.ours else " (not ours)"), file=out)
+                print(_share(share), file=out)
+            if not shares:
+                print("nothing is shared", file=out)
             return 0
         case "bench":
             result = stack.bench(args.kind, on_line=show)
             print(f"report: {result.report_path}", file=out)
             return 0
     return 0 if report is None or report.ok else 1
+
 
 def safe_stream(stream: TextIO) -> TextIO:
     """The stream, set to print a character its encoding lacks as ? instead of failing. Output that goes to a file or

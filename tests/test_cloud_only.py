@@ -15,7 +15,7 @@ def stack(tmp_path: Path, world: World) -> Stack:
     return make(tmp_path, world, cloud_only())
 
 
-def test_start_and_test_leave_vllm_out_without_skip(tmp_path: Path) -> None:
+def test_start_and_test_leave_vllm_out(tmp_path: Path) -> None:
     world = World()
     world.vllm_up = False
     s = stack(tmp_path, world)
@@ -51,3 +51,11 @@ def test_stop_still_stops_a_vllm_left_from_before(tmp_path: Path) -> None:
     s = stack(tmp_path, world)
     report = s.stop()
     assert report.ok and any("The local model" in line for line in lines(report))
+
+
+def test_naming_the_local_model_is_an_error(tmp_path: Path) -> None:
+    """Left out it is skipped, but a script that asks for it should hear that it isn't there."""
+    s = stack(tmp_path, World())
+    for command in (s.start, s.test):
+        with pytest.raises(SettingsError, match="no local model in the model list"):
+            command("model")

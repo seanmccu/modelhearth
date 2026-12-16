@@ -119,9 +119,9 @@ class Setup:
             engine.setup_files(place, r, skip_model=skip_model)
         if r.ok:
             r.section("Done")
-            skip = "" if gpu or self._settings.local_model is None or self._docker.platform == "darwin" \
-                else " --skip model"
-            r.good(f"next: modelhearth start{skip} (see README.md)")
+            part = "" if gpu or self._settings.local_model is None or self._docker.platform == "darwin" \
+                else " litellm"
+            r.good(f"next: modelhearth start{part} (see README.md)")
 
     # This computer
 
@@ -152,9 +152,9 @@ class Setup:
             else:
                 r.good(f"{ram:.0f} GB RAM")
         if self._which("tailscale") or (self._windows and _TAILSCALE_WINDOWS.exists()):
-            r.good("Tailscale found (modelhearth share)")
+            r.good("Tailscale found (modelhearth share start)")
         else:
-            r.say("Tailscale isn't installed. It's optional: only modelhearth share needs it, to reach the stack from "
+            r.say("Tailscale isn't installed. It's optional: only modelhearth share needs it, to reach the models from "
                   "your other devices")
         return True
 

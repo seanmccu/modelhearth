@@ -11,7 +11,7 @@ cloud models through OpenRouter. Coding agents (such as the agent platform's san
 too, each with its own key.
 
 There is no chat app in it: you connect the apps you use, each with its own key ([LiteLLM gateway](#litellm-gateway)).
-**Tailscale** is optional: only `modelhearth share` needs it, to reach the stack from your other devices.
+**Tailscale** is optional: only `modelhearth share` needs it, to reach the models from your other devices.
 
 Linux runs the same stack without WSL. **A Mac can't run local models**: it runs
 LiteLLM's cloud models only (see [Requirements](#requirements)).
@@ -42,7 +42,7 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 | Basalt's image, built on this computer | `src/modelhearth/payload/basalt.Dockerfile`, built by `src/modelhearth/_basalt_image.py` | `[basalt]`: the release's version and sha256, the CUDA and uv images (sha256 digests), Python's version; the server's Python packages by sha256 in the Dockerfile |
 | Model | the local model's `repo` and `revision` in the model list, and for Basalt its `file` | Hugging Face revision, and the file's `sha256` |
 | The engine's launch flags | the local model's entry in the model list, made into the engine's command in `src/modelhearth/_vllm.py` or `_basalt.py` (`args`), in the compose service `model` (`_compose.py`) | |
-| Tailscale share (optional: LiteLLM `/v1`) | `modelhearth share` (`src/modelhearth/_tailnet.py`) | `[tailnet]` port |
+| Tailscale share (optional: LiteLLM `/v1`) | `modelhearth share start` (`src/modelhearth/_tailnet.py`) | `[tailnet]` port |
 | LiteLLM gateway + Postgres | `modelhearth` (`src/modelhearth/`: `_compose.py`, `_litellm.py`, `_models.py`) | `litellm.image`, `postgres.image` (sha256 digests) |
 | The model list (each model once, with its limits) | `src/modelhearth/defaults/models.toml`, or `models.toml` beside your `config.toml` | |
 | The defaults and pins | `src/modelhearth/defaults/config.toml` | every pin |
@@ -57,11 +57,11 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 - [uv](https://docs.astral.sh/uv/) for `modelhearth`: `winget install --id=astral-sh.uv -e`, and git
 - On Linux: the same, without WSL (`modelhearth setup` installs Docker Engine with get.docker.com and the NVIDIA
   Container Toolkit with apt). Without an NVIDIA GPU, only LiteLLM (cloud models) runs: start with
-  `modelhearth start --skip model`
+  `modelhearth start litellm`
 - **On a Mac: no local models.** Basalt and vLLM need an NVIDIA GPU, and a Mac has none, so a
   Mac runs cloud models only, through LiteLLM. Install Docker Desktop and uv (`brew install uv`)
   first. A first `modelhearth setup` sets up cloud models without asking ([Cloud only](#cloud-only)), and `start`,
-  `test` and `status` leave the local model out without `--skip model`. Local models on a Mac are
+  `test` and `status` leave the local model out by themselves. Local models on a Mac are
   [issue #15](https://github.com/seanmccu/modelhearth/issues/15)
 - **Cloud models only** (no GPU, no model to download): put a `models.toml` without the local model, only cloud ones,
   beside your `config.toml`, and point the client keys' `models` at them (see [Cloud only](#cloud-only)). Then none of
@@ -133,12 +133,12 @@ The defaults make no client key, so add one for each app that should use the mod
 described under [LiteLLM gateway](#litellm-gateway). The image digests are already pinned in
 `src/modelhearth/defaults/config.toml`. From then on,
 `modelhearth start` starts the stack (see Daily use); the top README's "Running both" adds the agent sandboxes.
-To share it on your tailnet (optional, with Tailscale installed): `modelhearth share`.
+To share it on your tailnet (optional, with Tailscale installed): `modelhearth share start`.
 
 ## Daily use
 
-From the checkout (`cd $HOME\git\modelhearth`), `modelhearth` starts, stops and checks the whole stack, or the parts
-`--skip` leaves in: `model` (the local model) and `litellm` (with its Postgres).
+From the checkout (`cd $HOME\git\modelhearth`), `modelhearth` starts, stops and checks the whole stack, or the part
+you name: `model` (the local model) or `litellm` (with its Postgres).
 
 ```powershell
 modelhearth start                         # both; waits for the local model, "ready" after ~1 min (on vLLM ~3, and 10+ on its very first boot)
@@ -148,12 +148,14 @@ modelhearth test                          # local model: health, models, a chat;
                                        # cloud calls
 modelhearth logs model --activity          # live activity: prefill and decode speed per request (below)
 modelhearth logs model --follow            # its whole log (or litellm); --tail N for the last N lines (200)
-modelhearth --quiet test                  # any command: print only the !! and FAIL lines
+modelhearth start litellm                 # start, stop and test take one part too
+modelhearth test --quiet                  # any command: print only the !! and FAIL lines (--config FILE works with any too)
 modelhearth use                           # the model list's local models, the one in use marked
 modelhearth use local/<name>              # switch to another one (below)
 modelhearth restart model                 # after changing the local model in the model list (or litellm)
-modelhearth share                         # once; persists across reboots; shares LiteLLM's /v1
-modelhearth share --stop                  # stop sharing it (--status lists every share)
+modelhearth share start                   # once; persists across reboots; shares LiteLLM's /v1
+modelhearth share stop                    # stop sharing it, and check that it's gone
+modelhearth share list                    # every share on this PC, other projects' too
 modelhearth bench                         # writing and reading speed; report saved in ~\.modelhearth\benchmarks
 ```
 
@@ -191,7 +193,7 @@ first, which downloads it. `modelhearth start` leaves a model server that is alr
 Clients on the tailnet use **`http://<pc>.<tailnet>.ts.net:4000/v1`** (LiteLLM, model `local/qwen4-35b-a3b`, their
 own key from `modelhearth key <name>`). The model server's port 8000 is not published on the tailnet, so
 nothing there can skip LiteLLM's keys and budgets.
-Use the hostname that `modelhearth share` prints. The bare `100.x` IP returns `404 page not found`, because
+Use the address that `modelhearth share start` prints. The bare `100.x` IP returns `404 page not found`, because
 Tailscale routes HTTP shares by hostname. If a client runs in Docker and can't
 resolve the name, add `--add-host <pc>.<tailnet>.ts.net:<100.x IP>` to that container.
 
@@ -261,15 +263,15 @@ days and pinning its digest.
 **Commands:**
 
 ```powershell
-modelhearth start --skip model            # first run: secrets, both containers, client keys; later: re-applies key model access
-modelhearth test --skip model             # auth, key limits, pinned digest, local chat, local tool call, cloud chat, refused models
+modelhearth start litellm                 # first run: secrets, both containers, client keys; later: re-applies key model access
+modelhearth test litellm                  # auth, key limits, pinned digest, local chat, local tool call, cloud chat, refused models
 modelhearth key opencode                  # print one client key (a [keys.<name>] table)
 modelhearth key sandbox review plan       # several names: one name=key line each (piped to sandcrew gateway-key --role all)
 modelhearth sync-keys                     # make missing keys and apply each key's models, LiteLLM running
 modelhearth openrouter-key                # store OpenRouter's API key (asked without showing it, or piped in)
 modelhearth restart litellm               # after changing the model list (models.toml) or litellm.env
 modelhearth logs litellm                  # its log (--follow to keep watching)
-modelhearth stop --skip model             # stops both containers; the database volume stays
+modelhearth stop litellm                  # stops both containers; the database volume stays
 ```
 
 `modelhearth` picks the Docker it uses with `[docker] mode`: `auto` (the default) uses a `docker` on this
@@ -314,7 +316,7 @@ models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]   # applied to the
 - Agent sandboxes (`sandcrew`): a key each, added like the other clients. `modelhearth key` with several names
   prints a `name=key` line for each, which `sandcrew gateway-key --role all` reads, so the keys never land on a
   command line: `uv run modelhearth key sandbox review plan | sandcrew gateway-key --role all`.
-- Tailnet clients: `modelhearth share` publishes the gateway on
+- Tailnet clients: `modelhearth share start` publishes the gateway on
   `tailnet.litellm_http_port`; give them their own key (a `[keys.<name>]` table, then
   `modelhearth sync-keys` and `modelhearth key <name>`).
 
@@ -394,7 +396,7 @@ network. It refuses requests for any other host name.
 
 <a id="cloud-only"></a>**Cloud only:** a model list with no model that has an `engine` has no local model.
 `modelhearth setup --models cloud` writes such a list for you (above). `modelhearth setup` then skips the GPU check, the NVIDIA tools, the engine's image and the model download, on any
-computer, and `modelhearth start`, `test` and `status` leave the local model out without `--skip model` (`status` shows it as
+computer, and `modelhearth start`, `test` and `status` leave the local model out by themselves (`status` shows it as
 `off`; `stop` still stops a model server left from before). A Mac leaves the local model out the same way, whatever its model list
 says. Each client key's `models` in your `config.toml` has to name
 models from your list. For example, side by side:
@@ -627,7 +629,7 @@ Each PR's description says how to apply it:
 | PR updates | Apply on the PC (check out the PR branch first) |
 |---|---|
 | `[litellm] version` | `uv run python tools/pin.py litellm` (resolves and cosign-verifies the digest), commit `src/modelhearth/defaults/config.toml` to the branch, `uv run modelhearth restart litellm` |
-| `[postgres] image` | `uv run modelhearth start --skip model` (recreates Postgres) |
+| `[postgres] image` | `uv run modelhearth start litellm` (recreates Postgres) |
 | `[vllm] image`, `[vllm.extension] commit` | with a model on vLLM in use (`uv run modelhearth use local/qwen4-35b-a3b-vllm`): `uv run modelhearth setup` (pulls the image, puts the extension in its volume), then `uv run modelhearth restart model` |
 | the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |
 | `[basalt.base]`, `[basalt.uv]` | with a model on Basalt in use: `uv run modelhearth setup` (builds the new image), then `uv run modelhearth restart model` |
@@ -686,7 +688,7 @@ To make CI a gate, protect the default branch with a ruleset that requires a pul
 change to the ruleset.
 
 **On this PC**, with the stack running: `modelhearth test` checks the local model's health, models and a chat, and LiteLLM
-(`--skip model` leaves a part out), and exits with code 1 if one
+(`modelhearth test litellm` checks only that part), and exits with code 1 if one
 fails. The checks CI runs, from a checkout (uv installs Python and the pinned tools):
 
 ```powershell
