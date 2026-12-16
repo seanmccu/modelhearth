@@ -180,4 +180,12 @@ What can reach what: [docs/design.md](https://github.com/seanmccu/modelhearth/bl
 | [design.md](https://github.com/seanmccu/modelhearth/blob/main/docs/design.md) | what can reach what, what is pinned, where everything is kept, and why |
 | [CONTRIBUTING.md](https://github.com/seanmccu/modelhearth/blob/main/CONTRIBUTING.md) | report a problem, or work on modelhearth |
 
+## Thanks
+
+To [Nick Pape](https://github.com/nick-pape) for helping with the tuning. The vLLM settings for a 16 GB card follow the guide
+for [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache), the extension that lets vLLM run a
+mixture-of-experts model larger than the card.
+
+## License
+
 modelhearth is under the [MIT license](https://github.com/seanmccu/modelhearth/blob/main/LICENSE). The engines, the models and LiteLLM have their own.
