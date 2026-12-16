@@ -6,8 +6,17 @@ import random
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from typing import Literal
 
-from ._engine import Client
+from ._docker import Docker
+from ._engine import Client, Engine
+from ._http import Http
+from ._report import Report
+from ._types import BenchResult
+
+Kind = Literal["all", "decode", "prefill"]
 
 PROMPTS = (
     "Explain how a hash map handles collisions.",
@@ -68,3 +77,49 @@ def prefill(client: Client, model: str, say: Callable[[str], None], rng: random.
     avg = (rates[2] + rates[3]) / 2
     say(f"SUMMARY prefill_16k_avg={avg:.0f}")
     return avg
+
+
+def run(engine: Engine, client: Client, docker: Docker, http: Http, api_key: str | None, folder: Path, kind: Kind,
+        r: Report) -> BenchResult:
+    """Benchmarks the running model and writes the report to the folder."""
+    model = engine.served_name
+    lines: list[str] = []
+
+    def say(text: str) -> None:
+        lines.append(text)
+        r.say(text)
+
+    say(f"=== modelhearth benchmark {datetime.now():%Y-%m-%d %H:%M:%S}")
+    say(f"model={engine.model.name} engine={engine.name} context={engine.model.context} {engine.bench_settings()} "
+        f"(config) image={engine.image.rpartition('sha256:')[2]}")
+    gpu = docker.gpu_query("name,driver_version,memory.used,memory.total")
+    say(", ".join(gpu) if gpu else "GPU: nvidia-smi didn't answer")
+    say("note: other clients (apps, tailnet users, agents) skew results; pause them first")
+    rates: list[float] = []
+    totals: dict[int, float] = {}
+    read: float | None = None
+    if kind in ("all", "decode"):
+        say("")
+        say("--- decode, run 1 (may be cold)")
+        rates, totals = decode(client, model, say)
+        say("")
+        say("--- decode, run 2 (warm)")
+        rates, totals = decode(client, model, say)
+    if kind in ("all", "prefill"):
+        say("")
+        say("--- prefill")
+        read = prefill(client, model, say)
+    status, status_lines = engine.bench_status(http, api_key)
+    if status_lines:
+        say("")
+        say(f"--- {engine.title} after")
+        for line in status_lines:
+            say(line)
+    say("")
+    say("--- VRAM after")
+    vram = docker.gpu_query("memory.used,memory.total")
+    say(" / ".join(f"{x} MiB" for x in vram) if vram else "nvidia-smi didn't answer")
+    path = folder / f"{datetime.now():%Y%m%d-%H%M%S}.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return BenchResult(rates, totals, read, status, int(vram[0]) if vram and vram[0].isdigit() else None, path)

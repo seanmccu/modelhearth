@@ -14,12 +14,13 @@ from conftest import MINE
 from stackworld import World, cloud_only, lines, make
 
 from modelhearth import _use, _userconfig
+from modelhearth._docker import repo_digest
 from modelhearth._errors import ModelhearthError, SettingsError
 from modelhearth._litellm import SecretStore
 from modelhearth._report import Report
 from modelhearth._server import ModelServer
 from modelhearth._settings import Settings, load_settings
-from modelhearth._stack import Stack, _repo_digest
+from modelhearth._stack import Stack
 from modelhearth.cli import main
 
 A, B = "local/qwen4-35b-a3b", "local/qwen4-small"
@@ -148,9 +149,9 @@ def test_use_does_not_put_an_unread_model_list_in_use(tmp_path: Path) -> None:
 @pytest.mark.parametrize("written", ["org/x@sha256:1", "docker.io/org/x@sha256:1", "org/x:tag@sha256:1",
                                      "docker.io/org/x:tag@sha256:1"])
 def test_an_image_is_compared_the_way_docker_lists_it(written: str) -> None:
-    assert _repo_digest(written) == "org/x@sha256:1"
-    assert _repo_digest("localhost:5000/x@sha256:1") == "localhost:5000/x@sha256:1"
-    assert _repo_digest("modelhearth-basalt:0.7.3-abc") == "modelhearth-basalt:0.7.3-abc"
+    assert repo_digest(written) == "org/x@sha256:1"
+    assert repo_digest("localhost:5000/x@sha256:1") == "localhost:5000/x@sha256:1"
+    assert repo_digest("modelhearth-basalt:0.7.3-abc") == "modelhearth-basalt:0.7.3-abc"
 
 
 def test_use_leaves_a_stopped_litellm_alone(tmp_path: Path) -> None:

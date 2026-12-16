@@ -721,6 +721,7 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   _project.py                      the compose project's names: its services, volumes and the model's address
   _basalt.py                       the Basalt engine: its flags, setup, startup milestones, activity view
   _basalt_image.py                 builds the image Basalt runs in, from payload/basalt.Dockerfile and the [basalt] pins
+  _gateway.py                      LiteLLM's containers: start, recreate, status, test, and the client keys in it
   _litellm.py, _tailnet.py         LiteLLM's secrets, keys and smoke test; the tailnet share
   _models.py                       the model list (models.toml): LiteLLM's config, with every cloud model's provider
                                    filters
