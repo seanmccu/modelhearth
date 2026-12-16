@@ -11,6 +11,7 @@
 
 - [ ] Any local-setup change is captured in the package or its `defaults/config.toml` (defaults only; your own values go in your own `config.toml`)
 - [ ] README and `docs/` are current (commands, switches, layout, ports, versions, security notes)
+- [ ] A change a user would notice has a line in `CHANGELOG.md`, under Unreleased
 - [ ] New pins are by digest or exact version, at least 14 days old
 - [ ] No secrets, keys or private data
 - [ ] A change to a command, a switch or `--json` output is called out here and in `docs/cli.md`

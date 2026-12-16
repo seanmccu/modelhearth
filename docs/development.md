@@ -127,6 +127,9 @@ ci/render_compose.py               renders the compose file from the defaults fo
 ci/check_repo.py                   checks the project's rules (AGENTS.md): pins, Renovate comments, the provider filters, ...
 tools/pin.py                       for maintainers: pins the images by digest and checks LiteLLM's signature
 docs/                              what the README links to
+CHANGELOG.md                       what changed in each release
+SECURITY.md                        how to report a vulnerability privately
+LICENSE                            MIT
 renovate.json                      Renovate's rules for this project
 .gitleaks.toml                     the secret scan's settings for this folder
 .gitattributes, .gitignore         line endings, and what git leaves out (secrets, logs, uv's caches)
