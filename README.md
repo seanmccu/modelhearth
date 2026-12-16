@@ -11,6 +11,9 @@ modelhearth sets all of that up with one command, and runs it:
 - **Fast on your card,** thanks to [Basalt](https://github.com/jesdga95/basalt), the open-source engine that runs the default
   model. On an RTX 5070 Ti with 16 GB, Qwen4 35B-A3B writes over 200 tokens a second: about three times as fast as our vLLM
   setup for the same model ([benchmarks](https://github.com/seanmccu/modelhearth/blob/main/docs/models.md#benchmarks)).
+- **Models larger than your card, on vLLM too,** thanks to [Nick Pape](https://github.com/nick-pape), who helped with the
+  tuning and wrote [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache), the open-source extension that makes
+  this possible for some mixture-of-experts models.
 - **Little to set up.** `modelhearth setup` checks your card, installs what is missing, and downloads an engine and a model
   with settings that were tested together.
 - **Local and cloud models at one address,** through [LiteLLM](https://github.com/BerriAI/litellm), the open-source gateway
@@ -179,13 +182,5 @@ What can reach what: [docs/design.md](https://github.com/seanmccu/modelhearth/bl
 | [troubleshooting.md](https://github.com/seanmccu/modelhearth/blob/main/docs/troubleshooting.md) | what `setup` and `start` can stop on, and what to do |
 | [design.md](https://github.com/seanmccu/modelhearth/blob/main/docs/design.md) | what can reach what, what is pinned, where everything is kept, and why |
 | [CONTRIBUTING.md](https://github.com/seanmccu/modelhearth/blob/main/CONTRIBUTING.md) | report a problem, or work on modelhearth |
-
-## Thanks
-
-To [Nick Pape](https://github.com/nick-pape) for helping with the tuning. The vLLM settings for a 16 GB card follow the guide
-for [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache), the extension that lets vLLM run a
-mixture-of-experts model larger than the card.
-
-## License
 
 modelhearth is under the [MIT license](https://github.com/seanmccu/modelhearth/blob/main/LICENSE). The engines, the models and LiteLLM have their own.
