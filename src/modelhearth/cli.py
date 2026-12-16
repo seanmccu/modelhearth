@@ -14,18 +14,20 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import _config, _models, _pin, _starter, _userconfig
-from ._errors import ModelhearthError, NotRunning, SettingsError
-from ._http import UrllibHttp
+from . import _config, _starter
+from ._errors import ModelhearthError, NoTailscale, SettingsError
+from ._keys import DEFAULT_BUDGET
+from ._keys import unknown as unknown_key
+from ._local import Ask, nobody
 from ._paths import home_dir
 from ._report import Level, Line, Report
-from ._runner import SubprocessRunner
-from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, ENV_PREFIX, HOME_ENV_VAR, Part, Settings, load_settings
+from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, HOME_ENV_VAR, Part, Settings, as_tables, load_settings
 from ._stack import Stack
-from ._types import PinResult
+from ._types import KeyStatus, ModelStatus, NewKey, Share
 
 PROG = "modelhearth"
 PARTS = [p.value for p in Part]
+YES_NO = {"yes": "yes", "y": "yes", "no": "no", "n": "no"}
 
 
 def _version() -> str:
@@ -36,51 +38,63 @@ def _version() -> str:
         return "0+unknown"
 
 
-def _skip_list(text: str) -> list[str]:
-    names = [n for n in text.replace(" ", ",").split(",") if n]
-    for name in names:
-        if name not in PARTS:
-            raise argparse.ArgumentTypeError(f"'{name}' is not a part: use {', '.join(PARTS)}")
-    return names
+def _parts(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("parts", nargs="*", choices=PARTS, metavar="part",
+                        help=f"{' or '.join(PARTS)} (default: both)")
 
 
-def _skip(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--skip", type=_skip_list, default=[], metavar="PARTS",
-                        help=f"leave these out, comma-separated ({','.join(PARTS)})")
+def _dollars(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not 0 < value < float("inf"):
+        raise argparse.ArgumentTypeError(f"'{text}' is not an amount above 0, like 10 or 2.5")
+    return value
+
+
+def _everywhere(parser: argparse.ArgumentParser, default: Any) -> None:
+    """The switches that work before and after a command. default: what a parser sets when one isn't given; after a
+    command that is nothing (argparse.SUPPRESS), so it doesn't undo the one before it."""
+    def out_of(value: Any) -> Any:
+        return default if default is argparse.SUPPRESS else value
+    parser.add_argument("--config", type=Path, metavar="FILE", default=out_of(None),
+                        help=f"your config.toml, read on top of the defaults (default: {CONFIG_ENV_VAR}, else "
+                             f"~/.{APP_NAME}/config.toml when there is one)")
+    # Another defaults file (the defaults and pins), for tests and maintainers
+    parser.add_argument("--defaults", type=Path, metavar="PATH", default=out_of(None), help=argparse.SUPPRESS)
+    parser.add_argument("--quiet", action="store_true", default=out_of(False), help="print only !! and FAIL lines")
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=PROG,
         description="A local AI stack in Docker: a local model on an NVIDIA GPU, and LiteLLM as the gateway to local "
-                    "and cloud models. Optional: Open WebUI, a chat app, and sharing on your tailnet with Tailscale.",
-        epilog="Parts: model (the local model), litellm (with its Postgres), openwebui (optional: setup --openwebui no "
-               "turns it off, and the commands then leave it out).")
-    p.add_argument("--config", type=Path, metavar="FILE",
-                   help=f"your config.toml, read on top of the defaults (default: {CONFIG_ENV_VAR}, else "
-                        f"~/.{APP_NAME}/config.toml when there is one)")
-    # Another defaults file (the defaults and pins), for tests and maintainers; pin writes it
-    p.add_argument("--defaults", type=Path, metavar="PATH", help=argparse.SUPPRESS)
-    p.add_argument("--quiet", action="store_true", help="print only !! and FAIL lines")
+                    "and cloud models. Optional: sharing on your tailnet with Tailscale.",
+        epilog="Parts: model (the local model), litellm (with its Postgres).")
+    _everywhere(p, None)
     p.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = p.add_subparsers(dest="command", metavar="<command>", required=True)
 
-    def cmd(name: str, help: str) -> argparse.ArgumentParser:
-        return sub.add_parser(name, help=help, description=help[0].upper() + help[1:] + ".")
+    def cmd(name: str, help: str, group: Any = sub) -> argparse.ArgumentParser:
+        parser: argparse.ArgumentParser = group.add_parser(name, help=help,
+                                                           description=help[0].upper() + help[1:] + ".")
+        _everywhere(parser, argparse.SUPPRESS)
+        return parser
 
-    c = cmd("setup", "check and install what this computer needs, pull the images, download the model")
-    c.add_argument("--skip-model", action="store_true", help="don't download the model")
+    c = cmd("setup", "check and install what this computer needs, and download the local model after asking")
     c.add_argument("--models", choices=["local", "cloud"],
-                   help="local: the local model (an NVIDIA GPU); cloud: cloud models only, with a starter "
-                        "config.toml and models.toml. Asked on a first setup in a terminal when left out")
-    c.add_argument("--openwebui", choices=["yes", "no"],
-                   help="whether to run Open WebUI, the optional chat app: written to your config.toml when it changes "
-                        "the setting. Asked on a first setup in a terminal when left out")
-    _skip(cmd("start", "start the parts and wait until they answer"))
-    _skip(cmd("stop", "stop the parts (their data stays)"))
+                   help="local: the local model (it needs an NVIDIA card); cloud: cloud models only, which switches "
+                        "your settings to them. Asked on a first setup in a terminal when left out")
+    either = c.add_mutually_exclusive_group()
+    either.add_argument("--yes", action="store_true", help="for a script: don't ask before the downloads and "
+                        "before WSL restarts")
+    either.add_argument("--skip-model", action="store_true", help="leave the local model and its engine out")
+    _parts(cmd("start", "start the parts and wait until they answer"))
+    _parts(cmd("stop", "stop the parts (their data stays)"))
     c = cmd("status", "one line per part, and the tailnet shares")
     c.add_argument("--json", action="store_true", help="as JSON")
-    _skip(cmd("test", "check each part, the cloud models and the client keys"))
+    _parts(cmd("test", "check each part, the cloud models and the keys"))
     c = cmd("logs", "a part's log")
     c.add_argument("part", choices=PARTS)
     c.add_argument("--follow", action="store_true", help="keep printing new lines")
@@ -88,35 +102,48 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--activity", action="store_true", help="model: one line per request with its speed")
     c = cmd("restart", "recreate one part, e.g. after changing the model list")
     c.add_argument("part", choices=PARTS)
-    c = cmd("use", "switch to another local model in the model list (no name: list them)")
-    c.add_argument("name", nargs="?", metavar="MODEL", help="its name in the model list, like local/qwen4-35b-a3b; "
-                   "downloads it if needed, sets [model] use in your config.toml, restarts the local model and LiteLLM")
-    c = cmd("key", "print a client's LiteLLM key (several names: one name=key line each)")
-    c.add_argument("names", nargs="+", metavar="name", help="a client, as in [litellm.keys.<name>]")
-    cmd("sync-keys", "make the missing client keys and apply each key's models (start does it too)")
-    cmd("openrouter-key", "store OpenRouter's API key for the cloud models (piped in, or typed without showing it)")
-    c = cmd("share", "share LiteLLM's /v1, and Open WebUI when it's on, on the tailnet (optional: needs Tailscale)")
-    which = c.add_mutually_exclusive_group()
-    which.add_argument("--stop", action="store_true", help="stop sharing")
-    which.add_argument("--status", action="store_true", help="list every share on this computer")
-    c.add_argument("--no-openwebui", action="store_true", help="share LiteLLM only")
-    c = cmd("backup", "save Open WebUI's data to a zip")
-    c.add_argument("--to", type=Path, metavar="DIR", help="folder for the zip (default: ~/openwebui-backups)")
-    c = cmd("restore", "replace Open WebUI's data with a backup (what it replaces is backed up first)")
-    c.add_argument("zip", type=Path)
-    c = cmd("pin", "for maintainers: resolve image tags to digests, check signatures, write them to the package's "
-                   "defaults/config.toml")
-    c.add_argument("images", nargs="*", metavar="IMAGE", help="vllm, litellm, postgres or openwebui "
-                   "(default: all four)")
-    c.add_argument("--dry-run", action="store_true", help="print the digests, don't write them")
+    model = cmd("model", "the local models in the model list: download one, switch to it, delete it, benchmark it")
+    group = model.add_subparsers(dest="action", metavar="<action>", required=True)
+    cmd("list", "the local models, which are on this computer and which one is in use (*)", group)
+    c = cmd("download", "put a local model and its engine on this computer (it says how large they are and asks "
+            "first). Run again, it goes on where it stopped", group)
+    c.add_argument("name", metavar="MODEL", help="its name in the model list, like local/qwen4-35b-a3b")
+    c.add_argument("--yes", action="store_true", help="download without asking, for a script")
+    c = cmd("use", "switch to a local model that is on this computer: sets [model] use in your config.toml, restarts "
+            "the local model and LiteLLM, and tests it", group)
+    c.add_argument("name", metavar="MODEL")
+    c = cmd("remove", "delete a local model's files (it asks first). Its entry in the model list stays", group)
+    c.add_argument("name", metavar="MODEL")
+    c.add_argument("--yes", action="store_true", help="delete without asking, for a script")
     c = cmd("bench", "benchmark the running local model: writing speed with one, two and four requests at once, and "
-            "prompt reading")
+            "prompt reading", group)
     c.add_argument("kind", nargs="?", choices=["all", "decode", "prefill"], default="all")
+    key = cmd("key", "keys for the apps, devices and people that use the models, each with its own models and budget")
+    group = key.add_subparsers(dest="action", metavar="<action>", required=True)
+    cmd("list", "every key with its models, its budget and what it spent this month", group)
+    c = cmd("add", "make a key, save it in your config.toml and print it with the address an app needs", group)
+    c.add_argument("name", metavar="NAME", help="a name of your choice, like the app's (a-z, 0-9, _ and -)")
+    c.add_argument("--models", nargs="+", default=[], metavar="MODEL",
+                   help="what it may use, by name in the model list (default: the local model, local/default, or every "
+                        "cloud model on a stack without one)")
+    c.add_argument("--budget", type=_dollars, default=DEFAULT_BUDGET, metavar="USD",
+                   help=f"what it may spend on cloud models in a month (default: {DEFAULT_BUDGET:g}). Local models are "
+                        "free")
+    c = cmd("show", "print a key (several names: one name=key line each)", group)
+    c.add_argument("names", nargs="+", metavar="NAME")
+    c = cmd("rotate", "revoke a key, then make and print a new one", group)
+    c.add_argument("name", metavar="NAME")
+    c = cmd("remove", "revoke a key and take it out of your config.toml", group)
+    c.add_argument("name", metavar="NAME")
+    cmd("openrouter-key", "store your own OpenRouter API key, which pays for the cloud models (piped in, or typed "
+                          "without showing it)")
+    share = cmd("share", "let your other devices reach the models through Tailscale (optional)")
+    group = share.add_subparsers(dest="action", metavar="<action>", required=True)
+    cmd("start", "share LiteLLM's /v1 on your tailnet, until you stop it", group)
+    cmd("stop", "stop sharing it", group)
+    cmd("list", "every share on this computer, other projects' too", group)
     c = cmd("config", "print the settings this tool reads, checked")
     c.add_argument("--json", action="store_true", help="as JSON")
-    c = cmd("opencode", "OpenCode's config for the gateway, made from the model list (no key in it)")
-    c.add_argument("--key", metavar="NAME", help="only the models this client key may use (default: all)")
-    c.add_argument("--out", type=Path, metavar="FILE", help="write it there (UTF-8) instead of printing it")
     return p
 
 
@@ -159,7 +186,7 @@ def _print_settings(settings: Settings, out: TextIO) -> None:
 
 
 def _print_config(settings: Settings, as_json: bool, out: TextIO) -> None:
-    data = plain(settings)
+    data = as_tables(settings)
     if as_json:
         print(json.dumps(data, indent=2), file=out)
         return
@@ -180,46 +207,52 @@ def _print_config(settings: Settings, as_json: bool, out: TextIO) -> None:
     walk(data, "")
 
 
-def _print_local_models(settings: Settings, out: TextIO) -> None:
-    """Every local model in the model list, the one in use marked."""
-    local = [m for m in settings.litellm.models if not m.cloud]
-    if not local:
-        print(f"{settings.litellm.models_file} has no local model (cloud-only)", file=out)
-    for m in local:
-        print(f"{'*' if m == settings.local_model else ' '} {m.name:32} {m.title} on {m.engine}, context {m.context}",
-              file=out)
+def _model_line(m: ModelStatus) -> str:
+    if m.downloaded is None:
+        here = "Docker isn't running, so this can't tell whether it's downloaded"
+    elif m.downloaded:
+        here = "downloaded" if m.engine_here else f"downloaded, but {m.engine} isn't"
+    else:
+        here = "not downloaded"
+    return f"{'*' if m.in_use else ' '} {m.name:32} {m.title} on {m.engine}, context {m.context}: {here}"
 
 
-def _opencode(settings: Settings, key: str | None, path: Path | None, out: TextIO) -> int:
-    models = settings.offered
-    if key is not None:
-        client = settings.litellm.client(key)
-        if client is None:
-            names = " ".join(c.name for c in settings.litellm.clients)
-            raise SettingsError([f"'{key}' is not a client key (litellm.keys has {names})"])
-        models = tuple(m for m in models if m.name in settings.key_models(client))
-    text = _models.opencode_config(models, f"http://localhost:{settings.litellm.port}/v1")
-    if path is None:
-        out.write(text)
-        return 0
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(text.encode("utf-8"))   # no byte order mark, LF
-    print(f"    ok wrote {path} ({len(models)} models); the key comes from LITELLM_API_KEY", file=out)
-    return 0
+def _key_line(key: KeyStatus) -> str:
+    if key.budget is None:
+        return f"not in config.toml any more, but it still works (to revoke it: modelhearth key remove {key.name})"
+    spent = "" if key.spent is None else f" (${key.spent:.2f} spent)"
+    return f"${key.budget:g} a month{spent}  {', '.join(key.models)}" \
+           + ("" if key.made else "  (no key yet: modelhearth start makes it)")
 
 
-def _print_pins(results: list[PinResult], write: bool, out: TextIO) -> None:
-    for r in results:
-        print(f"{r.image}:{r.tag} is {r.digest}" + (" (signature verified)" if r.verified else ""), file=out)
-        if r.changed:
-            print("    !! the defaults pin another digest; run without --dry-run to write this one" if not write
-                  else "    ok written to the defaults: commit it", file=out)
-        else:
-            print("    ok the defaults already pin it", file=out)
+def _print_new_key(new: NewKey, quiet: bool, out: TextIO) -> None:
+    """What an app needs. quiet: the key alone, for a script."""
+    if quiet:
+        print(new.key, file=out)
+        return
+    label = "Models: " if len(new.models) > 1 else "Model:  "
+    print(f"    Address: {new.url}   (some apps call it the base URL or the OpenAI-compatible endpoint)\n"
+          f"    Key:     {new.key}\n"
+          f"    {label} {', '.join(new.models)}\n"
+          f"To print the key again: modelhearth key show {new.name}. For an app on another device, modelhearth share "
+          "start gives the address.", file=out)
+
+
+def _share(share: Share) -> str:
+    return f"{share.url} -> {share.target}" + ("" if share.ours else " (not ours)")
 
 
 def _interactive() -> bool:
-    return sys.stdin is not None and sys.stdin.isatty()
+    """Whether someone can answer a question."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    if sys.platform == "win32":
+        # isatty says yes for NUL too, which is what a script or a scheduled task may have as its input
+        import ctypes
+        import msvcrt
+        console = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
+        return bool(ctypes.windll.kernel32.GetConsoleMode(console, ctypes.byref(ctypes.c_ulong())))
+    return True
 
 
 def _on_a_mac() -> bool:
@@ -247,60 +280,68 @@ def _ask(question: str, prompt: str, answers: dict[str, str], out: TextIO) -> st
             return answers[reply]
 
 
-def _setup_settings(args: argparse.Namespace, out: TextIO) -> tuple[Settings, bool]:
-    """setup's questions, asked only on a first setup (no config.toml of the user's found) in a terminal:
-    - the local model, or cloud models only with a starter config.toml and models.toml. --models answers it ahead. On a
-      Mac, which can't run the local model (it needs an NVIDIA GPU), cloud is the answer without asking.
-    - whether to run Open WebUI. --openwebui answers it ahead, and on a later setup changes it.
-    Returns the settings to set up with, and whether to ask for OpenRouter's key."""
+def _yes_or_no(yes: bool, out: TextIO) -> Ask:
+    """How a command asks before something large or final: --yes answers, else the terminal, else nobody."""
+    def ask(question: str) -> bool | None:
+        if yes:
+            return True
+        return _ask(question, "yes or no: ", YES_NO, out) == "yes" if _interactive() else None
+    return ask
+
+
+def _first_choice(stack: Stack, out: TextIO) -> str:
+    """What a first setup sets up, local or cloud. The card is looked at first: a computer that can't run the default
+    local model is offered cloud models only."""
+    if _on_a_mac():
+        print("A Mac can't run the local model (it needs an NVIDIA GPU): setting up cloud models only (through "
+              "OpenRouter)", file=out)
+        return "cloud"
+    report = Report()
+    can = stack.runs_local(report)
+    for line in report.lines:
+        # Not a failure: there is something else to set up
+        print(f"    {'ok' if line.level is Level.OK else '!!'} {line.text}", file=out)
+    if not _interactive():
+        if not can:
+            print("    Setting up cloud models only (through OpenRouter)", file=out)
+        return "local" if can else "cloud"
+    if can:
+        return _ask("Run a local model on this card, or cloud models only (through OpenRouter)?", "local or cloud: ",
+                    {"local": "local", "cloud": "cloud"}, out)
+    if _ask("So this computer can't run the local model. Set up cloud models only (through OpenRouter)?",
+            "yes or no: ", YES_NO, out) == "yes":
+        return "cloud"
+    raise SettingsError(["nothing was set up. When the card is ready, run modelhearth setup again"])
+
+
+def _setup_settings(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack],
+                    out: TextIO) -> tuple[Settings, bool]:
+    """Which models setup is for: the ones --models names, else the user's settings, else (a first setup, with no
+    config.toml of the user's yet) the choice above. Cloud writes or changes the user's settings.
+    Returns the settings to set up with, and whether they were just switched to cloud models."""
     # Where the user's config.toml is, or will be: the file named may not be there yet
     named = args.config or (Path(os.environ[CONFIG_ENV_VAR]) if os.environ.get(CONFIG_ENV_VAR) else None)
     config = named or home_dir(APP_NAME, HOME_ENV_VAR) / _config.CONFIG_NAME
-    models, openwebui = args.models, args.openwebui
-    settings = None if models == "cloud" else load_settings(args.config, defaults=_defaults(args))
-    # Every question before anything is written, so stopping at one leaves a first setup to start over
-    if _interactive() and not config.is_file():
-        if models is None and _on_a_mac():
-            print("A Mac can't run the local model (it needs an NVIDIA GPU): setting up cloud models only "
-                  "(through OpenRouter)", file=out)
-            models = "cloud"
-        elif models is None:
-            models = _ask("Run a local model on this computer's NVIDIA GPU, or cloud models only (through "
-                          "OpenRouter)?", "local or cloud: ", {"local": "local", "cloud": "cloud"}, out)
-        if openwebui is None:
-            openwebui = _ask("Run Open WebUI too, a chat app in the browser? It's optional: other apps use the models "
-                             "through LiteLLM without it.", "yes or no (Enter: yes): ",
-                             {"": "yes", "y": "yes", "yes": "yes", "n": "no", "no": "no"}, out)
-    ask_key = False
-    if models == "cloud":
-        written = _starter.write_starter(config)
-        for path in written:
-            print(f"    ok wrote {path}", file=out)
-        if not written:
-            print(f"    ok {config} and its model list are already there; kept them", file=out)
-        if args.config is not None:
-            print(f"    Your settings are in {config}: give --config {config} to every modelhearth command, or set "
-                  f"{CONFIG_ENV_VAR} to it", file=out)
-        settings = load_settings(config, defaults=_defaults(args))
-        ask_key = bool(written) and _interactive()
-    assert settings is not None
-    if openwebui is not None:
-        settings = _set_openwebui(settings, config, openwebui == "yes", _defaults(args), out)
-    return settings, ask_key
-
-
-def _set_openwebui(settings: Settings, config: Path, on: bool, defaults: Path, out: TextIO) -> Settings:
-    """The settings with Open WebUI on or off: written to the user's config.toml when they say otherwise."""
-    if settings.openwebui.enabled == on:
-        return settings
-    variable = _config.env_name(ENV_PREFIX, ("openwebui", "enabled"))
-    if variable in os.environ:
-        raise SettingsError([f"the environment variable {variable} is {os.environ[variable]}, which wins over "
-                             "config.toml: unset it first"])
-    _userconfig.check_list(config, settings.litellm.models_file, "modelhearth setup --openwebui")
-    _userconfig.write(config, "openwebui", "enabled", on, "modelhearth setup")
-    print(f"    ok {_userconfig.line('enabled', on)} under [openwebui] in {config}", file=out)
-    return load_settings(config, defaults=defaults)
+    models = args.models
+    if models != "cloud":
+        # A file that is named and isn't there fails here, unless it's to be written
+        settings = load_settings(args.config, defaults=_defaults(args))
+        if models is None and not config.is_file():
+            models = _first_choice(stack_factory(settings), out)
+        if models == "local" and settings.local_model is None:
+            raise SettingsError([f"{settings.litellm.models_file} has no local model: add one, or rename the file to "
+                                 "use the default list, which has"])
+        if models != "cloud":
+            return settings, False
+    done = _starter.switch_to_cloud(config, _defaults(args))
+    for line in done:
+        print(f"    ok {line}", file=out)
+    if not done:
+        print(f"    ok {config} and its model list are for cloud models already", file=out)
+    if args.config is not None:
+        print(f"    Your settings are in {config}: give --config {config} to every modelhearth command, or set "
+              f"{CONFIG_ENV_VAR} to it", file=out)
+    return load_settings(config, defaults=_defaults(args)), bool(done)
 
 
 def _ask_openrouter_key(stack: Stack, out: TextIO) -> None:
@@ -313,29 +354,14 @@ def _ask_openrouter_key(stack: Stack, out: TextIO) -> None:
 
 
 def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], out: TextIO) -> int:
-    if args.command == "pin":
-        # Before the settings: they refuse an image that isn't pinned yet, which is what pin is for
-        defaults = _defaults(args)
-        if not defaults.is_file():
-            raise SettingsError([f"{defaults} does not exist"])
-        if not args.dry_run:
-            _config.pin_target(defaults, APP_NAME)
-        _print_pins(_pin.pin(UrllibHttp(), SubprocessRunner(), defaults, home_dir(APP_NAME, HOME_ENV_VAR), args.images,
-                             write=not args.dry_run), not args.dry_run, out)
-        return 0
-    asked_key = False
+    to_cloud = False
     if args.command == "setup":
-        settings, asked_key = _setup_settings(args, out)
+        settings, to_cloud = _setup_settings(args, stack_factory, out)
     else:
         settings = load_settings(args.config, defaults=_defaults(args))
     if args.command == "config":
         _print_config(settings, args.json, out)
         return 0
-    if args.command == "use" and args.name is None:
-        _print_local_models(settings, out)
-        return 0
-    if args.command == "opencode":
-        return _opencode(settings, args.key, args.out, out)
     if args.command in SAY_SETTINGS and not args.quiet and not getattr(args, "json", False):
         _print_settings(settings, out)
     stack = stack_factory(settings)
@@ -343,82 +369,112 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
     report: Report | None = None
     match args.command:
         case "setup":
-            if asked_key:
+            if to_cloud and _interactive() and not stack.has_openrouter_key():
                 _ask_openrouter_key(stack, out)
-            report = stack.setup(skip_model=args.skip_model, on_line=show)
+            # --yes is for the downloads and WSL's restart: a script starts the stack itself
+            report = stack.setup(skip_model=args.skip_model, ask=_yes_or_no(args.yes, out),
+                                 ask_start=nobody if args.yes else _yes_or_no(False, out), on_line=show)
         case "openrouter-key":
             stack.set_openrouter_key(_read_secret("OpenRouter API key"))
-            print("    ok stored OpenRouter's key in LiteLLM's secrets; if LiteLLM is running: "
-                  "modelhearth restart litellm", file=out)
-            return 0
+            print("    ok stored OpenRouter's key in LiteLLM's secrets", file=out)
+            if stack.litellm_running():
+                if _interactive() and _ask("LiteLLM is running, and reads the key when it starts. Restart it now? The "
+                                           "models don't answer for about half a minute.", "yes or no: ", YES_NO,
+                                           out) == "yes":
+                    report = stack.restart(Part.LITELLM, on_line=show)
+                else:
+                    print("    LiteLLM uses it after: modelhearth restart litellm", file=out)
         case "start":
-            report = stack.start(skip=args.skip, on_line=show)
+            report = stack.start(*args.parts, on_line=show)
         case "stop":
-            report = stack.stop(skip=args.skip, on_line=show)
+            report = stack.stop(*args.parts, on_line=show)
         case "test":
-            report = stack.test(skip=args.skip, on_line=show)
+            report = stack.test(*args.parts, on_line=show)
         case "status" if args.json:
             data: dict[str, Any] = {"parts": plain(stack.status())}
             try:
                 data["shares"] = plain(stack.shares())
-            except NotRunning as e:
-                data["shares"], data["shares_error"] = [], str(e)
+            except NoTailscale as e:
+                data["shares"], data["shares_error"] = [], e.why
             print(json.dumps(data, indent=2), file=out)
             return 0
         case "status":
             for s in stack.status():
                 print(f"{s.part.value:10} {s.state:9} {s.url or '':28} {s.detail}", file=out)
             try:
-                for share in stack.shares():
-                    print(f"tailnet    {share.url} -> {share.target}" + ("" if share.ours else " (not ours)"),
-                          file=out)
-            except NotRunning as e:
-                print(f"tailnet    {e}", file=out)
+                shares = stack.shares()
+                if not any(share.ours for share in shares):
+                    print("tailnet    not shared", file=out)
+                for share in shares:
+                    print(f"tailnet    {_share(share)}", file=out)
+            except NoTailscale as e:
+                print(f"tailnet    not shared ({e.why})", file=out)
             return 0
         case "logs":
             for line in stack.logs(args.part, follow=args.follow, tail=args.tail, activity=args.activity):
                 print(line, file=out, flush=True)
             return 0
-        case "use":
-            report = stack.use(args.name, on_line=show)
+        case "model" if args.action == "list":
+            models = stack.models()
+            for m in models:
+                print(_model_line(m), file=out)
+            if not models:
+                print(f"{settings.litellm.models_file} has no local model (cloud-only)", file=out)
+            return 0
+        case "model" if args.action == "download":
+            report = stack.download_model(args.name, ask=_yes_or_no(args.yes, out), on_line=show)
+        case "model" if args.action == "use":
+            report = stack.use_model(args.name, on_line=show)
+        case "model" if args.action == "remove":
+            report = stack.remove_model(args.name, ask=_yes_or_no(args.yes, out), on_line=show)
+        case "model":
+            result = stack.bench(args.kind, on_line=show)
+            print(f"report: {result.report_path}", file=out)
+            return 0
         case "restart":
             report = stack.restart(args.part, on_line=show)
+        case "key" if args.action == "list":
+            found = stack.keys()
+            for key in found:
+                print(f"{key.name:14} {_key_line(key)}", file=out)
+            if not found:
+                print("no keys yet: modelhearth key add NAME makes one", file=out)
+            return 0
+        case "key" if args.action == "add":
+            _print_new_key(stack.add_key(args.name, models=args.models, budget=args.budget, on_line=show), args.quiet,
+                           out)
+            return 0
+        case "key" if args.action == "rotate":
+            _print_new_key(stack.rotate_key(args.name, on_line=show), args.quiet, out)
+            return 0
+        case "key" if args.action == "remove":
+            stack.remove_key(args.name, on_line=show)
+            return 0
         case "key":
             # Every name checked, then every key read, before anything is printed: a mistake prints no key
-            unknown = [name for name in args.names if settings.litellm.client(name) is None]
+            unknown = [name for name in args.names if settings.key(name) is None]
             if unknown:
-                names = " ".join(c.name for c in settings.litellm.clients)
-                raise SettingsError([f"'{name}' is not a client key (litellm.keys has {names})" for name in unknown])
+                raise SettingsError([unknown_key(settings, name) for name in unknown])
             keys = [(name, stack.client_key(name)) for name in args.names]
             if len(keys) == 1:
                 print(keys[0][1], file=out)
             else:
-                for name, key in keys:
-                    print(f"{name}={key}", file=out)
+                for name, text in keys:
+                    print(f"{name}={text}", file=out)
             return 0
-        case "sync-keys":
-            report = stack.ensure_keys(on_line=show)
+        case "share" if args.action == "start":
+            report = stack.share(on_line=show)
+        case "share" if args.action == "stop":
+            report = stack.unshare(on_line=show)
         case "share":
-            if args.stop:
-                stack.unshare(openwebui=not args.no_openwebui)
-                return 0
-            shares = stack.shares() if args.status else stack.share(openwebui=not args.no_openwebui)
+            shares = stack.shares()
             for share in shares:
-                print(f"{share.url} -> {share.target}" + ("" if share.ours else " (not ours)"), file=out)
-            return 0
-        case "backup":
-            print(f"written: {stack.backup(args.to)} (it holds your accounts, chats and secret key: keep it private "
-                  "and out of git)", file=out)
-            return 0
-        case "restore":
-            before = stack.restore(args.zip)
-            print(f"restored; the data it replaced is in {before}" if before else "restored", file=out)
-            return 0
-        case "bench":
-            result = stack.bench(args.kind, on_line=show)
-            print(f"report: {result.report_path}", file=out)
+                print(_share(share), file=out)
+            if not shares:
+                print("nothing is shared", file=out)
             return 0
     return 0 if report is None or report.ok else 1
+
 
 def safe_stream(stream: TextIO) -> TextIO:
     """The stream, set to print a character its encoding lacks as ? instead of failing. Output that goes to a file or
@@ -440,6 +496,9 @@ def main(argv: Sequence[str] | None = None, stack_factory: Callable[[Settings], 
     except ModelhearthError as e:
         for line in str(e).splitlines():
             print(f"FAIL {line}", file=err)
+        return 1
+    except EOFError:
+        print("\nFAIL no answer, so it stopped there", file=err)
         return 1
     except KeyboardInterrupt:
         print("\nstopped watching; what was started keeps running (modelhearth status)", file=err)

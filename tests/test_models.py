@@ -2,23 +2,24 @@
 
 from __future__ import annotations
 
-import io
 import json
 from pathlib import Path
 
 import pytest
 from conftest import DEFAULTS, MINE, SETTINGS
 
-from modelhearth import ExpertCache, GatewayModel, SettingsError, VllmModel, load_settings
 from modelhearth._engines import engine_for
+from modelhearth._errors import SettingsError
 from modelhearth._models import (
     CHINA_PROVIDERS,
     FP8_OR_BETTER,
+    ExpertCache,
+    GatewayModel,
+    VllmModel,
     litellm_config,
-    opencode_config,
     read_models,
 )
-from modelhearth.cli import main
+from modelhearth._settings import load_settings
 
 REVISION = "0" * 40
 # The least a local model needs
@@ -47,7 +48,10 @@ def test_the_default_list_has_one_model_on_either_engine() -> None:
     assert b is not None
     assert (b.repo, b.file, b.served_name, b.kv, b.max_running, b.vision, b.args) == (
         "jesdga/Qwen4-35B-A3B-Basalt", "Qwen4-35B-A3B-NVFP4.basalt", "qwen4", "nvfp4", 4, False, ())
-    vm = s.litellm.models[1].vllm
+
+
+def test_a_vllm_entry_with_every_field() -> None:
+    vm = load_settings(MINE).litellm.models[0].vllm
     assert vm is not None and vm.args[0] == "--trust-remote-code"
     assert vm == VllmModel("local-inference-lab/Qwen4-35B-A3B-NVFP4", "2dcbb0bfb2aa3144d979d588ed01c97732aa5bee",
                            "Qwen4-35B-A3B-NVFP4", ("qwen4", "qwen4-35b-a3b"), 1400000000, 2048, False, vm.args,
@@ -65,7 +69,7 @@ def test_the_least_a_local_model_needs(tmp_path: Path) -> None:
     assert found[0].vllm.expert_cache == ExpertCache(8, 16, 256)
 
 
-def test_several_local_models_and_the_one_in_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_several_local_models_and_the_one_in_use(tmp_path: Path) -> None:
     image = f"registry.example/vllm@sha256:{'a' * 64}"
     (tmp_path / "models.toml").write_text(LOCAL + f'image = "{image}"\n' + LOCAL_X + CLOUD, encoding="utf-8")
     mine = tmp_path / "config.toml"
@@ -85,8 +89,8 @@ def test_several_local_models_and_the_one_in_use(tmp_path: Path, monkeypatch: py
     assert engine is not None and engine.served_name == "x"
     assert (engine.image, engine.image_setting) == (other.vllm.image.pinned, "vllm.image")
 
-    monkeypatch.setenv("MODELHEARTH_MODEL_USE", "cloud/glm-5.3")
-    with pytest.raises(SettingsError, match="MODELHEARTH_MODEL_USE is cloud/glm-5.3, which isn't a local model in"):
+    mine.write_text('[model]\nuse = "cloud/glm-5.3"\n', encoding="utf-8")
+    with pytest.raises(SettingsError, match="model.use is cloud/glm-5.3, which isn't a local model in"):
         load_settings(mine)
 
 
@@ -104,21 +108,16 @@ def test_a_config_without_one_keeps_the_default(tmp_path: Path) -> None:
     assert load_settings(tmp_path / "config.toml").litellm.models_file == DEFAULTS.parent / "models.toml"
 
 
-def test_a_key_may_only_name_models_in_the_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_key_may_only_name_models_in_the_list(tmp_path: Path) -> None:
     mine = tmp_path / "config.toml"
-    mine.write_text('[litellm.keys.openwebui]\nmodels = ["local/qwen4-35b-a3b", "cloud/glm-5.3"]\n',
+    mine.write_text('[keys.chat]\nbudget = 1\nmodels = ["local/qwen4-35b-a3b", "cloud/glm-5.3"]\n',
                     encoding="utf-8")
     with pytest.raises(SettingsError) as e:
         load_settings(mine)
-    assert e.value.problems == [f"litellm.keys.openwebui.models names cloud/glm-5.3, which "
+    assert e.value.problems == [f"keys.chat.models names cloud/glm-5.3, which "
                                 f"{DEFAULTS.parent / 'models.toml'} doesn't define"]
-    # Named by its environment variable when that set it
-    monkeypatch.setenv("MODELHEARTH_LITELLM_KEYS_OPENWEBUI_MODELS", "cloud/glm-5.3")
-    with pytest.raises(SettingsError) as e:
-        load_settings()
-    assert e.value.problems[0].startswith("MODELHEARTH_LITELLM_KEYS_OPENWEBUI_MODELS names cloud/glm-5.3, which")
     (tmp_path / "models.toml").write_text(LOCAL + CLOUD, encoding="utf-8")
-    assert load_settings(mine).litellm.client("openwebui") is not None
+    assert load_settings(mine).key("chat") is not None
 
 
 def test_every_cloud_model_gets_the_privacy_filters() -> None:
@@ -143,10 +142,19 @@ def test_every_cloud_model_gets_the_privacy_filters() -> None:
 
 def test_a_closed_model_gets_no_quantization_filter(tmp_path: Path) -> None:
     found, problems = models(tmp_path, '[[model]]\nname = "cloud/gpt-6"\nopenrouter = "openai/gpt-6"\n'
-                                       'context = 400000\noutput = 128000\n')
+                                       'context = 400000\noutput = 128000\nopen_weights = false\n')
     assert problems == []
     provider = json.loads(litellm_config(found))["model_list"][0]["litellm_params"]["extra_body"]["provider"]
     assert provider == {"data_collection": "deny", "ignore": list(CHINA_PROVIDERS)}
+
+
+@pytest.mark.parametrize("value", ["", 'open_weights = "yes"\n'])
+def test_a_cloud_model_must_say_whether_its_weights_are_open(tmp_path: Path, value: str) -> None:
+    """Left out, an open-weight model would run on hosts with any quantization, without a word."""
+    _, problems = models(tmp_path, '[[model]]\nname = "cloud/glm-5.3"\nopenrouter = "z-ai/glm-5.3"\n'
+                                   'context = 1\noutput = 1\n' + value)
+    assert len(problems) == 1
+    assert problems[0].startswith("models.toml, model 1 (cloud/glm-5.3): add open_weights = true for an open-weight")
 
 
 def test_a_list_without_the_local_model_is_cloud_only(tmp_path: Path) -> None:
@@ -174,8 +182,6 @@ def test_a_list_without_the_local_model_is_cloud_only(tmp_path: Path) -> None:
     (LOCAL_X + 'vision = "off"\n', "vision is true or false"),
     (LOCAL_X + 'args = "--x"\n', "args must list"),
     (LOCAL_X + "args = [1]\n", "args must list"),
-    (LOCAL_X + 'vllm_args = ["--x"]\n', "vllm_args is called args now"),
-    (LOCAL_X.replace('engine = "vllm"', "vllm = true"), 'engine = "vllm" replaces vllm = true'),
     (LOCAL_X.replace('"vllm"', '"llama.cpp"'), "engine = \"basalt\", not 'llama.cpp'"),
     (LOCAL_X + 'image = "vllm/vllm-openai:latest"\n', "image must be the engine's image with its digest"),
     (LOCAL_X + "expert_cache = true\n", "expert_cache must be a table with active, slots and host_rows"),
@@ -202,37 +208,3 @@ def test_a_missing_model_list_is_a_problem(tmp_path: Path) -> None:
     problems: list[str] = []
     assert read_models(tmp_path / "models.toml", problems.append) == ()
     assert problems and problems[0].startswith("can't read")
-
-
-def test_opencode_entries_carry_the_limits() -> None:
-    s = load_settings(MINE)
-    data = json.loads(opencode_config(s.litellm.models, "http://localhost:4000/v1"))
-    provider = data["providers"]["litellm"]
-    assert provider["settings"] == {"baseURL": "http://localhost:4000/v1", "apiKey": "{env:LITELLM_API_KEY}"}
-    assert provider["models"]["local/qwen4-35b-a3b"] == {"name": "Qwen4 35B-A3B (local, via LiteLLM)",
-                                                         "limit": {"context": 131072, "output": 32768}}
-    assert provider["models"]["cloud/glm-5.3"]["limit"] == {"context": 1000000, "output": 32000}
-    assert data["model"] == "litellm/local/qwen4-35b-a3b"
-
-
-def opencode(*argv: str) -> tuple[int, str]:
-    out = io.StringIO()
-    code = main(["--config", str(MINE), "opencode", *argv], out=out, err=io.StringIO())
-    return code, out.getvalue()
-
-
-def test_the_opencode_command_writes_a_key_s_models(tmp_path: Path) -> None:
-    code, text = opencode("--key", "brother")
-    assert code == 0
-    assert list(json.loads(text)["providers"]["litellm"]["models"]) == ["local/qwen4-35b-a3b"]
-    code, text = opencode()
-    assert code == 0 and len(json.loads(text)["providers"]["litellm"]["models"]) == 5   # and local/default
-    path = tmp_path / "opencode" / "opencode.json"
-    code, text = opencode("--key", "opencode", "--out", str(path))
-    assert code == 0 and "wrote" in text and "4 models" in text
-    raw = path.read_bytes()
-    assert b"\r" not in raw and not raw.startswith(b"\xef\xbb\xbf") and b"sk-" not in raw
-    err = io.StringIO()
-    code = main(["--config", str(MINE), "opencode", "--key", "nobody"],
-                out=io.StringIO(), err=err)
-    assert code == 1 and err.getvalue().startswith("FAIL 'nobody' is not a client key (litellm.keys has openwebui")

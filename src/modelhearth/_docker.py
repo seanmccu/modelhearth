@@ -8,6 +8,7 @@ They are sent on stdin (`docker compose -f -`), so nothing with secrets is writt
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ._errors import CommandFailed, NotRunning, SettingsError
+from ._report import Report
 from ._runner import Completed, Runner
 from ._settings import DockerSettings
 
@@ -105,7 +107,7 @@ class Docker:
         return self._runner.run(self.argv(args), input=input, check=check, timeout=timeout, cwd=self._cwd)
 
     def in_wsl(self, args: Sequence[str], *, check: bool = True, timeout: float | None = 120) -> Completed:
-        """Runs a program in the WSL distro (Windows only): for the PowerShell version's files in WSL."""
+        """Runs a program in the WSL distro (Windows only)."""
         if self._platform != "win32":
             raise SettingsError(["WSL is only on Windows"])
         return self._runner.run(["wsl.exe", "-d", self.distro, "--exec", *args], check=check, timeout=timeout)
@@ -241,8 +243,8 @@ class Compose:
     def run(self, args: Sequence[str], *, check: bool = True, timeout: float | None = 600) -> Completed:
         return self.docker.run(self.args(args), input=self._file, check=check, timeout=timeout)
 
-    def up(self, services: Sequence[str] = (), *, recreate: bool = False, start: bool = True) -> None:
-        args = ["up", "-d", "--quiet-pull"] if start else ["create"]
+    def up(self, services: Sequence[str] = (), *, recreate: bool = False) -> None:
+        args = ["up", "-d", "--quiet-pull"]
         if recreate:
             args.append("--force-recreate")
         self.run([*args, *services])
@@ -268,6 +270,29 @@ class Compose:
                                             service])
         done = self.run(["logs", "--no-color", "--tail", str(tail), service], timeout=120)
         return (done.stdout + done.stderr).splitlines()
+
+
+def repo_digest(image: str) -> str:
+    """An image by digest as Docker lists it: without a tag and without Docker Hub's own name. One by tag stays."""
+    name, at, digest = image.partition("@")
+    if not at:
+        return image
+    name = name.removeprefix("docker.io/").removeprefix("library/")
+    return f"{re.sub(r':[^/:]*$', '', name)}@{digest}"
+
+
+def check_image(compose: Compose, service: str, pinned: str, setting: str, r: Report) -> None:
+    """The running container must use exactly the pinned image: that digest, or the tag of one built here."""
+    c = compose.container(service)
+    container = compose.docker.inspect("container", c.id) if c else None
+    image = compose.docker.inspect("image", str(container.get("Image", ""))) if container else None
+    if image is None:
+        r.bad(f"no {service} container")
+    elif repo_digest(pinned) in {repo_digest(name) for name in (*(image.get("RepoDigests") or []),
+                                                                *(image.get("RepoTags") or []))}:
+        r.good(f"running the pinned image {pinned.rpartition('@')[2]}")
+    else:
+        r.bad(f"the running {service} image doesn't match {setting} in the defaults (modelhearth restart {service})")
 
 
 def parse_ps(output: str) -> list[Container]:

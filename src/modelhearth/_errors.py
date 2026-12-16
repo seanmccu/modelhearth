@@ -29,4 +29,12 @@ class CommandFailed(ModelhearthError):
 
 
 class NotRunning(ModelhearthError):
-    """Something a command needs is not running or does not answer (Docker, vLLM, LiteLLM, Open WebUI)."""
+    """Something a command needs is not running or does not answer (Docker, the local model, LiteLLM)."""
+
+
+class NoTailscale(NotRunning):
+    """Tailscale isn't installed, or isn't on. why says which, in a few words; the message adds what to do."""
+
+    def __init__(self, why: str, fix: str) -> None:
+        self.why = why
+        super().__init__(f"{why}. {fix}")

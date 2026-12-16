@@ -1,5 +1,5 @@
 """vLLM as an engine: its command line, startup milestones, live activity view and expert cache, and what setup puts
-in its volumes (they replaced the PowerShell version's start-vllm.sh, monitor.py, bench.sh and vllm.ps1).
+in its volumes.
 
 Everything here reads text (log lines, /metrics), calls vLLM's HTTP API through the Http it is given, or runs Docker
 through setup's Place.
@@ -16,13 +16,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import _project
+from . import _hub, _project
+from ._card import Card
 from ._docker import Docker
-from ._engine import Client, Engine, Milestones, Place, Watch, gpu_in_container
+from ._engine import Client, Engine, Milestones, Place, Watch, gpu_in_container, no_card
 from ._errors import CommandFailed, ModelhearthError, NotRunning, SettingsError
 from ._http import Http
-from ._litellm import write_private
 from ._models import ExpertCache, GatewayModel, VllmModel
+from ._paths import write_private
 from ._report import Report
 from ._settings import Settings
 
@@ -380,6 +381,8 @@ class VllmEngine(Engine):
     title = "vLLM"
     start_time = "~3 min; 10+ on the very first boot"
     pin = "vllm.image"
+    download_gb = 20
+    disk_gb = 35
 
     def __init__(self, settings: Settings, model: GatewayModel) -> None:
         super().__init__(settings, model)
@@ -413,11 +416,42 @@ class VllmEngine(Engine):
 
     # Setup
 
+    @property
+    def folder(self) -> str:
+        return self._vm.folder
+
+    def check_card(self, card: Card | None, r: Report) -> bool:
+        if card is None:
+            no_card("vLLM needs one", r)
+            return False
+        r.good(str(card))
+        return True
+
+    def _record(self, place: Place) -> Path:
+        """Says which revision of the model was downloaded whole: its files alone don't."""
+        return place.data_dir / "vllm" / "revisions" / self._vm.folder
+
+    def downloaded(self, place: Place, viewer: str) -> bool:
+        record = self._record(place)
+        if not record.is_file() or record.read_text(encoding="utf-8").strip() != self._vm.revision:
+            return False
+        done = place.docker.run(["run", "--rm", "-v", f"{_project.volume(_project.MODEL_VOLUME)}:/models:ro",
+                                 "--entrypoint", "sh", viewer, "-c",
+                                 f"test -s '/models/{self._vm.folder}/config.json' && echo model-ok"], check=False,
+                                timeout=600)
+        return "model-ok" in done.stdout
+
+    def model_size(self, place: Place) -> int:
+        return sum(f.size for f in _hub.files(place.http, self._vm.repo, self._vm.revision).values())
+
+    def forget(self, place: Place) -> None:
+        self._record(place).unlink(missing_ok=True)
+
     def check_files(self, docker: Docker) -> None:
         """The model and the extension must be in their volumes, the extension at vllm.extension.commit."""
         commit = self.settings.vllm.extension.commit
         model_volume, ext_volume = _project.volume(_project.MODEL_VOLUME), _project.volume(_project.EXT_VOLUME)
-        fill = "modelhearth setup downloads them"
+        fill = f"modelhearth model download {self.model.name}"
         ext = self._vm.expert_cache is not None
         missing = [name for name in (model_volume, ext_volume) if (ext or name == model_volume)
                    and docker.inspect("volume", name) is None]
@@ -428,8 +462,7 @@ class VllmEngine(Engine):
             raise ModelhearthError(f"the model {self._vm.folder} isn't in the volume {model_volume}: {fill}")
         if ext and head != commit:
             raise ModelhearthError(f"the extension in the volume {ext_volume} is at {head[:12] or 'nothing'}, "
-                                   f"vllm.extension.commit is {commit[:12]}: run modelhearth setup (it updates the "
-                                   "volume)")
+                                   f"vllm.extension.commit is {commit[:12]}: {fill}")
 
     def setup_image(self, place: Place, r: Report) -> bool:
         docker, image = place.docker, self.image
@@ -463,8 +496,7 @@ class VllmEngine(Engine):
             r.good(f"GO with driver {driver} (an earlier run)")
             return True
         names = docker.run(["ps", "--format", "{{.Names}}"], check=False, timeout=60).stdout.split()
-        ours = tuple(f"{_project.PROJECT}-{s}" for s in (_project.MODEL_SERVICE, _project.OLD_MODEL_SERVICE))
-        if any(n == "vllm" or n.startswith(ours) for n in names):
+        if any(n.startswith(f"{_project.PROJECT}-{_project.MODEL_SERVICE}") for n in names):
             r.good("skipped: the local model is running (the probe's 20 GiB would go on top of its pinned experts)")
             return True
         done = docker.on_host(["python3", "-"], input=_project.payload("ec_probe.py"), check=False, timeout=900)
@@ -477,11 +509,11 @@ class VllmEngine(Engine):
         r.good(last[0])
         return True
 
-    def setup_files(self, place: Place, r: Report, *, skip_model: bool) -> None:
+    def setup_files(self, place: Place, r: Report) -> None:
         if self._vm.expert_cache is not None:
             self._extension(place, r)
         if r.ok:
-            self._model(place, r, skip_model)
+            self._model(place, r)
 
     def _extension(self, place: Place, r: Report) -> None:
         ext = self.settings.vllm.extension
@@ -532,21 +564,13 @@ class VllmEngine(Engine):
             return None
         return place.docker.host_path(local), lambda: shutil.rmtree(local, ignore_errors=True)
 
-    def _model(self, place: Place, r: Report, skip_model: bool) -> None:
+    def _model(self, place: Place, r: Report) -> None:
         m = self._vm
-        r.section(f"Model {m.repo} @ {m.revision[:12]} (downloads it the first time, ~43 GB for the default one)")
-        if skip_model:
-            r.good("skipped (--skip-model)")
-            return
-        done_file = place.data_dir / "vllm" / "revisions" / m.folder
-        # Where it was when there was one model: a revision is a commit, so it can only be this model's
-        before = place.data_dir / "vllm" / "model-revision"
-        _, have = volume_state(place.docker, self.settings, self.image)
-        if have and any(f.is_file() and f.read_text(encoding="utf-8").strip() == m.revision
-                        for f in (done_file, before)):
-            r.good(f"in the volume {_project.volume(_project.MODEL_VOLUME)}")
-            return
+        r.section(f"Model {m.repo} @ {m.revision[:12]} (downloads it the first time)")
         volume = place.docker.create_volume(_project.PROJECT, _project.MODEL_VOLUME)
+        if self.downloaded(place, self.image):
+            r.good(f"in the volume {volume}")
+            return
         image = self.image
         download = (f"from huggingface_hub import snapshot_download; snapshot_download('{m.repo}', "
                     f"revision='{m.revision}', local_dir='/models/{m.folder}')")
@@ -554,15 +578,15 @@ class VllmEngine(Engine):
         code = place.docker.interactive(["run", "--rm", "-e", "HF_HOME=/models/.hf", "-v", f"{volume}:/models",
                                          "--entrypoint", "python3", image, "-c", download])
         if code != 0:
-            r.bad(f"the download stopped (exit code {code}): run modelhearth setup again to go on where it stopped")
+            r.bad(f"the download stopped (exit code {code}). Run the command again to go on where it stopped")
             return
         size = place.docker.run(["run", "--rm", "-v", f"{volume}:/models:ro", "--entrypoint", "sh", image, "-c",
                                  f"find '/models/{m.folder}' -name '*.incomplete' | grep -q . && echo incomplete || "
                                  f"du -sh '/models/{m.folder}' | cut -f1"], timeout=600).stdout.strip()
         if size == "incomplete" or not size:
-            r.bad("the download is incomplete: run modelhearth setup again")
+            r.bad("the download is incomplete: run the command again")
             return
-        write_private(done_file, m.revision + "\n")
+        write_private(self._record(place), m.revision + "\n")
         r.good(f"{size} in the volume {volume}")
 
     # Benchmarks

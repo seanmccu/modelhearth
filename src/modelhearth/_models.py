@@ -1,8 +1,8 @@
 """The stack's model list: models.toml beside the user's config.toml, else the package's own
 (DEFAULT_MODELS).
 
-Each model is defined there once, with its limits. LiteLLM's config and OpenCode's provider entries are made from it,
-and every cloud model gets the same OpenRouter provider filters, so nobody has to remember them (AGENTS.md, Never):
+Each model is defined there once, with its limits. LiteLLM's config is made from it, and every cloud
+model gets the same OpenRouter provider filters, so nobody has to remember them (AGENTS.md, Never):
 
 - data_collection: deny   only hosts that don't keep or train on prompts
 - ignore                  the China-based providers (by parent company; OpenRouter lists some as Singapore)
@@ -37,7 +37,7 @@ CHINA_PROVIDERS = ("baidu", "alibaba", "deepseek", "z-ai", "streamlake", "stepfu
                    "minimax", "tencent", "xiaomi", "novita", "nex-agi")
 # What clients can always ask for, whichever local model runs. The gateway adds it; a model list can't define it.
 DEFAULT_LOCAL = "local/default"
-# In a client key's models: the local model in use, by its own name
+# In a key's models: the local model in use, by its own name
 ANY_LOCAL = "local/*"
 FP8_OR_BETTER = ("fp8", "fp16", "bf16", "fp32")
 _NAME = re.compile(r"(local|cloud)/[a-z0-9][a-z0-9._-]*")
@@ -55,8 +55,6 @@ _LOCAL_KEYS = ("engine", "image", "repo", "revision", "served_names", "vision", 
 _CLOUD_KEYS = ("openrouter", "open_weights")
 _KEYS = {"name", "title", "context", "output", *_LOCAL_KEYS, *_CLOUD_KEYS,
          *(key for keys in ENGINES.values() for key in keys)}
-# Keys an older model list has: what to write now
-_OLD_KEYS = {"vllm": 'engine = "vllm" replaces vllm = true', "vllm_args": "vllm_args is called args now"}
 _EXPERT_CACHE_KEYS = {"active", "slots", "host_rows"}
 
 
@@ -275,9 +273,7 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
     for i, entry in enumerate(entries, 1):
         name = entry.get("name")
         where = f"{path.name}, model {i}" + (f" ({name})" if isinstance(name, str) else "")
-        for key in sorted(set(entry) & set(_OLD_KEYS)):
-            problem(f"{where}: {_OLD_KEYS[key]}")
-        others = sorted(set(entry) - _KEYS - set(_OLD_KEYS))
+        others = sorted(set(entry) - _KEYS)
         if others:
             problem(f"{where}: unknown {', '.join(others)} (known: {', '.join(sorted(_KEYS))})")
         if not isinstance(name, str) or not _NAME.fullmatch(name):
@@ -288,8 +284,6 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
                     "of its own")
             continue
         engine, openrouter = entry.get("engine"), entry.get("openrouter", "")
-        if set(entry) & set(_OLD_KEYS):
-            continue   # its problem is above
         if (engine is None) != bool(openrouter):
             problem(f"{where}: set either {_engines()} (a local model) or openrouter = \"<its id>\"")
             continue
@@ -310,6 +304,9 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
                            or not _OPENROUTER_ID.fullmatch(openrouter)):
             problem(f"{where}: a cloud model is named cloud/... and its openrouter is an id like "
                     "deepseek/deepseek-v4.1-flash")
+        if openrouter and not isinstance(entry.get("open_weights"), bool):
+            problem(f"{where}: add open_weights = true for an open-weight model (it then runs only on hosts that use "
+                    "fp8 or better), or open_weights = false for a closed one, like OpenAI's")
         title = entry.get("title", name)
         models.append(GatewayModel(name, str(title), _number(entry, "context", where, problem),
                                    _number(entry, "output", where, problem),
@@ -368,24 +365,4 @@ def litellm_config(models: tuple[GatewayModel, ...]) -> str:
         },
         "general_settings": {"master_key": "os.environ/LITELLM_MASTER_KEY", "database_url": "os.environ/DATABASE_URL"},
     }
-    return json.dumps(config, indent=2) + "\n"
-
-
-def opencode_config(models: tuple[GatewayModel, ...], base_url: str) -> str:
-    """OpenCode's config for the gateway: a provider with these models (opencode.json; the key comes from
-    LITELLM_API_KEY, never from the file)."""
-    entries = {m.name: {"name": f"{m.title} ({'cloud' if m.cloud else 'local'}, via LiteLLM)",
-                        "limit": {"context": m.context, "output": m.output}} for m in models}
-    config: dict[str, Any] = {
-        "$schema": "https://opencode.ai/config.json",
-        "providers": {"litellm": {
-            "name": "LiteLLM (local gateway)",
-            "env": ["LITELLM_API_KEY"],
-            "package": "@opencode/ai/providers/openai-compatible",
-            "settings": {"baseURL": base_url, "apiKey": "{env:LITELLM_API_KEY}"},
-            "models": entries,
-        }},
-    }
-    if models:
-        config["model"] = f"litellm/{models[0].name}"
     return json.dumps(config, indent=2) + "\n"

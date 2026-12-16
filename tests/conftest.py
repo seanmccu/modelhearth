@@ -10,8 +10,9 @@ from typing import Any
 
 import pytest
 
-from modelhearth import Completed, Response
 from modelhearth._config import Key, read
+from modelhearth._http import Response
+from modelhearth._runner import Completed
 from modelhearth._settings import DEFAULTS
 
 # DEFAULTS is the package's own: src/modelhearth/defaults/config.toml.

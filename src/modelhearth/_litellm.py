@@ -1,20 +1,18 @@
-"""LiteLLM: its secrets, the client keys and the smoke test (it replaced start-litellm.sh and smoke-test.sh).
+"""LiteLLM: its secrets, the keys and the smoke test.
 
 Secrets live in <data>/litellm, made on the first start and never in the repo:
     db.env        Postgres' password
-    litellm.env   master key, salt key (and OPENROUTER_API_KEY for the cloud models: modelhearth openrouter-key); the
-                  database's address comes from the compose file, so a DATABASE_URL here (as the PowerShell
-                  version wrote) is unused
-    keys/<name>   one key per client ([litellm.keys.<name>])
+    litellm.env   master key, salt key (and OPENROUTER_API_KEY for the cloud models: modelhearth openrouter-key)
+    keys/<name>   one key per [keys.<name>] table
 Don't change LITELLM_SALT_KEY after the first start: it encrypts what LiteLLM stores in Postgres.
 """
 
 from __future__ import annotations
 
-import os
+import contextlib
+import hashlib
 import re
 import secrets
-import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,31 +21,13 @@ from typing import Any
 from ._errors import ModelhearthError, NotRunning
 from ._http import Http
 from ._models import DEFAULT_LOCAL
+from ._paths import private_dir, write_private
 from ._report import Report
-from ._settings import ClientKey, Settings
+from ._settings import KEY_NAME, ClientKey, Settings
 
 KEY_TEXT = re.compile(r"[A-Za-z0-9._~+/=-]{8,512}")
 # What the chat checks ask for: a short answer, so they cost little
 CHAT_PROMPT = "Reply with the single word: ready"
-
-
-def private_dir(path: Path) -> Path:
-    """A folder only you can read (mode 700 outside Windows; on Windows the home folder is under %USERPROFILE%,
-    which only you, administrators and SYSTEM can read)."""
-    path.mkdir(parents=True, exist_ok=True)
-    if sys.platform != "win32":
-        path.chmod(0o700)
-    return path
-
-
-def write_private(path: Path, text: str) -> None:
-    """Writes a file only you can read, replacing it in one step."""
-    private_dir(path.parent)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    os.replace(tmp, path)
 
 
 def parse_env(text: str) -> dict[str, str]:
@@ -76,7 +56,7 @@ class Secrets:
 
 
 class SecretStore:
-    """<data>/litellm: the secrets and the client keys."""
+    """<data>/litellm: the secrets and the keys."""
 
     def __init__(self, data_dir: Path) -> None:
         self.dir = data_dir / "litellm"
@@ -121,6 +101,16 @@ class SecretStore:
             raise ModelhearthError(f"LiteLLM sent something that isn't a key for {name}; nothing was stored")
         write_private(self.key_file(name), key + "\n")
 
+    def forget_key(self, name: str) -> None:
+        self.key_file(name).unlink(missing_ok=True)
+
+    def left_behind(self, settings: Settings) -> list[str]:
+        """The keys made here whose table is gone from config.toml. They work until they are revoked."""
+        if not self.keys_dir.is_dir():
+            return []
+        return sorted(f.name for f in self.keys_dir.iterdir()
+                      if f.is_file() and re.fullmatch(KEY_NAME, f.name) and settings.key(f.name) is None)
+
     def set_env(self, name: str, value: str, report: Report) -> None:
         """Sets one line of litellm.env (made first if it's missing), keeping the others."""
         self.ensure(report)
@@ -130,8 +120,19 @@ class SecretStore:
         write_private(path, "\n".join([*lines, f"{name}={value}"]) + "\n")
 
 
+class UnknownKey(ModelhearthError):
+    """LiteLLM has no such key."""
+
+    def __init__(self) -> None:
+        super().__init__("LiteLLM doesn't know this key")
+
+
 class LiteLLMAdmin:
-    """LiteLLM's key API, with the master key."""
+    """LiteLLM's key API, with the master key.
+
+    LiteLLM starts a budget of 30 days (30d) again on the 1st of each month. Changing a key's budget keeps what it has
+    spent.
+    """
 
     def __init__(self, http: Http, url: str, master_key: str) -> None:
         self._http = http
@@ -140,6 +141,8 @@ class LiteLLMAdmin:
 
     def _post(self, path: str, body: dict[str, Any]) -> Any:
         answer = self._http.request("POST", f"{self._url}{path}", json=body, headers=self._headers, timeout=60)
+        if answer.status == 404:
+            raise UnknownKey
         if not answer.ok:
             raise ModelhearthError(f"LiteLLM {path}: HTTP {answer.status}: {answer.text[:300]}")
         return answer.json()
@@ -149,29 +152,52 @@ class LiteLLMAdmin:
                                             "max_budget": client.budget, "budget_duration": "30d"})
         return str(data["key"]) if isinstance(data, dict) and data.get("key") else ""
 
-    def update_models(self, key: str, models: Iterable[str]) -> None:
-        self._post("/key/update", {"key": key, "models": list(models)})
+    def update(self, key: str, client: ClientKey, models: Iterable[str]) -> None:
+        self._post("/key/update", {"key": key, "models": list(models), "max_budget": client.budget,
+                                   "budget_duration": "30d"})
+
+    def delete(self, name: str) -> None:
+        """Revokes the key with this name. Fine when there is none."""
+        with contextlib.suppress(UnknownKey):
+            self._post("/key/delete", {"key_aliases": [name]})
+
+    def info(self, key: str) -> dict[str, Any]:
+        """What LiteLLM has for a key: models, max_budget, spend. Empty when it doesn't know it. Asked by the key's
+        sha256, so the key itself stays out of URLs and logs."""
+        answer = self._http.request("GET", f"{self._url}/key/info?key={hashlib.sha256(key.encode()).hexdigest()}",
+                                    headers=self._headers, timeout=30)
+        try:
+            found = answer.json()["info"]
+        except (ValueError, KeyError, TypeError):
+            return {}
+        # It still lists a revoked key, as deleted
+        return found if answer.ok and isinstance(found, dict) and found.get("status") != "deleted" else {}
 
 
 def ensure_keys(settings: Settings, store: SecretStore, admin: LiteLLMAdmin, report: Report) -> None:
-    """One key per client with a 30-day budget, made once. Each key's models are applied on every run, so
-    litellm.keys.<name>.models stays the source of truth; budgets apply only when a key is made."""
-    if not settings.clients:
-        report.say("none to make: add a [litellm.keys.<name>] table to your config.toml for each client, then "
-                   "modelhearth sync-keys")
-    for client in settings.clients:
+    """Makes the missing keys, and applies each one's models and budget to the ones that are there, so config.toml stays
+    the source of truth for both."""
+    if not settings.keys:
+        report.say("no keys yet. Each app that uses the models needs its own: modelhearth key add NAME")
+    for client in settings.keys:
         allowed = settings.key_models(client)
         models = ", ".join(allowed)
         key = store.key(client.name)
         try:
             if key:
-                admin.update_models(key, allowed)
-                report.good(f"key for {client.name} exists (models: {models})")
+                admin.update(key, client, allowed)
+                report.good(f"{client.name}: ${client.budget:g} a month, models: {models}")
                 continue
             store.store_key(client.name, admin.generate(client, allowed))
-            report.good(f"made the key for {client.name} (${client.budget:g} / 30 days, models: {models})")
+            report.good(f"{client.name}: made the key, ${client.budget:g} a month, models: {models}")
+        except UnknownKey as e:
+            report.bad(f"{client.name}: {e} (a new database, or revoked in its admin UI). Make another: "
+                       f"modelhearth key rotate {client.name}")
         except ModelhearthError as e:
-            report.bad(f"key for {client.name}: {e}")
+            report.bad(f"{client.name}: {e}")
+    for name in store.left_behind(settings):
+        report.warn(f"{name}: not in config.toml any more, but the key still works. To revoke it: "
+                    f"modelhearth key remove {name}")
 
 
 def wait_ready(http: Http, url: str, running: Callable[[], bool], sleep: Callable[[float], None],
@@ -217,18 +243,18 @@ def _short(data: Any) -> str:
 
 def local_check(settings: Settings, http: Http, url: str, keys: Mapping[str, str], model_up: bool,
                 report: Report) -> None:
-    """A chat and a tool call through to the local model, with the first client key that may use it (keys: each
-    client's)."""
+    """A chat and a tool call through to the local model, with the first key that may use it (keys: each
+    one's)."""
     served = settings.local_model
     local = None if served is None else next(
-        ((c, name) for c in settings.clients if c.name in keys for name in (DEFAULT_LOCAL, served.name)
+        ((c, name) for c in settings.keys if c.name in keys for name in (DEFAULT_LOCAL, served.name)
          if name in settings.key_models(c)), None)
     if served is None:
         report.say("no local model in the model list (cloud-only), so no chat through to one")
     elif not model_up:
         report.warn(f"the local model isn't answering on :{settings.model.port}, so no chat through to it")
     elif local is None:
-        report.warn("no client key may call a local model, so no chat through to it")
+        report.warn("no key may use a local model, so no chat through to it")
     else:
         client, model = local
         status, data = _chat(http, url, keys[client.name], {
@@ -238,7 +264,8 @@ def local_check(settings: Settings, http: Http, url: str, keys: Mapping[str, str
             report.good(f'chat through LiteLLM to {model}: "{reply}"')
         else:
             report.bad(f"chat through LiteLLM to {model} failed: HTTP {status} {_short(data)}")
-        # Native function calling (Open WebUI's web search): tools must reach the engine and come back as tool_calls
+        # Native function calling (a chat app's web search, a coding agent): tools must reach the
+        # engine and come back as tool_calls
         status, data = _chat(http, url, keys[client.name], {
             "model": model, "max_tokens": 1500, "tool_choice": "auto",
             "messages": [{"role": "user", "content": "Search the web for the latest vLLM release."}],
@@ -258,6 +285,7 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
     """Auth, each key's models, chat and a tool call through to the local model, each cloud model, and a refusal per
     client for a model it may not call."""
     keys: dict[str, str] = {}
+    admin = LiteLLMAdmin(http, url, secrets_.master_key)
     try:
         no_key = http.request("GET", f"{url}/v1/models", timeout=30).status
     except NotRunning:
@@ -266,34 +294,33 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
         report.good("requests without a key are refused")
     else:
         report.bad(f"a request without a key got HTTP {no_key}, not 401")
-    for client in settings.clients:
+    for client in settings.keys:
         key = store.key(client.name)
         if not key:
-            report.bad(f"no key for {client.name} (modelhearth sync-keys makes it)")
+            report.bad(f"no key for {client.name} (modelhearth start makes it)")
             continue
         keys[client.name] = key
-        answer = http.request("GET", f"{url}/key/info?key={key}", headers={"Authorization": f"Bearer {key}"},
-                              timeout=30)
-        try:
-            have = sorted(answer.json()["info"]["models"])
-        except (ValueError, KeyError, TypeError):
-            have = []
+        info = admin.info(key)
+        have = sorted(info.get("models") or [])
         want = sorted(settings.key_models(client))
         if have == want:
             report.good(f"key {client.name} allows exactly: {', '.join(have)}")
         else:
             report.bad(f"key {client.name} allows: {', '.join(have) or 'unknown'} "
-                       f"(litellm.keys.{client.name}.models: {', '.join(want)})")
+                       f"(keys.{client.name}.models: {', '.join(want)}). Apply it with modelhearth start litellm")
+        if info and info.get("max_budget") != client.budget:
+            report.bad(f"key {client.name} has a budget of ${info.get('max_budget')} (keys.{client.name}.budget: "
+                       f"{client.budget:g}). Apply it with modelhearth start litellm")
 
     local_check(settings, http, url, keys, model_up, report)
-    if not secrets_.has_cloud_key:
-        report.warn("no OPENROUTER_API_KEY in litellm.env yet, so no cloud check")
-        return
     cloud = sorted({m.name for m in settings.litellm.models if m.cloud})
+    if cloud and not secrets_.has_cloud_key:
+        report.warn("no OpenRouter key yet, so no cloud check (modelhearth openrouter-key stores it)")
+        return
     # Every cloud model a client may call: each has its own OpenRouter provider filters, and a filter that leaves
     # no host shows up here as "No endpoints found"
     for model in cloud:
-        client_ = next((c for c in settings.clients if c.name in keys and model in c.models), None)
+        client_ = next((c for c in settings.keys if c.name in keys and model in c.models), None)
         if client_ is None:
             continue
         status, data = _chat(http, url, keys[client_.name], {
@@ -304,7 +331,7 @@ def smoke_test(settings: Settings, http: Http, url: str, store: SecretStore, sec
         else:
             report.bad(f"{model} failed: HTTP {status} {_short(data)}")
     # A refusal costs nothing: one per client, for a cloud model it may not call
-    for client in settings.clients:
+    for client in settings.keys:
         refused = next((m for m in cloud if m not in client.models), None)
         if refused is None or client.name not in keys:
             continue

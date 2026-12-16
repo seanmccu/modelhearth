@@ -1,8 +1,5 @@
-"""Running programs (sbx, docker, gh, tailscale, wsl). Everything that runs one goes through a Runner, so tests
-can pass a fake that records the calls and returns scripted output.
-
-A copy of this file is in both packages (the projects share no code); tests/check_repo.py keeps them the same.
-"""
+"""Running programs (docker, tailscale, wsl). Everything that runs one goes through a Runner, so tests
+can pass a fake that records the calls and returns scripted output."""
 
 from __future__ import annotations
 

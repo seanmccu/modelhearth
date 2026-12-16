@@ -1,8 +1,5 @@
-"""HTTP requests (Canvas' API, LiteLLM's, GitHub's, registries'). Everything that makes one goes through an
-Http, so tests can pass a fake.
-
-A copy of this file is in both packages (the projects share no code); tests/check_repo.py keeps them the same.
-"""
+"""HTTP requests (LiteLLM's API, the local model's). Everything that makes one goes through an Http, so tests can pass a
+fake."""
 
 from __future__ import annotations
 
@@ -39,6 +36,14 @@ class Http(Protocol):
                 timeout: float = 30) -> Response:
         """Sends a request. An HTTP error status comes back as a Response; no answer at all raises NotRunning."""
         ...
+
+
+def answers(http: Http, url: str) -> bool:
+    """Whether something answers there, with a success status."""
+    try:
+        return http.request("GET", url, timeout=5).ok
+    except NotRunning:
+        return False
 
 
 class UrllibHttp:

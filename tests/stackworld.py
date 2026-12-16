@@ -1,8 +1,9 @@
 """A fake computer for the Stack's tests: a Docker engine with the modelhearth compose project, nvidia-smi, WSL, and
-vLLM, LiteLLM and Open WebUI answering on localhost."""
+vLLM and LiteLLM answering on localhost."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -11,16 +12,19 @@ from typing import Any
 
 from conftest import MINE
 
-from modelhearth import Completed, NotRunning, Response, Settings, Stack, _vllm, load_settings
+from modelhearth import _vllm
 from modelhearth._docker import Docker
-from modelhearth._settings import DockerSettings
+from modelhearth._errors import NotRunning
+from modelhearth._http import Response
+from modelhearth._runner import Completed
+from modelhearth._settings import DockerSettings, Settings, load_settings
+from modelhearth._stack import Stack
 
 SETTINGS = load_settings(MINE, environ={})   # at import, before conftest clears the environment
 SERVED = _vllm.served(SETTINGS)[1]   # how vLLM serves the local model
 PINNED = SETTINGS.litellm.image.pinned
 VLLM_PINNED = SETTINGS.vllm.image.pinned
-OWUI_PINNED = SETTINGS.openwebui.image.pinned
-SERVICES = ("db", "litellm", "model", "openwebui", "vllm")   # vllm: the model service's old name
+SERVICES = ("db", "litellm", "model")
 BOOT_LOG = [
     "2026-12-11T10:00:00.1Z (EngineCore pid=1) INFO 12-11 10:00:00 [core.py:1] expert cache layout enabled",
     "2026-12-11T10:00:01.12Z INFO 12-11 10:00:01 [model.py:2] Starting to load model /models/x",
@@ -29,6 +33,9 @@ BOOT_LOG = [
     "2026-12-11T10:00:30.5Z INFO 12-11 10:00:30 [gpu.py:3] Model loading took 18.2 GiB and 25.1 seconds",
     "2026-12-11T10:01:00.000000001Z INFO 12-11 10:01:00 [api.py:4] Application startup complete.",
 ]
+
+# The card, as nvidia-smi names its fields
+CARD = {"name": "NVIDIA GeForce RTX 5070 Ti", "driver_version": "590.1", "memory.total": "16303", "compute_cap": "12.0"}
 
 
 class World:
@@ -39,10 +46,15 @@ class World:
         self.running: set[str] = set()       # compose services running
         self.created: set[str] = set()       # compose services with a container
         self.volumes: set[str] = set()
-        self.image_digests = [PINNED, VLLM_PINNED, OWUI_PINNED]
+        self.image_digests = [PINNED, VLLM_PINNED]
         self.image_tags: list[str] = []     # of an image built here
         self.ready = True
         self.keys: dict[str, list[str]] = {}  # key -> models LiteLLM has for it
+        self.budgets: dict[str, float] = {}   # key -> its max_budget
+        self.spent: dict[str, float] = {}     # key -> what it has spent, when not nothing
+        self.suffix = ""                      # what the next keys made end with
+        self.generate_fails = False
+        self.urls: list[str] = []             # every URL asked for
         self.made = 0
         self.vllm_up = True                  # something answers on :8000 (before PR 6: the script's vLLM)
         self.boot_after: int | None = None   # vLLM in the project answers after this many log reads
@@ -52,21 +64,25 @@ class World:
         self.inspect_failures = 0            # docker container inspect calls to fail first (WSL busy)
         self.cloud_ok = True
         self.chats: list[dict[str, Any]] = []
+        self.health: dict[str, object] = {}  # what the engine's /health answers once it's up
+        self.restarts = [0]                  # how often Docker started the container again, one reading per call
         self.vram = [400]                    # MiB in use, one reading per call (the last repeats)
         self.ext_head = SETTINGS.vllm.extension.commit
         self.model_in_volume = True
         self.keep_alive = False
         self.spawned: list[tuple[str, ...]] = []
         self.metrics: list[str] = []
-        self.owui_other = False              # something else answers on :3000
-        self.owui_dies = False               # Open WebUI's container stops while starting
-        self.owui_urls = ["http://litellm:4000/v1"]   # the connections its database keeps
-        self.owui_reaches_litellm = True
-        self.python: list[tuple[tuple[str, ...], str]] = []   # docker run ... python3 - and the script it got
         self.started_at = "0001-01-01T00:00:00Z"   # what docker inspect says (Docker's zero time: never started)
         self.labels: dict[str, str] = {}    # the model container's, from the compose file it was made from
         self.log_since: list[str] = []      # docker logs --since, as asked
+        self.card: dict[str, str] | None = dict(CARD)
         self.on_8000: list[str] = []        # containers outside the project that publish port 8000
+        self.hub = [{"type": "directory", "path": "assets", "size": 0},   # what Hugging Face lists for every repo
+                    {"type": "file", "path": "config.json", "size": 1000},
+                    {"type": "file", "path": "model.safetensors", "size": 43 * 10**9, "lfs": {"oid": "c" * 64}}]
+        self.in_folder = 0                  # bytes in a model's folder
+        self.missing: set[str] = set()      # images that aren't here
+        self.removed: list[str] = []        # folders deleted from the models volume
 
     # vLLM's state
 
@@ -106,12 +122,14 @@ class World:
         return Completed(args, code, out, err)
 
     def _gpu(self, args: tuple[str, ...]) -> Completed:
-        used = self.vram.pop(0) if len(self.vram) > 1 else self.vram[0]
-        if "name" in args[1]:
-            return self._done(args, f"NVIDIA GeForce RTX 5070 Ti, 590.1, {used}, 16303\n")
-        if "memory.total" in args[1]:
-            return self._done(args, f"{used}, 16303\n")
-        return self._done(args, f"{used}\n")
+        """nvidia-smi --query-gpu=a,b: each field from the card, the memory in use from vram."""
+        asked = args[1].removeprefix("--query-gpu=").split(",")
+        if self.card is None or not set(asked) <= {*self.card, "memory.used"}:
+            return self._done(args, code=1)
+        values = dict(self.card)
+        if "memory.used" in asked:
+            values["memory.used"] = str(self.vram.pop(0) if len(self.vram) > 1 else self.vram[0])
+        return self._done(args, ", ".join(values[f] for f in asked) + "\n")
 
     def _wsl(self, inner: tuple[str, ...], args: tuple[str, ...]) -> Completed:
         if inner[0] == "/usr/lib/wsl/lib/nvidia-smi":
@@ -146,7 +164,16 @@ class World:
                 return self._done(args, code=1)
             return self._done(args, json.dumps([{"Image": f"sha256:{service}", "State": {
                 "Running": service in self.running, "StartedAt": self.started_at},
+                "RestartCount": self.restarts.pop(0) if len(self.restarts) > 1 else self.restarts[0],
                 "Config": {"Labels": self.labels if service == "model" else {}}}]))
+        if d[:2] == ("image", "inspect") and d[2] in self.missing:
+            return self._done(args, code=1)
+        if d[0] == "run" and "du" in d:
+            return self._done(args, f"{self.in_folder}\t{d[-1]}\n")
+        if d[0] == "run" and "rm" in d:
+            self.removed.append(d[-1])
+            self.in_folder = 0
+            return self._done(args)
         if d[:2] == ("image", "inspect"):
             return self._done(args, json.dumps([{"RepoDigests": self.image_digests,
                                                 "RepoTags": self.image_tags}]))
@@ -171,19 +198,6 @@ class World:
         if d[0] == "run" and "model-ok" in d[-1]:   # the volumes' check (without the extension's HEAD when it's off)
             head = self.ext_head if "cat /ext/.git/HEAD" in d[-1] else ""
             return self._done(args, f"{head}\n" + ("model-ok\n" if self.model_in_volume else ""))
-        if d[0] == "run" and d[-1] == "-" and "python3" in d:   # run ... --entrypoint python3 IMAGE -
-            script = self.inputs[-1]
-            self.python.append((d, script))
-            if "moves = " in script:
-                return self._done(args, "1\n")   # the connection fix moved one URL
-            if "shutil.rmtree" in script:
-                return self._done(args, "3\n")   # a restore unpacked three files
-            return self._done(args)
-        if d[0] == "exec" and d[-2:] == ("python3", "-"):
-            if "openwebui" not in self.running:
-                return self._done(args, code=1, err="container is not running")
-            reached = "200" if self.owui_reaches_litellm else "URLError: Name or service not known"
-            return self._done(args, json.dumps({"litellm": reached, "urls": self.owui_urls}) + "\n")
         if d[:2] == ("rm", "--force"):
             self.running.discard(d[2].removeprefix("id-"))
             self.created.discard(d[2].removeprefix("id-"))
@@ -198,8 +212,6 @@ class World:
             assert services, "compose up and create always name their services"
             self.created |= set(services)
             self.volumes.add("modelhearth_litellm-db")
-            if "openwebui" in services:
-                self.volumes.add("modelhearth_openwebui")
             if sub[0] == "up":
                 self.running |= set(services)
                 if "model" in services:
@@ -229,14 +241,11 @@ class World:
     def request(self, method: str, url: str, *, json: Any = None, headers: Mapping[str, str] | None = None,
                 timeout: float = 30) -> Response:
         auth = (headers or {}).get("Authorization", "")
+        self.urls.append(url)
+        if url.startswith("https://huggingface.co/api/models/"):
+            return self._answer(200, self.hub) if self.hub else self._answer(404, {"error": "Repository not found"})
         if url.startswith("http://localhost:8000"):
             return self._vllm(method, url[len("http://localhost:8000"):], json)
-        if url.startswith("http://localhost:3000"):
-            if self.owui_other or ("openwebui" in self.running and not self.owui_dies):
-                return self._answer(200, {"status": True})
-            if self.owui_dies:
-                self.running.discard("openwebui")
-            raise NotRunning("Open WebUI isn't running")
         assert url.startswith("http://localhost:4000"), url
         path = url[len("http://localhost:4000"):]
         if "litellm" not in self.running:
@@ -245,16 +254,29 @@ class World:
             return self._answer(200 if self.ready else 503, {})
         if path == "/key/generate":
             assert auth.startswith("Bearer sk-")
+            if self.generate_fails or any(_alias(key) == json["key_alias"] for key in self.keys):
+                return self._answer(400, {"error": "Key with this alias already exists"})
             self.made += 1
-            key = f"sk-made-{json['key_alias']}"
-            self.keys[key] = list(json["models"])
+            key = f"sk-made-{json['key_alias']}{self.suffix}"
+            self.keys[key], self.budgets[key] = list(json["models"]), json["max_budget"]
             return self._answer(200, {"key": key})
         if path == "/key/update":
-            self.keys[json["key"]] = list(json["models"])
+            if json["key"] not in self.keys:
+                return self._answer(404, {"error": "Key not found"})
+            self.keys[json["key"]], self.budgets[json["key"]] = list(json["models"]), json["max_budget"]
             return self._answer(200, {})
+        if path == "/key/delete":
+            gone = [key for key in self.keys if _alias(key) in json["key_aliases"]]
+            for key in gone:
+                del self.keys[key]
+            return self._answer(200 if gone else 404, {"deleted_keys": gone})
         if path.startswith("/key/info?key="):
-            key = path.split("=", 1)[1]
-            return self._answer(200, {"info": {"models": self.keys.get(key, [])}})
+            hashed = path.split("=", 1)[1]
+            for key, models in self.keys.items():
+                if hashlib.sha256(key.encode()).hexdigest() == hashed:
+                    return self._answer(200, {"info": {"models": models, "max_budget": self.budgets[key],
+                                                       "spend": self.spent.get(key, 0.0), "status": "active"}})
+            return self._answer(404, {"error": "Key not found"})
         if path == "/v1/models":
             return self._answer(401, {"error": "no key"})
         if path == "/v1/chat/completions":
@@ -276,7 +298,7 @@ class World:
                 return self._answer(503, {})
             raise NotRunning("nothing on 8000")
         if path == "/health":
-            return self._answer(200, {})
+            return self._answer(200, self.health)
         if path == "/v1/models":
             return self._answer(200, {"data": [{"id": name} for name in SERVED.served_names]})
         if path == "/v1/chat/completions":
@@ -294,6 +316,11 @@ class World:
 
     def _answer(self, status: int, body: Any) -> Response:
         return Response(status, json.dumps(body).encode())
+
+
+def _alias(key: str) -> str:
+    """The name a key was made with: sk-made-chat-2 is chat's second one."""
+    return key.removeprefix("sk-made-").removesuffix("-2")
 
 
 def wsl_path(path: str) -> str:
@@ -316,12 +343,11 @@ def no_expert_cache(settings: Settings = SETTINGS) -> Settings:
 
 
 def make(tmp_path: Path, world: World, settings: Settings = SETTINGS) -> Stack:
-    # Never the real backups folder
     stack = Stack(settings, runner=world, http=world, data_dir=tmp_path)
-    stack._backups = tmp_path / "backups"
     stack._sleep = lambda s: None
     ticks = iter(range(0, 10**6, 5))
     stack._clock = lambda: float(next(ticks))
+    stack._free = lambda: 500 * 10**9
     stack._docker = Docker(world, DockerSettings("wsl" if world.wsl else "native", "Ubuntu", None, None),
                            platform="win32" if world.wsl else "linux", spawn=world.spawn)
     stack._secrets.dir.mkdir(parents=True, exist_ok=True)

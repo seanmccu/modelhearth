@@ -1,17 +1,17 @@
-# The models the stack's LiteLLM offers: each one once, with its limits. modelhearth makes LiteLLM's config
-# and OpenCode's entries (modelhearth opencode) from it. A models.toml beside your config.toml replaces this file;
-# apply a change with modelhearth restart litellm, then modelhearth sync-keys.
+# The models the stack's LiteLLM offers: each one once, with its limits. modelhearth makes LiteLLM's config from it.
+# A models.toml beside your config.toml replaces this file; apply a change with modelhearth restart litellm.
 #
 # There can be several local models. The card runs one at a time: the one [model] use names in config.toml, or the
 # first one here. LiteLLM offers that one and the cloud models.
 #
 # Each [[model]] has:
-#   name          <local|cloud>/<model name with version>: what clients ask for, and what litellm.keys.<name>.models name
-#   title         how clients like OpenCode show it
+#   name          <local|cloud>/<model name with version>: what clients ask for, and what keys.<name>.models name
+#   title         its name for people
 #   context, output   its limits in tokens; LiteLLM reports them to the keys that may use it
-#   openrouter    a cloud model's id on OpenRouter (the only cloud provider, README.md "Cloud models"); every
+#   openrouter    a cloud model's id on OpenRouter (the only cloud provider, docs/gateway.md); every
 #                 cloud model gets the privacy and provider filters automatically
-#   open_weights  true for an open-weight cloud model: only hosts running fp8 or better
+#   open_weights  needed for every cloud model: true for an open-weight one, which then runs only on hosts that use fp8
+#                 or better; false for a closed one, like OpenAI's
 #   engine        a local model's: "vllm" or "basalt", the program that runs it, with how it runs it:
 #     repo, revision      the model on Hugging Face and its commit there, all 40 characters (it refuses short ones)
 #     image               the engine's image for this model only, as repo/name@sha256:<digest> (default: the one
@@ -27,7 +27,7 @@
 #     max_batched_tokens  the prefill chunk size (--max-num-batched-tokens; default: vLLM's)
 #     [model.expert_cache]  runs the vllm-expert-cache extension ([vllm.extension] in config.toml) with this tuning, for a
 #                         mixture-of-experts model it supports; leave it out to run without it
-#     and for Basalt only, which runs its own model files (.basalt) of the models on its list (README, "Basalt"):
+#     and for Basalt only, which runs its own model files (.basalt) of the models on its list (docs/models.md, "Engines"):
 #     file, sha256        the model file in the repo, and its sha256 (the file's page on Hugging Face shows it)
 #     kv                  the KV cache's format (--kv; default: fp16). A smaller one leaves more of the card for the model;
 #                         each model's page in Basalt's docs has its own: int8 and nvfp4 for Qwen, fp8 for Gemma 4
@@ -67,40 +67,37 @@ max_running = 4
 # Text only. vision = true reads images too: it takes room on the card only while it reads one.
 vision = false
 
-# The same model on vLLM: modelhearth use local/qwen4-35b-a3b-vllm switches to it. Slower here, but vLLM runs many more
-# models. Tuned for a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+ of RAM, following Nick Pape's
-# onboarding guide for that card ("the guide" below):
+# The same model on vLLM, for trying vLLM or building your own entry: modelhearth model download local/qwen4-35b-a3b-vllm,
+# then modelhearth model use. It is slower than Basalt here (docs/models.md, "Benchmarks"), but vLLM runs many more models.
+# For a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti, where it was tested) with 48 GB+ of RAM, following the vllm-expert-cache
+# guide for that card ("the guide" below):
 # https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md
 # On another card, start from the guide's "How to: change the suggested config".
 [[model]]
 name = "local/qwen4-35b-a3b-vllm"
 title = "Qwen4 35B-A3B (vLLM)"
 engine = "vllm"
-repo = "local-inference-lab/Qwen4-35B-A3B-NVFP4"
-revision = "2dcbb0bfb2aa3144d979d588ed01c97732aa5bee"
-# qwen4-35b-a3b keeps old llama.cpp clients working
-served_names = ["qwen4", "qwen4-35b-a3b"]
-# Context length and the KV pool that backs it (bytes, NVFP4 KV: ~6.8 MiB per 1k tokens + ~0.4 GiB). Raise both
-# together and lower the expert cache's active to pay for it (the guide, "Increase context length"):
-#   64k: 65536 / 920000000      128k: 131072 / 1400000000 (~7 bank slots)
-# The pool is shared by all requests: at 128k one long session can leave little room for a second. Long
-# generations at 128k context on a 16 GB card are why LiteLLM's timeout for it is long.
+repo = "nvidia/Qwen4-35B-A3B-NVFP4"
+revision = "8e5a3e908c39c939720386f56dccabdcc4da79d1"
+# Other publishers use the same repo name: a folder of its own keeps their files
+folder = "nvidia-Qwen4-35B-A3B-NVFP4"
+served_names = ["qwen4"]
+# The context, and the room for conversations behind it in bytes, which all requests share. Raise both together and lower
+# the expert cache's active to pay for it. 65536 tokens need 920000000, 131072 need 1400000000.
 context = 131072
 kv_cache_bytes = 1400000000
 output = 32768
-# Prefill chunk size (the guide, "Addendum: faster prefill", 2026-12-06): 2048 takes long-prompt prefill from
-# ~1.2k to ~3k t/s (his emulation) for ~0.7 GB of GPU memory. 512 is the guide's base config.
+# 2048 reads long prompts faster than the guide's 512, for about 0.7 GB of the card's memory
 max_batched_tokens = 2048
-# Text only, which frees ~850 MiB of vision weights to pay for the 2048-token chunks. For images: vision = true
-# and max_batched_tokens = 1024. Both are estimates until checked on a real 16 GB card: after a few requests the
-# bank must still show active slots (modelhearth logs model --activity warns if it's 0; then lower active by 8).
+# Text only. Images take about 0.85 GB more all the time: with vision = true, set max_batched_tokens = 1024 (not tested)
 vision = false
 args = [
+  # The tokenizer comes as Python files with the model. They were checked before this version was pinned.
   "--trust-remote-code",
   # Qwen4's thinking and tool calls
   "--reasoning-parser", "qwen4", "--enable-auto-tool-choice", "--tool-call-parser", "qwen4",
   "--kv-cache-dtype", "nvfp4", "--gpu-memory-utilization", "0.9",
-  # 20 GB of experts in system RAM, the rest on the card
+  # Up to 20 GB of experts in system RAM, the rest on the card. A 20 GB lookup table stays on the disk.
   "--cpu-offload-gb", "20", "--cpu-offload-params", "experts",
   "--engram-config", '{"disk_offload": true}',
   # One multi-token-prediction draft token per step
@@ -110,12 +107,9 @@ args = [
   "--enable-sleep-mode",
 ]
 [model.expert_cache]
-# Bank slots per layer actually backed (72 is the guide's default; 64 leaves room for a display on the card;
-# 56 pays for 128k context, ~7 slots per the guide)
+# How many of each layer's 256 experts stay on the card. 56 leaves room for this context and a monitor on the card
 active = 56
-# Slots reserved, so the bank can grow live with ec_resize
+# How far active can grow while the model runs
 slots = 96
-# Host pool: system RAM holds only the experts that aren't in the bank. ~4.4 GB less RAM once warm
-# (a few minutes after boot) for ~1.5% speed; the boot peak is unchanged. "auto" = 256 - active + 6 (the minimum
-# the guide allows); 256 = off (all experts in RAM).
+# "auto": RAM holds only the other experts, which saves about 4.4 GB after the first minutes. 256 keeps them all
 host_rows = "auto"

@@ -25,8 +25,7 @@ LOCAL = {"name": "local/m", "engine": "vllm", "revision": "b" * 40}
 
 def _pins(**changes: object) -> dict[str, object]:
     cfg: dict[str, object] = {"vllm.image": f"vllm/vllm-openai@{DIGEST}", "vllm.extension.commit": "c" * 40,
-                              "cosign.checksums_sha256": "d" * 64, "cosign.version": "2.4.1",
-                              "litellm.version": "1.108.15", "openwebui.image_tag": "v0.14.0",
+                              "litellm.version": "1.108.15",
                               "basalt.version": "0.7.3", "basalt.release_sha256": "e" * 64,
                               "basalt.python.version": "3.12.16"}
     cfg.update(changes)
@@ -70,9 +69,18 @@ def test_docs_name_only_paths_that_exist(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "a.py").write_text("", encoding="utf-8")
     assert check.doc_problems(tmp_path, "README.md", "see `src/a.py`\n") == []
-    assert "start at the project's folder" in check.doc_problems(tmp_path, "README.md", "see `stack/src/a.py`\n")[0]
     found = check.doc_problems(tmp_path, "README.md", "see `src/b.py`, or run .\\setup.ps1\n")
     assert len(found) == 2 and any("src/b.py" in p for p in found) and "setup.ps1" in " ".join(found)
+
+
+def test_links_between_the_docs_must_work(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("# A\n## What it's doing\n```sh\n# not a heading\n```\n", encoding="utf-8")
+    good = "[a](docs/a.md), [b](docs/a.md#what-its-doing), [c](#here), [d](https://example.com/#x)\n# Here\n"
+    (tmp_path / "README.md").write_text(good, encoding="utf-8")
+    assert check.link_problems(tmp_path, "README.md", good) == []
+    found = check.link_problems(tmp_path, "README.md", "[a](docs/b.md)\n[b](docs/a.md#not-a-heading)\n")
+    assert len(found) == 2 and "README.md:1: links to docs/b.md" in found[0] and "#not-a-heading" in found[1]
 
 
 def test_the_privacy_filters_must_all_be_there() -> None:
@@ -94,11 +102,11 @@ def test_open_weights_is_for_open_models_only() -> None:
 
 def test_model_names_and_the_keys_models() -> None:
     models = [LOCAL, {"name": "Cloud/X"}]
-    found = check.model_name_problems({"litellm.keys.webui.models": ["local/m", "cloud/missing"]}, models)
+    found = check.model_name_problems({"keys.webui.models": ["local/m", "cloud/missing"]}, models)
     assert any("'Cloud/X' isn't <local|cloud>/<name>" in p for p in found)
     assert any("names 'cloud/missing'" in p for p in found)
     assert len(found) == 2
-    default: dict[str, object] = {"litellm.keys.webui.models": ["local/default", "local/*"]}
+    default: dict[str, object] = {"keys.webui.models": ["local/default", "local/*"]}
     assert check.model_name_problems(default, [LOCAL]) == [] and check.model_name_problems(default, [])
 
 

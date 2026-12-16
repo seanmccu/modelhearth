@@ -20,14 +20,17 @@ from typing import Any
 
 import pytest
 from conftest import MINE
-from stackworld import World, lines, make
+from stackworld import CARD, World, lines, make
 
-from modelhearth import Completed, ModelhearthError, Report, Settings, load_settings
 from modelhearth._basalt import ARCHITECTURES, PACK_VERSION, BasaltEngine, BasaltMilestones, activity
 from modelhearth._basalt_image import image_name
 from modelhearth._engine import Place
 from modelhearth._engines import engine_for
+from modelhearth._errors import ModelhearthError
 from modelhearth._models import BasaltModel, read_models
+from modelhearth._report import Report
+from modelhearth._runner import Completed
+from modelhearth._settings import Settings, load_settings
 
 NAME = "local/basalt"
 SHA = "b" * 64
@@ -71,16 +74,20 @@ class BasaltWorld(World):
         self.written = SHA                 # the .sha256 beside the file; "": no file
         self.image_here = True
         self.buildx = True
-        self.card = "12.0, 610.88"
         self.code = 0                      # the download's exit code
         self.downloads: list[tuple[tuple[str, ...], str]] = []
+        self.hub = [{"type": "file", "path": "X.basalt", "size": 34 * 10**9, "lfs": {"oid": SHA}}]
+        self.checked: list[tuple[str, ...]] = []      # the file's header, read before the questions
+        self.refused = ""                             # what that says against it
         self.boot_log = ["2026-12-15T18:17:17Z [server] planning weight allocation",
                          "2026-12-15T18:17:40Z [server] weights  loaded, ctx=131072 images=off"]
 
-    def _gpu(self, args: tuple[str, ...]) -> Completed:
-        if "compute_cap" in args[1]:
-            return self._done(args, f"{self.card}\n")
-        return super()._gpu(args)
+    def run(self, args: Sequence[str], **more: Any) -> Completed:
+        if args[0] == sys.executable:
+            self.checked.append(tuple(args))
+            assert "def check(" in more["input"]
+            return self._done(tuple(args), f"    {self.refused}\n", 1 if self.refused else 0)
+        return super().run(args, **more)
 
     def _docker(self, d: tuple[str, ...], args: tuple[str, ...]) -> Completed:
         if d[:2] == ("image", "inspect") and d[2].startswith("modelhearth-basalt") and not self.image_here:
@@ -145,7 +152,7 @@ def test_its_service(tmp_path: Path) -> None:
     given = dict(zip(command, command[1:], strict=False))
     assert (given["--port"], given["--max-context"], given["--max-running"]) == ("8000", "131072", "4")
     assert (given["--kv"], given["--vision"], given["--health-loading"]) == ("int8", "dynamic", "503")
-    assert [command[i + 1] for i, a in enumerate(command) if a == "--allowed-host"] == ["model", "vllm"]
+    assert [command[i + 1] for i, a in enumerate(command) if a == "--allowed-host"] == ["model"]
     assert command[-4:] == ["--spec", "8", "--api-key", "secret"]
     plain = engine(settings(tmp_path / "plain", "")).service(None)["command"]
     assert not {"--kv", "--vision", "--api-key"} & set(plain)
@@ -217,7 +224,7 @@ def test_start_status_and_test(tmp_path: Path) -> None:
     world.volumes.add("modelhearth_models")
     s = settings(tmp_path / "mine")
     stack = make(tmp_path / "data", world, s)
-    started = stack.start(skip={"openwebui"})
+    started = stack.start()
     text = "\n".join(lines(started))
     assert started.ok, text
     assert "launched (context 131072, up to 4 requests at once, KV int8, vision on, name: qwen4, api key: off)" in text
@@ -227,6 +234,36 @@ def test_start_status_and_test(tmp_path: Path) -> None:
     assert f"running the pinned image {image_name(s)}" in tested and "Basalt health" in tested
     world.image_tags = ["modelhearth-basalt:older"]
     assert "the running model image doesn't match [basalt] in the defaults" in "\n".join(lines(stack.test()))
+
+
+@pytest.mark.parametrize(("vram", "said"), [
+    ([4500], "other programs use 4500 MiB of the card's memory"),       # they keep it: start with the rest
+    ([15000, 9000, 900], "VRAM in use before start: 900 MiB"),          # the model before this one letting go of it
+    ([15000, 4500, 4490], "other programs use 4500 MiB"),
+])
+def test_start_never_waits_for_other_programs(tmp_path: Path, vram: list[int], said: str) -> None:
+    """Basalt puts what fits on the card and the rest in RAM, so a desktop's browser must not stop it."""
+    world = BasaltWorld()
+    world.vllm_up, world.boot_after, world.vram = False, 2, vram
+    world.volumes.add("modelhearth_models")
+    started = make(tmp_path / "data", world, settings(tmp_path / "mine")).start("model")
+    text = "\n".join(lines(started))
+    assert started.ok and said in text and "waiting for VRAM" not in text, text
+
+
+def test_a_model_that_can_not_load_is_not_ready(tmp_path: Path) -> None:
+    """Without room on the card Basalt says what is missing and stops, after a moment in which its /health is "ok" with
+    nothing loaded. Docker then starts it again and again."""
+    world = BasaltWorld()
+    world.vllm_up, world.boot_after = False, 1
+    world.health, world.restarts = {"status": "ok", "loaded": False}, [0, 0, 0, 0, 1]
+    world.boot_log.append("2026-12-15T18:17:41Z [server] error: no VRAM is left for the expert cache")
+    world.volumes.add("modelhearth_models")
+    started = make(tmp_path / "data", world, settings(tmp_path / "mine")).start("model")
+    text = "\n".join(lines(started))
+    assert not started.ok and "error: no VRAM is left" in text and "the container stopped" in text, text
+    assert "ready on http://localhost:8000" not in text
+    assert any("stop" in call and "model" in call for call in world.calls)
 
 
 def test_a_name_moved_to_another_engine_is_noticed(tmp_path: Path) -> None:
@@ -251,10 +288,10 @@ def test_start_says_what_setup_has_to_fetch(tmp_path: Path) -> None:
     world.volumes.add("modelhearth_models")
     engine(s).check_files(docker)
     world.written = "c" * 64          # another file's
-    with pytest.raises(ModelhearthError, match="modelhearth setup downloads it"):
+    with pytest.raises(ModelhearthError, match="modelhearth model download local/basalt"):
         engine(s).check_files(docker)
     world.image_here = False
-    with pytest.raises(ModelhearthError, match="no image modelhearth-basalt:.* modelhearth setup makes it"):
+    with pytest.raises(ModelhearthError, match="no image modelhearth-basalt:.* model download local/basalt makes it"):
         engine(s).check_files(docker)
 
 
@@ -262,7 +299,7 @@ def test_start_says_what_setup_has_to_fetch(tmp_path: Path) -> None:
 
 
 def place(tmp_path: Path, world: BasaltWorld, s: Settings) -> Place:
-    return Place(make(tmp_path / "data", world, s)._docker, world, tmp_path, False)
+    return Place(make(tmp_path / "data", world, s)._docker, world, world, tmp_path, False)
 
 
 def test_setup_builds_the_image_and_downloads_the_model_once(tmp_path: Path) -> None:
@@ -272,12 +309,12 @@ def test_setup_builds_the_image_and_downloads_the_model_once(tmp_path: Path) -> 
     r, where = Report(), place(tmp_path, world, s)
     assert engine(s).setup_image(where, r), lines(r)
     assert any("build" in c and image_name(s) in c for c in world.calls)
-    engine(s).setup_files(where, r, skip_model=False)
+    engine(s).setup_files(where, r)
     (command, script), = world.downloads
     assert command[-6:] == ("-", f"https://huggingface.co/org/X-Basalt/resolve/{'0' * 40}/X.basalt",
                             f"/models/basalt/{SHA[:12]}/X.basalt", SHA, str(PACK_VERSION), ",".join(ARCHITECTURES))
     assert script == files("modelhearth").joinpath("payload/basalt_pack.py").read_text(encoding="utf-8")
-    engine(s).setup_files(where, r, skip_model=False)
+    engine(s).setup_files(where, r)
     assert r.ok and len(world.downloads) == 1
 
 
@@ -286,23 +323,30 @@ def test_setup_says_when_the_download_fails(tmp_path: Path) -> None:
     world = BasaltWorld()
     world.written, world.code = "", 1
     r, where = Report(), place(tmp_path, world, s)
-    engine(s).setup_files(where, r, skip_model=True)
-    assert r.ok and not world.downloads
-    engine(s).setup_files(where, r, skip_model=False)
+    engine(s).setup_files(where, r)
     assert not r.ok and "Run the command again to go on where it stopped" in "\n".join(lines(r))
 
 
 @pytest.mark.parametrize(("card", "said"), [
-    ("8.9, 610.88", "this card's compute capability is 8.9: Basalt needs a Blackwell card"),
-    ("12.0, 572.16", "the NVIDIA driver is 572.16: Basalt needs 580 or newer"),
+    ({**CARD, "name": "RTX 4090", "compute_cap": "8.9"}, "RTX 4090: Basalt, which runs local/basalt, needs a"),
+    ({**CARD, "driver_version": "572.16"}, "driver is 572.16, and Basalt needs 580 or newer"),
+    # A driver too old to know compute_cap
+    ({k: v for k, v in CARD.items() if k != "compute_cap"} | {"driver_version": "470.1"}, "driver is 470.1"),
+    (None, "no NVIDIA card found"),
 ])
-def test_setup_stops_on_a_card_basalt_can_not_use(tmp_path: Path, card: str, said: str) -> None:
+def test_a_card_basalt_can_not_use(tmp_path: Path, card: dict[str, str] | None, said: str) -> None:
     s = settings(tmp_path / "mine")
     world = BasaltWorld()
-    world.card, world.image_here = card, False
+    world.card = card
     r = Report()
-    assert not engine(s).setup_image(place(tmp_path, world, s), r)
-    assert said in "\n".join(lines(r)) and not any("build" in c for c in world.calls)
+    assert not engine(s).check_card(place(tmp_path, world, s).card(), r)
+    assert said in "\n".join(lines(r))
+
+
+def test_a_card_basalt_can_use(tmp_path: Path) -> None:
+    s, r = settings(tmp_path / "mine"), Report()
+    assert engine(s).check_card(place(tmp_path, BasaltWorld(), s).card(), r)
+    assert lines(r) == ["    ok NVIDIA GeForce RTX 5070 Ti, 16 GB, driver 590.1"]
 
 
 # The download (payload/basalt_pack.py), against a web server of its own
@@ -436,24 +480,6 @@ def test_setup_says_when_docker_can_not_build(tmp_path: Path) -> None:
     r = Report()
     assert not engine(s).setup_image(place(tmp_path, world, s), r)
     assert "Docker has no buildx here" in "\n".join(lines(r)) and not any("build" in c for c in world.calls)
-
-
-def test_an_upgrade_without_setup_leaves_the_running_model(tmp_path: Path) -> None:
-    """An earlier modelhearth's container, of the service's old name, runs vLLM; the new default isn't here yet."""
-    world = BasaltWorld()
-    world.volumes.add("modelhearth_models")
-    world.image_here = False
-    stack = make(tmp_path / "data", world, settings(tmp_path / "mine"))
-    world.running.add("vllm")
-    world.created.add("vllm")
-    with pytest.raises(ModelhearthError, match="modelhearth setup makes it"):
-        stack.start()
-    assert "vllm" in world.running and "litellm" not in world.running
-    report = stack.start(skip={"model", "openwebui"})
-    assert "still runs in the container of its old name, vllm" in "\n".join(lines(report))
-    world.image_here, world.boot_after = True, 0
-    stack.start(skip={"openwebui"})
-    assert "vllm" not in world.running and "model" in world.running
 
 
 @pytest.mark.parametrize(("data", "said"), [

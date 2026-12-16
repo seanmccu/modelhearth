@@ -1,5 +1,5 @@
-"""LiteLLM's /v1 and Open WebUI on the tailnet (tailscale serve; it replaced tailscale.ps1). Tailscale keeps
-shares across reboots. Shares other projects made on this computer are listed and left alone."""
+"""LiteLLM's /v1 on the tailnet (tailscale serve). Tailscale keeps shares across
+reboots. Shares other projects made on this computer are listed and left alone."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from ._errors import ModelhearthError, NotRunning
+from ._errors import ModelhearthError, NoTailscale
+from ._report import Report
 from ._runner import Runner
 from ._settings import Settings
 from ._types import Share
@@ -16,21 +17,33 @@ from ._types import Share
 _WINDOWS = Path(r"C:\Program Files\Tailscale\tailscale.exe")
 
 
-def tailscale_exe() -> str:
+def _ready(runner: Runner, settings: Settings) -> str:
+    """The Tailscale program, when Tailscale is on. NoTailscale says what is missing and what to do."""
     found = shutil.which("tailscale")
-    if found:
-        return found
-    if sys.platform == "win32" and _WINDOWS.exists():
-        return str(_WINDOWS)
-    raise NotRunning("Tailscale CLI not found. Install Tailscale first.")
+    if not found and sys.platform == "win32" and _WINDOWS.exists():
+        found = str(_WINDOWS)
+    if not found:
+        raise NoTailscale("Tailscale isn't installed", "It is optional: it lets your other devices reach the models. "
+                          f"Apps on this computer don't need it, they use http://localhost:{settings.litellm.port}/v1. "
+                          "To share, install it from https://tailscale.com/download, sign in, and run "
+                          "modelhearth share start")
+    done = runner.run([found, "status", "--json"], check=False, timeout=60)
+    try:
+        state = json.loads(done.stdout).get("BackendState", "")
+    except (ValueError, AttributeError):
+        state = ""
+    if state in ("NeedsLogin", "NeedsMachineAuth"):
+        raise NoTailscale("Tailscale isn't signed in", "Open Tailscale and sign in (or run: tailscale up), then try "
+                          "again")
+    if not done.ok or state not in ("", "Running"):
+        said = done.stderr.strip()[:200]
+        raise NoTailscale("Tailscale isn't running", "Start Tailscale and connect (or run: tailscale up), then try "
+                          "again" + (f" (it said: {said})" if said else ""))
+    return found
 
 
 def _litellm_target(settings: Settings) -> str:
     return f"http://127.0.0.1:{settings.litellm.port}/v1/"
-
-
-def _openwebui_target(settings: Settings) -> str:
-    return f"http://127.0.0.1:{settings.openwebui.port}"
 
 
 def parse_shares(serve_status_json: str, settings: Settings) -> list[Share]:
@@ -42,8 +55,7 @@ def parse_shares(serve_status_json: str, settings: Settings) -> list[Share]:
     if not isinstance(data, dict):
         return []
     tcp = data.get("TCP") or {}
-    ours = {(settings.tailnet.litellm_port, _litellm_target(settings).rstrip("/")),
-            (settings.tailnet.openwebui_https_port, _openwebui_target(settings).rstrip("/"))}
+    ours = (settings.tailnet.litellm_port, _litellm_target(settings).rstrip("/"))
     shares = []
     for site, value in (data.get("Web") or {}).items():
         host, _, port_text = str(site).rpartition(":")
@@ -55,45 +67,50 @@ def parse_shares(serve_status_json: str, settings: Settings) -> list[Share]:
             target = str((handler or {}).get("Proxy", "")) if isinstance(handler, dict) else ""
             if target:
                 shares.append(Share(f"{scheme}://{host}:{port}{path}", target,
-                                    (port, target.rstrip("/").replace("localhost", "127.0.0.1")) in ours))
+                                    (port, target.rstrip("/").replace("localhost", "127.0.0.1")) == ours))
     return shares
 
 
 def shares(runner: Runner, settings: Settings) -> list[Share]:
-    exe = tailscale_exe()
+    """Every share on this computer. NoTailscale when Tailscale can't say."""
+    exe = _ready(runner, settings)
     done = runner.run([exe, "serve", "status", "--json"], check=False, timeout=60)
     if not done.ok:
-        raise NotRunning(f"tailscale serve status failed: is Tailscale running? {done.stderr.strip()[:200]}")
+        raise ModelhearthError(f"tailscale serve status failed: {done.stderr.strip()[:200]}")
     return parse_shares(done.stdout, settings)
 
 
-def share(runner: Runner, settings: Settings, *, openwebui: bool = True) -> list[Share]:
-    """Publishes LiteLLM's /v1 over HTTP (clients bring their own key) and Open WebUI over HTTPS, unless
-    it is off."""
-    exe = tailscale_exe()
-    t = settings.tailnet
-    commands = []
-    if t.litellm_port:
-        commands.append([exe, "serve", "--bg", f"--http={t.litellm_port}", "--set-path=/v1/",
-                         _litellm_target(settings)])
-    if openwebui and settings.openwebui.enabled and t.openwebui_https_port:
-        commands.append([exe, "serve", "--bg", f"--https={t.openwebui_https_port}", _openwebui_target(settings)])
-    if not commands:
-        if t.openwebui_https_port:
-            raise ModelhearthError("nothing to share: tailnet.litellm_http_port is empty and Open WebUI is "
-                                   + ("left out" if settings.openwebui.enabled else "off (openwebui.enabled)"))
-        raise ModelhearthError("nothing to share: tailnet.litellm_http_port and tailnet.openwebui_https_port are empty")
-    for command in commands:
-        done = runner.run(command, check=False, timeout=60)
-        if not done.ok:
-            raise ModelhearthError(f"tailscale serve failed (is Tailscale signed in?): {done.stderr.strip()[:300]}")
-    return [s for s in shares(runner, settings) if s.ours]
+def share(runner: Runner, settings: Settings, r: Report) -> None:
+    """Publishes LiteLLM's /v1 over HTTP (clients bring their own key)."""
+    port = settings.tailnet.litellm_port
+    if not port:
+        raise ModelhearthError("nothing to share: tailnet.litellm_http_port is empty in your config.toml")
+    exe = _ready(runner, settings)
+    done = runner.run([exe, "serve", "--bg", f"--http={port}", "--set-path=/v1/", _litellm_target(settings)],
+                      check=False, timeout=60)
+    if not done.ok:
+        raise ModelhearthError(f"tailscale serve failed: {(done.stderr.strip() or done.stdout.strip())[:300]}")
+    ours = [s for s in shares(runner, settings) if s.ours]
+    if not ours:
+        r.bad("Tailscale took the share, but doesn't list it (tailscale serve status)")
+    for s in ours:
+        r.good(f"shared on your tailnet: {s.url.rstrip('/')}")
+    if ours:
+        r.say("Your other devices use this address, each with a key of its own. The share stays until "
+              "modelhearth share stop, also after a reboot")
 
 
-def unshare(runner: Runner, settings: Settings, *, openwebui: bool = True) -> None:
-    exe = tailscale_exe()
-    t = settings.tailnet
-    if t.litellm_port:
-        runner.run([exe, "serve", f"--http={t.litellm_port}", "off"], check=False, timeout=60)
-    if openwebui and t.openwebui_https_port:
-        runner.run([exe, "serve", f"--https={t.openwebui_https_port}", "off"], check=False, timeout=60)
+def unshare(runner: Runner, settings: Settings, r: Report) -> None:
+    """Turns this stack's share off, and checks that it is gone."""
+    before = [s for s in shares(runner, settings) if s.ours]
+    if not before:
+        r.good("LiteLLM isn't shared")
+        return
+    done = runner.run([_ready(runner, settings), "serve", f"--http={settings.tailnet.litellm_port}", "off"],
+                      check=False, timeout=60)
+    left = [s for s in shares(runner, settings) if s.ours]
+    for s in left:
+        r.bad(f"still shared: {s.url.rstrip('/')}" + (f" (Tailscale said: {said})"
+                                                     if (said := done.stderr.strip()[:300]) else ""))
+    if not left:
+        r.good(f"stopped sharing {before[0].url.rstrip('/')}")

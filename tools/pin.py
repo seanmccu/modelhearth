@@ -1,6 +1,8 @@
-"""Pins the stack's images (vLLM, LiteLLM, Postgres, Open WebUI) by digest in the package's defaults/config.toml, and
-checks LiteLLM's cosign signature, the only one of them that is signed (it replaced pin-litellm.sh and
-install-cosign.sh). Digests come from the registry's API, so no Docker is needed.
+"""For maintainers: pins the stack's images (vLLM, LiteLLM, Postgres) by digest in the package's defaults/config.toml,
+and checks LiteLLM's cosign signature, the only one of them that is signed. Digests come from the registry's API, so no
+Docker is needed. It isn't part of the package.
+
+    uv run python tools/pin.py [--dry-run] [vllm] [litellm] [postgres]       (in the project's folder; default: all)
 
 A valid signature proves the image came from LiteLLM's release pipeline. It does NOT prove the image is clean: in
 October 2026 that pipeline itself signed the malicious 1.107.0. The real defenses are the 14-day soak before
@@ -9,20 +11,31 @@ choosing a version and the digest pin that stops a moved tag from reaching you.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import json
 import platform as platform_mod
 import re
 import sys
 import urllib.parse
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import _config
-from ._errors import ModelhearthError, SettingsError
-from ._http import Http, Response
-from ._runner import Runner
-from ._types import PinResult
+from modelhearth._config import Key, key_of, read
+from modelhearth._errors import ModelhearthError, SettingsError
+from modelhearth._http import Http, Response, UrllibHttp
+from modelhearth._runner import Runner, SubprocessRunner
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULTS = ROOT / "src" / "modelhearth" / "defaults" / "config.toml"
+WORK = ROOT / ".build" / "pin"      # cosign and its log (git-ignored)
+
+# cosign, which checks LiteLLM's signature. The sha256 is of the release's cosign_checksums.txt, which lists every
+# system's binary; each download must match it. Change both together.
+COSIGN_VERSION = "3.1.4"
+COSIGN_CHECKSUMS_SHA256 = "e70e59b328d52949b3a9ae3e0d04721ea8f380c4e91c28197aa91df02afbf4c0"
 
 # A multi-platform index first: its digest is what `docker buildx imagetools inspect` shows and what Docker pulls
 ACCEPT = ", ".join([
@@ -31,12 +44,9 @@ ACCEPT = ", ".join([
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
 ])
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 POSTGRES_REPO = "docker.io/library/postgres"
-# The images `pin` covers
-IMAGES = ("vllm", "litellm", "postgres", "openwebui")
+IMAGES = ("vllm", "litellm", "postgres")
 VLLM_REPO = "vllm/vllm-openai"
-OWUI_REPO = "ghcr.io/open-webui/open-webui"
 
 # Known-malicious releases, and the image index digest LiteLLM published for the 1.107.0 incident
 BAD_VERSIONS = ("1.82.7", "1.82.8", "1.107.0")
@@ -110,18 +120,38 @@ def resolve_digest(http: Http, repo: str, tag: str) -> str | None:
     return digest
 
 
-Values = dict[_config.Key, Any]
+Values = dict[Key, Any]
 
 
-def set_value(defaults: Path, name: str, value: str) -> None:
-    """Changes one string setting (a dotted name, like litellm.image) in the defaults file, keeping everything else
-    byte for byte, its comments included."""
-    text = defaults.read_bytes().decode("utf-8")
-    defaults.write_bytes(_config.set_value(text, _config.key_of(name), value).encode("utf-8"))
+@dataclass(frozen=True)
+class PinResult:
+    image: str
+    tag: str
+    digest: str
+    verified: bool           # the cosign signature was checked
+    changed: bool            # the defaults had a different digest
+
+
+def changed_text(text: str, setting: str, value: str) -> str:
+    """The defaults file's text with one string setting (a dotted name, like litellm.image) changed in place, keeping
+    the rest, its comments included. The setting must be there, as key = "value" in its table."""
+    *tables, name = key_of(setting)
+    lines = text.split("\n")
+    table: tuple[str, ...] = ()
+    for i, line in enumerate(lines):
+        header = re.fullmatch(r"\s*\[([^\[\]]+)\]\s*(#.*)?", line)
+        if header:
+            table = key_of(header.group(1).strip().replace('"', ""))
+            continue
+        match = re.fullmatch(r'(\s*' + re.escape(name) + r'\s*=\s*)"[^"]*"(.*)', line)
+        if match and table == tuple(tables):
+            lines[i] = f'{match.group(1)}{json.dumps(value)}{match.group(2)}'
+            return "\n".join(lines)
+    raise SettingsError([f"the defaults have no {setting} to change"])
 
 
 def _text(values: Values, name: str) -> str:
-    value = values.get(_config.key_of(name), "")
+    value = values.get(key_of(name), "")
     return str(value).strip() if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
 
 
@@ -140,32 +170,30 @@ def _download(http: Http, url: str) -> bytes:
     return answer.body
 
 
-def ensure_cosign(http: Http, data_dir: Path, version: str, checksums_sha256: str, *,
-                  asset: str | None = None) -> tuple[Path, str]:
-    """cosign VERSION for this computer in <data>/bin, checked against the release's checksums file, whose sha256
-    the defaults pin (cosign.checksums_sha256: one value covers every system's binary). Returns its path and the
-    checksums file's sha256 (to record it when the defaults have none yet: trust on first use)."""
+def ensure_cosign(http: Http, work: Path, version: str, checksums_sha256: str, *, asset: str | None = None) -> Path:
+    """cosign VERSION for this computer in the work folder, checked against the release's checksums file, which must
+    have this sha256."""
     asset = asset or cosign_asset()
     base = f"{COSIGN_RELEASES}/v{version}"
     checksums = _download(http, f"{base}/cosign_checksums.txt")
     got = hashlib.sha256(checksums).hexdigest()
-    if checksums_sha256 and got != checksums_sha256:
-        raise ModelhearthError(f"cosign {version}'s checksums file doesn't match cosign.checksums_sha256 in the "
-                               "defaults. If you changed cosign.version, empty cosign.checksums_sha256 first.")
+    if got != checksums_sha256:
+        raise ModelhearthError(f"cosign {version}'s checksums file has sha256 {got}, not COSIGN_CHECKSUMS_SHA256. If "
+                               "you changed COSIGN_VERSION, check that value against the release and set it too.")
     want = next((line.split()[0] for line in checksums.decode("utf-8", "replace").splitlines()
                  if len(line.split()) == 2 and line.split()[1].lstrip("*") == asset), "")
     if not want:
         raise ModelhearthError(f"{asset} is not in cosign {version}'s checksums file")
-    path = data_dir / "bin" / f"cosign-{version}" / asset
+    path = work / f"cosign-{version}" / asset
     if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == want:
-        return path, got
+        return path
     binary = _download(http, f"{base}/{asset}")
     if hashlib.sha256(binary).hexdigest() != want:
         raise ModelhearthError(f"the {asset} download doesn't match cosign {version}'s checksums file")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(binary)
     path.chmod(0o755)
-    return path, got
+    return path
 
 
 def verify(runner: Runner, cosign: Path, image: str, log: Path) -> str | None:
@@ -183,7 +211,7 @@ def verify(runner: Runner, cosign: Path, image: str, log: Path) -> str | None:
         log.write_text("".join(lines), encoding="utf-8")
 
 
-def pin(http: Http, runner: Runner, defaults: Path, data_dir: Path, images: Sequence[str] = (), *,
+def pin(http: Http, runner: Runner, defaults: Path, work: Path, images: Sequence[str] = (), *,
         write: bool = True) -> list[PinResult]:
     """Resolves the images' tags to digests (all of them when none is named), checks LiteLLM's signature,
     and with write puts them in the defaults file. Reads the file itself, so it works before the images are pinned,
@@ -192,25 +220,23 @@ def pin(http: Http, runner: Runner, defaults: Path, data_dir: Path, images: Sequ
     for name in wanted:
         if name not in IMAGES:
             raise SettingsError([f"'{name}' is not an image: use {', '.join(IMAGES)}"])
-    values = _config.read(defaults)
+    values = read(defaults)
     results: list[PinResult] = []
     for name in IMAGES:
         if name not in wanted:
             continue
         if name == "litellm":
-            results.append(_pin_litellm(http, runner, defaults, data_dir, values, write))
-        elif name in ("vllm", "openwebui"):
-            # Neither publishes signatures. vLLM's tag is one its project names for a model (qwen4), Open WebUI's a
-            # release (v0.14.0)
-            default = VLLM_REPO if name == "vllm" else OWUI_REPO
-            tag = _text(values, f"{name}.image_tag")
-            repo = _text(values, f"{name}.image").split("@")[0].strip() or default
+            results.append(_pin_litellm(http, runner, defaults, work, values, write))
+        elif name == "vllm":
+            # It publishes no signatures. Its tag is one its project names for a model (qwen4)
+            tag = _text(values, "vllm.image_tag")
+            repo = _text(values, "vllm.image").split("@")[0].strip() or VLLM_REPO
             if not tag:
-                raise SettingsError([f"{defaults} needs {name}.image_tag"])
+                raise SettingsError([f"{defaults} needs vllm.image_tag"])
             digest = resolve_digest(http, repo, tag)
             if digest is None:
                 raise ModelhearthError(f"{repo}:{tag} doesn't exist")
-            results.append(_result(defaults, values, f"{name}.image", repo, tag, digest, False, write))
+            results.append(_result(defaults, values, "vllm.image", repo, tag, digest, False, write))
         else:
             tag = _text(values, "postgres.version")
             if not tag:
@@ -226,12 +252,12 @@ def _result(defaults: Path, values: Values, setting: str, repo: str, tag: str, d
             write: bool) -> PinResult:
     changed = _text(values, setting) != f"{repo}@{digest}"
     if write and changed:
-        set_value(defaults, setting, f"{repo}@{digest}")
+        text = defaults.read_bytes().decode("utf-8")
+        defaults.write_bytes(changed_text(text, setting, f"{repo}@{digest}").encode("utf-8"))
     return PinResult(repo, tag, digest, verified, changed)
 
 
-def _pin_litellm(http: Http, runner: Runner, defaults: Path, data_dir: Path, values: Values,
-                 write: bool) -> PinResult:
+def _pin_litellm(http: Http, runner: Runner, defaults: Path, work: Path, values: Values, write: bool) -> PinResult:
     version = _text(values, "litellm.version")
     repo = _text(values, "litellm.image_repo")
     if not version or not repo:
@@ -244,13 +270,36 @@ def _pin_litellm(http: Http, runner: Runner, defaults: Path, data_dir: Path, val
     tag, digest = found
     if digest in BAD_DIGESTS:
         raise ModelhearthError(f"{repo}@{digest} is the known-malicious 1.107.0 image")
-    cosign_version = _text(values, "cosign.version")
-    pinned_sums = _text(values, "cosign.checksums_sha256")
-    cosign, sums = ensure_cosign(http, data_dir, cosign_version, pinned_sums)
-    if not pinned_sums and write:
-        set_value(defaults, "cosign.checksums_sha256", sums)
-    log = data_dir / "cosign-verify.log"
+    cosign = ensure_cosign(http, work, COSIGN_VERSION, COSIGN_CHECKSUMS_SHA256)
+    log = work / "cosign-verify.log"
     if verify(runner, cosign, f"{repo}@{digest}", log) is None:
         raise ModelhearthError(f"no LiteLLM signature verified for {repo}@{digest} (all three methods; details: "
                                f"{log}). Do not use this image.")
     return _result(defaults, values, "litellm.image", repo, tag, digest, True, write)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="tools/pin.py", description="Resolve the stack's image tags to digests, check "
+                                "LiteLLM's signature, and write them to the package's defaults/config.toml.")
+    p.add_argument("images", nargs="*", metavar="IMAGE", help=f"{', '.join(IMAGES)} (default: all)")
+    p.add_argument("--dry-run", action="store_true", help="print the digests, don't write them")
+    args = p.parse_args(argv)
+    write = not args.dry_run
+    try:
+        results = pin(UrllibHttp(), SubprocessRunner(), DEFAULTS, WORK, args.images, write=write)
+    except ModelhearthError as e:
+        print(f"FAIL {e}", file=sys.stderr)
+        return 1
+    for r in results:
+        print(f"{r.image}:{r.tag} is {r.digest}" + (" (signature verified)" if r.verified else ""))
+        if not r.changed:
+            print("    ok the defaults already pin it")
+        elif write:
+            print("    ok written to the defaults: commit it")
+        else:
+            print("    !! the defaults pin another digest; run without --dry-run to write this one")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

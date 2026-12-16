@@ -6,11 +6,13 @@ Its image is built by _basalt_image.py; payload/basalt_pack.py downloads a pack 
 from __future__ import annotations
 
 import re
+import sys
 from typing import Any
 
-from . import _basalt_image, _project
+from . import _basalt_image, _hub, _project
+from ._card import Card
 from ._docker import Docker
-from ._engine import Client, Engine, Milestones, Place, Watch, gpu_in_container
+from ._engine import Client, Engine, Milestones, Place, Watch, gpu_in_container, no_card
 from ._errors import ModelhearthError, NotRunning, SettingsError
 from ._http import Http
 from ._models import BasaltModel, GatewayModel
@@ -24,7 +26,8 @@ ARCHITECTURES = ("qwen4exp", "deepseek41", "qwen35", "qwen35moe", "hy4flash", "i
 PACK_VERSION = 2
 # What its release needs: a Blackwell card (compute capability 12) and a driver with CUDA 13
 COMPUTE_CAPABILITY, DRIVER = 12.0, 580
-PACKS = "/models/basalt"                             # in the models volume
+MOUNT = "/models"                                    # where its container has the models volume
+PACKS = "basalt"                                     # the model files' folder in it
 PYTHON = "/opt/basalt/.venv/bin/python"              # in its image
 
 _SERVER = re.compile(r"^\[server\] ")
@@ -43,18 +46,23 @@ _SETTLED = ("no api key", "AVX-512", "rotational disk", "max tokens reached whil
 
 
 def pack_path(pack: BasaltModel) -> str:
-    """A model file's place in the volume. Its folder is named by its sha256, so a newer version, or another repo's file
-    of the same name, never takes the place of one that's in use."""
-    return f"{PACKS}/{pack.sha256[:12]}/{pack.file}"
+    """A model file's place in its container."""
+    return f"{MOUNT}/{pack_folder(pack)}/{pack.file}"
+
+
+def pack_folder(pack: BasaltModel) -> str:
+    """Its folder in the models volume, named by its sha256, so a newer version, or another repo's file of the same
+    name, never takes the place of one that's in use."""
+    return f"{PACKS}/{pack.sha256[:12]}"
 
 
 def args(settings: Settings, model: GatewayModel, pack: BasaltModel, api_key: str | None) -> list[str]:
     """Its command in the container: `basalt serve` with the flags the model's entry gives, then the entry's own."""
     words = ["serve", pack_path(pack), "--alias", pack.served_name, "--host", "0.0.0.0",
              "--port", str(_project.MODEL_PORT),
-             # The names other containers reach it by: it refuses requests for any other name but localhost, so a web
+             # The name other containers reach it by: it refuses requests for any other name but localhost, so a web
              # page can't reach it by pointing a name of its own here
-             "--allowed-host", _project.MODEL_SERVICE, "--allowed-host", _project.OLD_MODEL_SERVICE,
+             "--allowed-host", _project.MODEL_SERVICE,
              # /health says 503 until the model is loaded, and each request gets a line in the log (the activity view)
              "--health-loading", "503", "--request-lines",
              # A request can't name a file or an address for it to read an image from
@@ -138,6 +146,9 @@ class BasaltEngine(Engine):
     title = "Basalt"
     start_time = "~1 min"
     pin = "[basalt]"
+    download_gb = 2
+    disk_gb = 6
+    fits_itself = True
 
     def __init__(self, settings: Settings, model: GatewayModel) -> None:
         super().__init__(settings, model)
@@ -171,37 +182,70 @@ class BasaltEngine(Engine):
 
     # Setup
 
-    def _in_volume(self, docker: Docker) -> bool:
+    @property
+    def folder(self) -> str:
+        return pack_folder(self._pack)
+
+    @property
+    def _url(self) -> str:
+        return f"{_hub.URL}/{self._pack.repo}/resolve/{self._pack.revision}/{self._pack.file}"
+
+    def downloaded(self, place: Place, viewer: str) -> bool:
+        return self._in_volume(place.docker, viewer)
+
+    def model_size(self, place: Place) -> int:
+        """Also reads the start of the file, a few MB, to see whether this Basalt can run it."""
+        p = self._pack
+        found = _hub.files(place.http, p.repo, p.revision).get(p.file)
+        if found is None:
+            raise ModelhearthError(f"{p.repo} has no {p.file} at {p.revision[:12]}: check file and revision in the "
+                                   "model list")
+        if found.sha256 and found.sha256 != p.sha256:
+            raise ModelhearthError(f"{p.file}'s sha256 is {found.sha256} at {p.revision[:12]}, and the model list says "
+                                   f"{p.sha256}")
+        done = place.runner.run([sys.executable, "-I", "-", "--check", self._url, str(PACK_VERSION),
+                                 ",".join(ARCHITECTURES)], input=_project.payload("basalt_pack.py"), check=False,
+                                timeout=600)
+        if not done.ok:
+            raise ModelhearthError(f"{p.file}: {(done.stdout or done.stderr).strip()[-300:]}")
+        return found.size
+
+    def _in_volume(self, docker: Docker, viewer: str = "") -> bool:
         """Whether the pack is in the volume, whole: the sha256 that its download checked is written beside it."""
         volume = _project.volume(_project.MODEL_VOLUME)
         if docker.inspect("volume", volume) is None:
             return False
         path = pack_path(self._pack)
-        done = docker.run(["run", "--rm", "-v", f"{volume}:/models:ro", "--entrypoint", "sh", self.image, "-c",
-                           f"test -s '{path}' && cat '{path}.sha256'"], check=False, timeout=600)
+        done = docker.run(["run", "--rm", "-v", f"{volume}:/models:ro", "--entrypoint", "sh", viewer or self.image,
+                           "-c", f"test -s '{path}' && cat '{path}.sha256'"], check=False, timeout=600)
         return done.ok and done.stdout.strip() == self._pack.sha256
 
     def check_files(self, docker: Docker) -> None:
         if docker.inspect("image", self.image) is None:
-            raise ModelhearthError(f"no image {self.image} yet: modelhearth setup makes it")
+            raise ModelhearthError(f"no image {self.image} yet: modelhearth model download {self.model.name} "
+                                   "makes it")
         if not self._in_volume(docker):
             raise ModelhearthError(f"the model {self._pack.file} isn't in the volume "
-                                   f"{_project.volume(_project.MODEL_VOLUME)}: modelhearth setup downloads it")
+                                   f"{_project.volume(_project.MODEL_VOLUME)}: modelhearth model download "
+                                   f"{self.model.name}")
+
+    def check_card(self, card: Card | None, r: Report) -> bool:
+        if card is None:
+            no_card("Basalt needs a Blackwell one, like an RTX 50 series card", r)
+            return False
+        if card.compute is not None and card.compute < COMPUTE_CAPABILITY:
+            r.bad(f"{card.name}: Basalt, which runs {self.model.name}, needs a Blackwell card, like an RTX 50 series "
+                  "one. An older card needs a model list entry of its own, on vLLM")
+            return False
+        if card.driver_major < DRIVER:
+            r.bad(f"{card.name}'s driver is {card.driver}, and Basalt needs {DRIVER} or newer: update "
+                  "the NVIDIA driver")
+            return False
+        r.good(str(card))
+        return True
 
     def setup_image(self, place: Place, r: Report) -> bool:
         docker = place.docker
-        r.section("The GPU (Basalt needs an NVIDIA Blackwell card)")
-        found = docker.gpu_query("compute_cap,driver_version")
-        if found and len(found) > 1:
-            if _float(found[0]) < COMPUTE_CAPABILITY:
-                r.bad(f"this card's compute capability is {found[0]}: Basalt needs a Blackwell card "
-                      f"({COMPUTE_CAPABILITY}), like an RTX 50 series one. Use a model on vLLM instead "
-                      "(modelhearth use)")
-                return False
-            if _float(found[1].partition(".")[0]) < DRIVER:
-                r.bad(f"the NVIDIA driver is {found[1]}: Basalt needs {DRIVER} or newer")
-                return False
-            r.good(f"compute capability {found[0]}, driver {found[1]}")
         if self.model.image:
             if docker.inspect("image", self.image) is None and docker.interactive(["pull", self.image]) != 0:
                 r.bad(f"couldn't pull {self.image}")
@@ -210,19 +254,15 @@ class BasaltEngine(Engine):
             return False
         return gpu_in_container(docker, self.image, r)
 
-    def setup_files(self, place: Place, r: Report, *, skip_model: bool) -> None:
+    def setup_files(self, place: Place, r: Report) -> None:
         p, docker = self._pack, place.docker
         r.section(f"Model {p.repo} @ {p.revision[:12]}, {p.file} (downloads it the first time)")
-        if skip_model:
-            r.good("skipped (--skip-model)")
-            return
         if self._in_volume(docker):
             r.good(f"in the volume {_project.volume(_project.MODEL_VOLUME)}")
             return
         volume = docker.create_volume(_project.PROJECT, _project.MODEL_VOLUME)
-        url = f"https://huggingface.co/{p.repo}/resolve/{p.revision}/{p.file}"
         code = docker.interactive(["run", "--rm", "-i", "-v", f"{volume}:/models", "--entrypoint", PYTHON, self.image,
-                                   "-", url, pack_path(p), p.sha256, str(PACK_VERSION),
+                                   "-", self._url, pack_path(p), p.sha256, str(PACK_VERSION),
                                    ",".join(ARCHITECTURES)], input=_project.payload("basalt_pack.py"))
         if code != 0:
             r.bad(f"{p.file} isn't in the volume (what stopped it is above). Run the command again to go on where "
@@ -244,11 +284,4 @@ class BasaltEngine(Engine):
         except (NotRunning, ValueError):
             data = {}
         return (data, []) if isinstance(data, dict) else ({}, [])
-
-
-def _float(text: str) -> float:
-    try:
-        return float(text)
-    except ValueError:
-        return 0.0
 

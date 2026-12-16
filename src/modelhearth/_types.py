@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from ._settings import Part
 
-# off: not used (a cloud-only stack has no local model, and Open WebUI can be turned off)
+# off: not used (a cloud-only stack, or one on a Mac, has no local model)
 PartState = Literal["running", "starting", "stopped", "missing", "off"]
 
 
@@ -22,18 +22,41 @@ class PartStatus:
 
 @dataclass(frozen=True)
 class Share:
-    url: str                 # https://<pc>.<tailnet>.ts.net:8443/
-    target: str              # http://127.0.0.1:3000
+    url: str                 # http://<pc>.<tailnet>.ts.net:4000/v1/
+    target: str              # http://127.0.0.1:4000/v1/
     ours: bool               # False: another project's share, left alone
 
 
 @dataclass(frozen=True)
-class PinResult:
-    image: str
-    tag: str
-    digest: str
-    verified: bool           # the cosign signature was checked
-    changed: bool            # the defaults had a different digest
+class ModelStatus:
+    """A local model in the model list."""
+
+    name: str
+    title: str
+    engine: str              # like vLLM
+    context: int
+    in_use: bool
+    downloaded: bool | None  # None: Docker doesn't answer, so it can't tell
+    engine_here: bool | None
+
+
+@dataclass(frozen=True)
+class KeyStatus:
+    name: str
+    models: tuple[str, ...]
+    budget: float | None     # USD a month; None: config.toml has no table for it any more, but the key still works
+    made: bool
+    spent: float | None      # this month, when LiteLLM runs
+
+
+@dataclass(frozen=True)
+class NewKey:
+    """What an app needs to use the models."""
+
+    name: str
+    key: str
+    url: str                 # as apps on this computer reach LiteLLM
+    models: tuple[str, ...]
 
 
 @dataclass(frozen=True)

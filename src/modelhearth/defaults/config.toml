@@ -1,10 +1,8 @@
 # The local AI stack's settings (modelhearth): the defaults, which work for anyone, and the pins.
 # Put your own values in ~/.modelhearth/config.toml (or the file --config or MODELHEARTH_CONFIG names), which is read on top
-# of this file, a key at a time; only pins can't be changed there (README.md, "Your settings"). An environment
-# variable wins over both: MODELHEARTH_<TABLE>_<KEY>, like MODELHEARTH_MODEL_PORT for [model] port, with a list's items
-# separated by spaces.
+# of this file, a key at a time; only pins can't be changed there (docs/configuration.md).
 # Format: TOML. "" leaves an optional setting empty.
-# A '# renovate: ...' comment marks a pin Renovate updates by PR (renovate.json, README "Updates").
+# A '# renovate: ...' comment marks a pin Renovate updates by PR (renovate.json, docs/development.md "Updates").
 # Keep it directly above its line(s), and keep the pairs it spans (image_tag then image) together.
 # The local models, what each needs from the card and how its engine serves it are in the model list (models.toml beside
 # this file, or beside your config.toml).
@@ -12,28 +10,30 @@
 # ---- The local model, whatever engine runs it ------------------------------------------------
 [model]
 # Which local model in the model list (models.toml) runs, by its name there, like local/qwen4-35b-a3b; "" for the
-# first one. modelhearth use <name> switches: it downloads the model, writes this setting to your config.toml and
-# restarts what needs it.
+# first one. modelhearth model use <name> switches: it writes this setting to your config.toml and restarts what needs
+# it (modelhearth model download <name> gets the model first).
 use = ""
-# Its port on this computer's loopback (on Windows, WSL forwards it, so nothing else may use it). LiteLLM and
-# Open WebUI reach it inside the compose project, not through this port. Apply with modelhearth restart model.
+# Its port on this computer's loopback (on Windows, WSL forwards it, so nothing else may use it). LiteLLM
+# reaches it inside the compose project, not through this port. Apply with modelhearth restart model.
 port = 8000
-# Start-up guard: the engine needs ~14.3 GiB free at start on a 16 GB card, so modelhearth start waits up to
-# start_wait_minutes until other apps use at most start_max_used_mib of the card's memory.
+# Start-up guard for a model on vLLM, which takes a fixed share of the card: modelhearth start waits up to
+# start_wait_minutes until other apps use at most start_max_used_mib of the card's memory. Basalt fits itself to what is
+# free, so it starts at once, and start says when they use more than this.
 start_max_used_mib = 1600
 start_wait_minutes = 15
 
 # ---- vLLM (pinned for reproducibility; used by the local models whose engine is "vllm") --------
 [vllm]
 # Docker Hub tag image was pinned from. Renovate proposes its new digests together with [vllm.extension] commit, on
-# approval only. To apply: with a model on vLLM in use (modelhearth use), modelhearth setup (pulls the image, updates
-# the extension's volume), then modelhearth restart model.
+# approval only. To apply: modelhearth model download <a model on vLLM> (pulls the image, updates the extension's
+# volume), then, with that model in use, modelhearth restart model.
 # renovate: datasource=docker
 image_tag = "qwen4"
 image = "vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286"
 
 # ---- vllm-expert-cache extension (pinned commit; used when the local model has [model.expert_cache]) ----
-# To apply a new commit: modelhearth setup (puts it in the extension's volume), then modelhearth restart model.
+# To apply a new commit: modelhearth model download <a model on vLLM> (puts it in the extension's volume), then
+# modelhearth restart model.
 [vllm.extension]
 # renovate: datasource=git-refs branch=main
 repo = "https://github.com/nick-pape/vllm-expert-cache"
@@ -46,7 +46,7 @@ commit = "5ea32b9490524517bf4b0f3fbc9941d49f39028b"
 # The release (github.com/jesdga95/basalt) and the sha256 of its basalt-v<version>-linux-x64.tar.gz. 0.7.3 came out on
 # 2026-12-11, so it was under 14 days old when pinned (2026-12-15): the maintainer approved the exception.
 # Renovate doesn't track it: a new version needs its own checksum, and maybe new Python packages. Bump it by hand
-# (README, "Updates"), then modelhearth setup and modelhearth restart model.
+# (docs/development.md, "Updates"), then modelhearth model download <a model on Basalt> and modelhearth restart model.
 version = "0.7.3"
 release_sha256 = "800395a6520157e02096d9397548e8da0f492077e13b4c8fbc409659132852a3"
 
@@ -84,45 +84,12 @@ distro = "Ubuntu"
 memory = ""
 swap = ""
 
-# ---- Open WebUI (a container in the compose project modelhearth) ------------------------------
-[openwebui]
-# Whether this stack runs Open WebUI, a chat app in the browser: true or false. It is optional: LiteLLM serves every
-# other client without it. modelhearth setup asks on a first setup; modelhearth setup --openwebui yes (or no) writes
-# your answer to your config.toml later. With false, modelhearth setup doesn't download its image, start, test and share
-# leave it out, and no new LiteLLM key is made for it. Its accounts, chats and key stay for when it's on again.
-# After turning it off: modelhearth stop --skip model,litellm stops one that runs. After turning it on: modelhearth
-# setup, then modelhearth start.
-enabled = true
-# Published on loopback only, like LiteLLM; the tailnet reaches it through modelhearth share.
-# Apply with modelhearth restart openwebui, then modelhearth share (its tailnet share points at this port).
-port = 3000
-# The official image, by digest. v0.14.0 was under 14 days old when pinned (2026-12-08) but was
-# already running here, and its database migration may not go back. Before a bump: modelhearth backup,
-# then change the tag, modelhearth pin openwebui and modelhearth restart openwebui (it upgrades the
-# database on start).
-# renovate: datasource=docker
-image_tag = "v0.14.0"
-image = "ghcr.io/open-webui/open-webui@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10"
-# The search engine Open WebUI's web search uses (one that needs no API key). Seeded into its database on its
-# first run only, like function_calling below.
-web_search_engine = "duckduckgo"
-# How models use tools such as web search. native: the model calls search_web and
-# fetch_url itself through the engine's tool calling and can follow links.
-# legacy: Open WebUI searches first and injects the results. modelhearth also turns web search on
-# by default for every model. Both are seeded into Open WebUI's database on its first run only;
-# after that, change them in Admin Panel > Settings > Models (Default Model Params, or per model).
-function_calling = "native"
-
 # ---- Tailscale ----------------------------------------------------------------------------
 # The local model's port is never published on the tailnet: tailnet clients go through LiteLLM (litellm_http_port, below)
 [tailnet]
-# Tailnet HTTPS port that publishes Open WebUI ([openwebui] port), whole site, for your other devices
-# (modelhearth share shares it by default). Open WebUI's own login protects it. "": not shared.
-# To change it: modelhearth share --stop first (it stops the current port's share), then change it and run modelhearth share.
-openwebui_https_port = 8443
-# Tailnet port that publishes LiteLLM's /v1 over HTTP (modelhearth share; WireGuard encrypts the tailnet, and each
-# client brings its own key); the admin UI stays local. "": not shared. To change it: modelhearth share --stop
-# first, then change it and run modelhearth share.
+# Tailnet port that publishes LiteLLM's /v1 over HTTP (modelhearth share start; WireGuard encrypts the tailnet, and each
+# client brings its own key); the admin UI stays local. "": not shared. To change it: modelhearth share stop
+# first, then change it and run modelhearth share start.
 litellm_http_port = 4000
 
 # ---- LiteLLM gateway + Postgres (pinned) ---------------------------------------------------
@@ -130,48 +97,40 @@ litellm_http_port = 4000
 # digest, never by a moving tag: two LiteLLM releases shipped malware in 2026.
 [litellm]
 # A release on the 1.108 LTS line at least 14 days old when chosen. Bump it in a reviewed commit, then run
-# modelhearth pin litellm to resolve, cosign-verify and record the new digest in image.
+# uv run python tools/pin.py litellm to resolve, cosign-verify and record the new digest in image.
 # renovate: datasource=pypi depName=litellm
 version = "1.108.15"
 # The main image: LiteLLM's docs list ghcr.io/berriai/litellm as the signed image (one Dockerfile
 # builds proxy, UI and migrations). The older -non_root variant isn't covered there.
 image_repo = "ghcr.io/berriai/litellm"
 image = "ghcr.io/berriai/litellm@sha256:431c1cc770b6b324cc7458ca842fd0c02c28ba86838ac3e2d013c6cf421696cf"
-# LiteLLM's port on loopback. After changing it: modelhearth restart litellm and modelhearth restart openwebui (edit an
-# existing Open WebUI's connection in its admin settings), modelhearth share again, and modelhearth opencode.
+# LiteLLM's port on loopback. After changing it: modelhearth restart litellm, modelhearth share start, and
+# the address in your apps.
 port = 4000
 # Postgres for LiteLLM's virtual keys and spend, on loopback only, for admin tools (LiteLLM itself uses db:5432).
-# Apply with modelhearth stop --skip model,openwebui, then modelhearth start --skip model,openwebui.
+# Apply with modelhearth stop litellm, then modelhearth start litellm.
 db_port = 5433
 
-# The client keys LiteLLM makes, one table per client: [litellm.keys.<name>] (a-z, 0-9, _ and -). Add your own
-# clients' keys in your config.toml (README.md, "LiteLLM gateway"). Keys are made by modelhearth start (or
-# modelhearth sync-keys) and kept in litellm/keys in modelhearth's home folder (~\.modelhearth on Windows).
-# budget: USD per 30 days. Local models cost $0, so it only bites with cloud models. It applies when a key is
-# created; change an existing key's in LiteLLM's admin UI.
-# models: the models the key may call. modelhearth start and modelhearth sync-keys apply them to existing keys, so this
-# is the source of truth for model access. Names are <local|cloud>/<model name with version>, as in the model list
-# (models.toml beside this file, or beside your config.toml). The defaults have no cloud models.
-# Two names stand for the local model in use, whichever that is (modelhearth use switches):
-#   local/*        under its own name, for a client that lists the models to pick from, like Open WebUI
-#   local/default  under that fixed name, for a client whose own settings name one model: it goes on working when you
-#                  switch
-# A key that names a local model gets it only while that one runs.
-[litellm.keys.openwebui]
-budget = 10
-models = ["local/*"]
-
-# Postgres for LiteLLM's keys and spend: the major version, then its image by digest (modelhearth pin postgres).
+# Postgres for LiteLLM's keys and spend: the major version, then its image by digest (tools/pin.py postgres).
 # A new major version can't read the old one's data files, so moving to one needs a dump and restore.
 [postgres]
 # renovate: datasource=docker
 version = "16"
 image = "docker.io/library/postgres@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
 
-# cosign, used by modelhearth pin to check LiteLLM's image signature, downloaded into modelhearth's home folder.
-# checksums_sha256 pins the release's cosign_checksums.txt, which lists every system's binary; each download must
-# match it. Empty it ("") when you bump the version: the next pin records the new one.
-# (3.1.4's file lists cosign-linux-amd64 as 424e2c97..., the binary hash the PowerShell version recorded.)
-[cosign]
-version = "3.1.4"
-checksums_sha256 = "e70e59b328d52949b3a9ae3e0d04721ea8f380c4e91c28197aa91df02afbf4c0"
+# ---- Keys ------------------------------------------------------------------------------------
+# What each app, device, person or script that uses the models may use, one table each: [keys.<name>] (a-z, 0-9, _ and
+# -). A table never holds the key itself: LiteLLM makes it, and it is kept in litellm/keys in modelhearth's home folder
+# (~\.modelhearth on Windows). The tables go in your config.toml: modelhearth key add NAME writes one there and prints
+# the key. After a change by hand: modelhearth start litellm.
+# budget: USD a month; LiteLLM starts it again on the 1st. Local models are free, so it only counts for cloud models.
+# models: the models the key may use, by name in the model list (models.toml beside this file, or beside your
+# config.toml). Two names stand for the local model in use, whichever that is (modelhearth model use switches):
+#   local/default  under that fixed name, for an app whose own settings name one model: it goes on working when you
+#                  switch
+#   local/*        under its own name, for an app that lists the models to pick from, like a chat app
+# A key that names a local model gets it only while that one runs.
+# The defaults have none. One looks like this:
+#   [keys.myapp]
+#   budget = 10
+#   models = ["local/default"]

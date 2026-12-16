@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Dependency update PRs for the local AI stack: daily, each version at least 14 days old (README, Updates).",
+  "description": "Dependency update PRs for the local AI stack: daily, each version at least 14 days old (docs/development.md, Updates).",
   "extends": ["config:recommended", "schedule:daily"],
   "timezone": "America/Chicago",
   "minimumReleaseAge": "14 days",
@@ -43,25 +43,17 @@
   ],
   "packageRules": [
     {
-      "description": "Open WebUI (tailnet-exposed): the official image, tag and digest. Its database migrates on start and may not go back.",
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["ghcr.io/open-webui/open-webui"],
-      "prBodyNotes": [
-        "**Apply:** `uv run modelhearth backup` first (keep the zip it names), then `uv run modelhearth restart openwebui`. **Rollback:** revert, then `uv run modelhearth restore <that zip>` and `uv run modelhearth restart openwebui`: the new version may have migrated the database. Then run `uv run modelhearth test`."
-      ]
-    },
-    {
-      "description": "LiteLLM (tailnet-exposed): the 1.108 LTS line only. Renovate bumps the version; modelhearth pin resolves and cosign-verifies the digest.",
+      "description": "LiteLLM (tailnet-exposed): the 1.108 LTS line only. Renovate bumps the version; tools/pin.py resolves and cosign-verifies the digest.",
       "matchDatasources": ["pypi"],
       "matchPackageNames": ["litellm"],
       "allowedVersions": "/^1\\.108\\.\\d+$/",
       "addLabels": ["needs-pin"],
       "prBodyNotes": [
-        "**Apply:** this PR changes `[litellm] version` only. On this branch run `uv run modelhearth pin litellm` (resolves the image digest and checks LiteLLM's cosign signature), commit `src/modelhearth/defaults/config.toml` to this branch, then `uv run modelhearth restart litellm` and `uv run modelhearth test`. Don't merge without the pin commit: the old image would keep running."
+        "**Apply:** this PR changes `[litellm] version` only. On this branch run `uv run python tools/pin.py litellm` (resolves the image digest and checks LiteLLM's cosign signature), commit `src/modelhearth/defaults/config.toml` to this branch, then `uv run modelhearth restart litellm` and `uv run modelhearth test`. Don't merge without the pin commit: the old image would keep running."
       ]
     },
     {
-      "description": "Docker Hub gives digest updates no release date, so the 14-day minimum can't be checked for them (README, Updates).",
+      "description": "Docker Hub gives digest updates no release date, so the 14-day minimum can't be checked for them (docs/development.md, Updates).",
       "matchDatasources": ["docker"],
       "matchUpdateTypes": ["digest"],
       "minimumReleaseAgeBehaviour": "timestamp-optional"
@@ -80,7 +72,7 @@
       "matchPackageNames": ["docker.io/library/postgres"],
       "allowedVersions": "/^16$/",
       "prBodyNotes": [
-        "**Apply:** `uv run modelhearth start --skip model,openwebui` (recreates Postgres on the new digest), then `uv run modelhearth test`."
+        "**Apply:** `uv run modelhearth start litellm` (recreates Postgres on the new digest), then `uv run modelhearth test`."
       ]
     },
     {
@@ -90,11 +82,11 @@
       "dependencyDashboardApproval": true,
       "minimumReleaseAge": null,
       "prBodyNotes": [
-        "**Apply:** with a model on vLLM in use (`uv run modelhearth use local/qwen4-35b-a3b-vllm`), `uv run modelhearth setup` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume), then `uv run modelhearth restart model`, `uv run modelhearth test` and `uv run modelhearth bench`. Check Nick's guide for changed flags first."
+        "**Apply:** `uv run modelhearth model download local/qwen4-35b-a3b-vllm` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume) and `uv run modelhearth model use local/qwen4-35b-a3b-vllm`, then `uv run modelhearth restart model`, `uv run modelhearth test` and `uv run modelhearth model bench`. Check Nick's guide for changed flags first."
       ]
     },
     {
-      "description": "What Basalt's image is built from. CUDA stays on 13, which Basalt's release is built for, on Ubuntu 24.04. Monthly, since uv has a release most weeks. Basalt itself is bumped by hand (README, Updates).",
+      "description": "What Basalt's image is built from. CUDA stays on 13, which Basalt's release is built for, on Ubuntu 24.04. Monthly, since uv has a release most weeks. Basalt itself is bumped by hand (docs/development.md, Updates).",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["nvidia/cuda", "ghcr.io/astral-sh/uv"],
       "schedule": ["* 0-3 1 * *"],
