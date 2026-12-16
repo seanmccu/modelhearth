@@ -10,8 +10,8 @@
 ## Checklist (AGENTS.md)
 
 - [ ] Any local-setup change is captured in the package or its `defaults/config.toml` (defaults only; your own values go in your own `config.toml`)
-- [ ] README is current (commands, switches, Layout, ports, versions, security notes)
+- [ ] README and `docs/` are current (commands, switches, layout, ports, versions, security notes)
 - [ ] New pins are by digest or exact version, at least 14 days old
 - [ ] No secrets, keys or private data
-- [ ] A change to a command, a switch or `--json` output is called out here and in the README
+- [ ] A change to a command, a switch or `--json` output is called out here and in `docs/cli.md`
 - [ ] What the maintainer has to run to apply it is noted (`modelhearth restart <part>`, `modelhearth setup`)

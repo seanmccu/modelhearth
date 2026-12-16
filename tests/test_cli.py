@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 from pathlib import Path
 
@@ -264,3 +266,18 @@ def test_input_that_ends_at_a_question_stops(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("builtins.input", ended)
     code, _, err = run("setup")
     assert code == 1 and "FAIL no answer" in err
+
+
+def test_the_docs_commands_exist() -> None:
+    """Every modelhearth command in a code block of the README and docs/ is one the command line takes."""
+    root = Path(__file__).resolve().parent.parent
+    found = 0
+    for path in [root / "README.md", *sorted((root / "docs").glob("*.md"))]:
+        for block in re.findall(r"(?ms)^```\w+\n(.*?)^```", path.read_text(encoding="utf-8")):
+            for args in re.findall(r"(?m)(?:^|[(|] ?)(?:uv run )?modelhearth ([a-z][^#|)\n]*)", block):
+                try:
+                    build_parser().parse_args(shlex.split(args))
+                except SystemExit:
+                    pytest.fail(f"{path.name}: modelhearth {args}")
+                found += 1
+    assert found > 50

@@ -8,7 +8,7 @@
 #   name          <local|cloud>/<model name with version>: what clients ask for, and what keys.<name>.models name
 #   title         its name for people
 #   context, output   its limits in tokens; LiteLLM reports them to the keys that may use it
-#   openrouter    a cloud model's id on OpenRouter (the only cloud provider, README.md "Cloud models"); every
+#   openrouter    a cloud model's id on OpenRouter (the only cloud provider, docs/gateway.md); every
 #                 cloud model gets the privacy and provider filters automatically
 #   open_weights  needed for every cloud model: true for an open-weight one, which then runs only on hosts that use fp8
 #                 or better; false for a closed one, like OpenAI's
@@ -27,7 +27,7 @@
 #     max_batched_tokens  the prefill chunk size (--max-num-batched-tokens; default: vLLM's)
 #     [model.expert_cache]  runs the vllm-expert-cache extension ([vllm.extension] in config.toml) with this tuning, for a
 #                         mixture-of-experts model it supports; leave it out to run without it
-#     and for Basalt only, which runs its own model files (.basalt) of the models on its list (README, "Basalt"):
+#     and for Basalt only, which runs its own model files (.basalt) of the models on its list (docs/models.md, "Engines"):
 #     file, sha256        the model file in the repo, and its sha256 (the file's page on Hugging Face shows it)
 #     kv                  the KV cache's format (--kv; default: fp16). A smaller one leaves more of the card for the model;
 #                         each model's page in Basalt's docs has its own: int8 and nvfp4 for Qwen, fp8 for Gemma 4

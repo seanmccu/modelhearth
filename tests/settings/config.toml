@@ -1,4 +1,4 @@
-# A user's config.toml for the tests (README.md, "Your settings"): client keys (the defaults have none), and
+# A user's config.toml for the tests (docs/configuration.md): client keys (the defaults have none), and
 # WSL's memory set. The models.toml beside it replaces the defaults' model list. Tests that need the defaults alone
 # load src/modelhearth/defaults/config.toml without it.
 [wsl]

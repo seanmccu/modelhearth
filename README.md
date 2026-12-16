@@ -1,772 +1,125 @@
 # modelhearth
 
-Paths and commands below are from this project's folder, the top of its repo.
+Run a local AI model on your own graphics card, use cloud models next to it, and give every app its own key.
 
-Reproducible setup for running **Qwen4-35B-A3B (NVFP4)** on a **16 GB RTX 5070 Ti** under
-**Windows 11 + WSL2**, using [Basalt](https://github.com/jesdga95/basalt). The model and the program that runs it can be swapped: the model list
-also has the same model on **vLLM** with the [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache)
-extension, and takes others ([Switching](#switching)). A pinned **LiteLLM** gateway in front of it gives each
-client (a chat app, OpenCode, ZeroClaw, tailnet users) its own key and budget, and adds optional
-cloud models through OpenRouter. Coding agents (such as the agent platform's sandboxes) are clients of LiteLLM
-too, each with its own key.
+modelhearth sets up and runs three things on one computer:
 
-There is no chat app in it: you connect the apps you use, each with its own key ([LiteLLM gateway](#litellm-gateway)).
-**Tailscale** is optional: only `modelhearth share` needs it, to reach the models from your other devices.
+- **A local model** on an NVIDIA card. The default is Qwen4 35B-A3B, a mixture-of-experts model that runs on a 16 GB card
+  with the rest of it in RAM, on [Basalt](https://github.com/jesdga95/basalt). Models on
+  [vLLM](https://github.com/vllm-project/vllm) work too.
+- **A gateway,** [LiteLLM](https://github.com/BerriAI/litellm): one OpenAI-compatible address for the local model and for
+  cloud models through [OpenRouter](https://openrouter.ai). Each app, device or person gets a key of its own, with the
+  models it may use and a monthly budget.
+- **A share on your tailnet,** if you want it: your other devices reach the models through
+  [Tailscale](https://tailscale.com), each with its own key.
 
-Linux runs the same stack without WSL. **A Mac can't run local models**: it runs
-LiteLLM's cloud models only (see [Requirements](#requirements)).
+It's for you if you want to use the same models from several apps or devices, know which app spends what, and be able to
+rebuild the whole setup with one command. Every image, package and model is pinned to an exact version, and cloud models
+only go to providers that don't keep your prompts or train on them.
 
-From a checkout, everything runs **in place**: `modelhearth` (`uv run modelhearth`) reads its defaults from
-`src/modelhearth/defaults/`, and nothing is copied to your home folder (`uv tool install .` also works, without a
-checkout: see [Python package](#python-package)). `src/modelhearth/defaults/config.toml` holds the defaults and
-the pins; your own values go in your `config.toml` (`%USERPROFILE%\.modelhearth\config.toml`), read on top (see
-[Your settings](#your-settings)). The model, the expert-cache extension, vLLM's compile
-cache, Basalt's home folder and LiteLLM's database are Docker volumes of the compose project `modelhearth` (in WSL's
-Docker, on its own disk). LiteLLM's secrets and keys, benchmark reports and the model
-server's optional API key are in `modelhearth`'s home folder on Windows (`~\.modelhearth`). `modelhearth setup` is
-idempotent: it checks each piece and only changes what's missing, so you can re-run it at any point.
+It is not a chat app. You connect the apps you already use: [docs/apps.md](docs/apps.md).
 
-The local model, LiteLLM and the optional tailnet share are run by `modelhearth`, the Python package in this folder. From a
-checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands for that.
+## What you need
 
-## What's captured
-
-| Piece | Where | Pinned |
+| | A local model and cloud models | Cloud models only |
 |---|---|---|
-| WSL VM memory | `.wslconfig`, written by `modelhearth setup` (`src/modelhearth/_setup.py`) | `wsl.memory`, `wsl.swap` |
-| systemd, git, Docker Engine, NVIDIA Container Toolkit | `src/modelhearth/payload/host-setup.sh` (run by `modelhearth setup` with sudo) | installer versions are current at run time |
-| WSL2 go/no-go for the extension's pinned memory | `src/modelhearth/payload/ec_probe.py` (run by `modelhearth setup`) | |
-| Extension and model in their volumes | `modelhearth setup` | `vllm.extension.commit`, the local model's `revision` |
-| vLLM image | `vllm.image` (from tag `vllm.image_tag`) | sha256 digest |
-| Extension | `vllm.extension.repo`, `vllm.extension.commit` | git commit |
-| Basalt's image, built on this computer | `src/modelhearth/payload/basalt.Dockerfile`, built by `src/modelhearth/_basalt_image.py` | `[basalt]`: the release's version and sha256, the CUDA and uv images (sha256 digests), Python's version; the server's Python packages by sha256 in the Dockerfile |
-| Model | the local model's `repo` and `revision` in the model list, and for Basalt its `file` | Hugging Face revision, and the file's `sha256` |
-| The engine's launch flags | the local model's entry in the model list, made into the engine's command in `src/modelhearth/_vllm.py` or `_basalt.py` (`args`), in the compose service `model` (`_compose.py`) | |
-| Tailscale share (optional: LiteLLM `/v1`) | `modelhearth share start` (`src/modelhearth/_tailnet.py`) | `[tailnet]` port |
-| LiteLLM gateway + Postgres | `modelhearth` (`src/modelhearth/`: `_compose.py`, `_litellm.py`, `_models.py`) | `litellm.image`, `postgres.image` (sha256 digests) |
-| The model list (each model once, with its limits) | `src/modelhearth/defaults/models.toml`, or `models.toml` beside your `config.toml` | |
-| The defaults and pins | `src/modelhearth/defaults/config.toml` | every pin |
+| Computer | x86-64, Windows 11 or Linux (Debian or Ubuntu) | Windows 11, Linux, or a Mac |
+| Graphics card | NVIDIA RTX 50 series with 16 GB or more, driver 580 or newer | none |
+| RAM | 48 GB or more | no special need |
+| Free disk space | about 60 GB, on an SSD | about 5 GB |
 
-## Requirements
+- **On Windows** it runs in WSL 2. When you don't have that yet, run `wsl --install -d Ubuntu`, restart, and create your
+  Linux user when it asks.
+- **On a Mac,** install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first. A Mac has no NVIDIA card,
+  so it runs cloud models only ([#15](https://github.com/seanmccu/modelhearth/issues/15)).
+- **For cloud models** you need an [OpenRouter](https://openrouter.ai) account with some credit, and an API key from it.
+- An older NVIDIA card can run a model on vLLM, with a model list entry you write for it:
+  [docs/models.md](docs/models.md#another-model-or-another-card).
 
-- An x86-64 PC with Windows 11, NVIDIA driver with WSL support, an RTX 5070 Ti (or another 16 GB Blackwell card)
-- 48 GB+ RAM recommended (the experts that don't fit on the card are pinned in RAM, ~17 GiB; Windows caps pinned memory near 50% of RAM)
-- ~60 GB free disk on an SSD (Basalt's image ~6 GB, its model ~34 GB, plus headroom). To run the model on vLLM too, ~110 GB
-  more (its image ~35 GB, its model ~43 GB, plus headroom)
-- The GPU on a CPU-attached PCIe x16 slot (experts that aren't on the card come over PCIe)
-- [uv](https://docs.astral.sh/uv/) for `modelhearth`: `winget install --id=astral-sh.uv -e`, and git
-- On Linux: the same, without WSL (`modelhearth setup` installs Docker Engine with get.docker.com and the NVIDIA
-  Container Toolkit with apt). Without an NVIDIA GPU it runs cloud models only, which `modelhearth setup`
-  sets up for you
-- **On a Mac: no local models.** Basalt and vLLM need an NVIDIA GPU, and a Mac has none, so a
-  Mac runs cloud models only, through LiteLLM. Install Docker Desktop and uv (`brew install uv`)
-  first. A first `modelhearth setup` sets up cloud models ([Cloud only](#cloud-only)), and `start`,
-  `test` and `status` leave the local model out by themselves. Local models on a Mac are
-  [issue #15](https://github.com/seanmccu/modelhearth/issues/15)
-- **Cloud models only** (no GPU, no model to download): put a `models.toml` without the local model, only cloud ones,
-  beside your `config.toml`, and point your keys' `models` at them (see [Cloud only](#cloud-only)). Then none of
-  the GPU, RAM and disk needs above apply
-- Optional: [Tailscale](https://tailscale.com/download/windows), only if you share over the tailnet
+`modelhearth setup` installs the rest, such as Docker.
 
-## Fresh machine
+## Install
+
+You need [uv](https://docs.astral.sh/uv/) and git. On Windows, in PowerShell:
 
 ```powershell
 winget install --id=astral-sh.uv -e
-git clone <this repo> $HOME\git\modelhearth
-cd $HOME\git\modelhearth
-uv run modelhearth setup
+winget install --id=Git.Git -e
 ```
 
-On a Mac, in Terminal (cloud models only):
+Open a new terminal, then:
+
+```powershell
+uv tool install git+https://github.com/seanmccu/modelhearth
+uv tool update-shell
+```
+
+On Linux and a Mac the last two commands are the same, after
+[installing uv](https://docs.astral.sh/uv/getting-started/installation/).
+
+Open a new terminal again, so it finds `modelhearth`, and set it up:
+
+```powershell
+modelhearth setup
+```
+
+It looks at your graphics card and asks whether you want the local model or cloud models only. It says how large each
+download is and asks before it starts (about 36 GB for the default local model). On Windows and Linux it asks for your
+Linux password to install Docker. When it stops, it says what to do. Then run it again: it only does what's still
+missing. At the end it offers to start everything.
+
+## First chat
+
+```powershell
+modelhearth start                # both parts: the local model takes about a minute
+modelhearth test                 # checks that everything answers
+modelhearth key add myapp        # makes a key, and prints it with the address and the model's name
+```
+
+Put those three in your app, or try them here. In PowerShell:
+
+```powershell
+$body = '{"model": "local/default", "messages": [{"role": "user", "content": "Say hello in five words."}]}'
+$headers = @{Authorization = "Bearer $(modelhearth key show myapp)"}
+$answer = Invoke-RestMethod http://localhost:4000/v1/chat/completions -Method Post -ContentType application/json -Headers $headers -Body $body
+$answer.choices[0].message.content
+```
+
+On Linux or a Mac:
 
 ```sh
-git clone <this repo> ~/git/modelhearth
-cd ~/git/modelhearth
-uv run modelhearth setup
+curl http://localhost:4000/v1/chat/completions -H "Authorization: Bearer $(modelhearth key show myapp)" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "local/default", "messages": [{"role": "user", "content": "Say hello in five words."}]}'
 ```
 
-`modelhearth setup` looks at the graphics card before it installs or asks anything. On a first setup (no `config.toml` of
-yours yet) in a terminal it then asks which models you want. `--models local` or `--models cloud` answers that ahead.
+With cloud models only, use a name like `cloud/deepseek-v4.1-flash` as the model.
 
-- **local:** the default local model, with no file to write. Offered when the card and its driver can run it.
-- **cloud:** it writes a starter `config.toml` and `models.toml` into `modelhearth`'s home folder,
-  `%USERPROFILE%\.modelhearth` (or the `config.toml` that `--config` or `MODELHEARTH_CONFIG` names, with `models.toml`
-  beside it): a model list of two OpenRouter models (DeepSeek V4.1 Flash, GLM 5.3), and a `config.toml` for your own
-  settings. It then asks for your OpenRouter API key without showing it (Enter skips it; `modelhearth openrouter-key`
-  adds it later), and sets up without the GPU, WSL's NVIDIA tools or an engine ([Cloud only](#cloud-only)). Every
-  command finds the home folder's files by itself; a file named with `--config` needs `--config` on every command, or
-  `MODELHEARTH_CONFIG` set to it (`setx MODELHEARTH_CONFIG "<file>"` and a new terminal), as it says.
-
-A computer that can't run the local model (no NVIDIA card, an older one, or a Mac) is set up for cloud models: it says
-why, and asks first (not on a Mac).
-
-**From local to cloud later:** `modelhearth setup --models cloud`. It adds the cloud model list to your settings and takes
-the local model out of use. Nothing else in your files changes: when something would have to (a key that names the local
-model, or a model list of yours with local models), it stops and says what.
-
-With a local model, `modelhearth setup` then checks the RAM, says whether Tailscale is there (it's optional), writes
-`.wslconfig` (`wsl.memory`, `wsl.swap`), and in WSL installs what's missing (systemd, git, Docker Engine, the NVIDIA
-Container Toolkit; sudo asks for your Linux password). It pulls LiteLLM's and Postgres' images, builds Basalt's, checks
-the GPU in containers, and puts the model into the `modelhearth` project's volumes. For a model on vLLM it pulls vLLM's
-image instead, runs the pinned-memory probe once per driver, and puts the extension at `vllm.extension.commit` into its
-volume too. It stops with a clear message where you have to act: when Ubuntu isn't installed, run
-`wsl --install -d Ubuntu`, create your Linux user, then run it again.
-
-**What it asks:** before it downloads the engine and the model, with their sizes and the free disk space (about 2 GB and
-34 GB for the default ones; 20 GB and 43 GB on vLLM), and before it restarts WSL, which ends everything that runs there.
-After a no to a download it sets up the rest, and `modelhearth model download <name>` gets the model later. At the end it
-offers to start the stack.
-
-**In a script:** `--yes` answers the downloads and the WSL restart, and `--skip-model` leaves the model and its engine
-out. With neither and without a terminal, it sets up the rest, says what's missing and exits 1. Where WSL has to restart,
-it stops and says what to run. It never starts the stack by itself.
-
-After setup:
+## Every day
 
 ```powershell
-uv run modelhearth start            # the local model (~1 min, with its milestones), LiteLLM + Postgres
-uv run modelhearth test
-uv run modelhearth key add myapp    # a key for your first app, with the address and the model's name
+modelhearth start                # start both parts and wait until they answer
+modelhearth stop                 # stop them; your data stays
+modelhearth status               # one line per part, and what is shared
+modelhearth key list             # every key, its models, and what it spent this month
+modelhearth logs model --activity    # what the local model is doing, and how fast
+modelhearth share start          # let your other devices use it, through Tailscale
 ```
 
-For cloud models with a local one, or to change the key, store OpenRouter's key (typed without showing it, or
-piped in) and restart LiteLLM if it's running:
+After you restart the computer, run `modelhearth start`. No window has to stay open.
 
-```powershell
-uv run modelhearth openrouter-key
-uv run modelhearth restart litellm
-```
+To update modelhearth: [docs/setup.md](docs/setup.md#updating).
 
-The secrets and keys `modelhearth` makes go in its home folder, `~\.modelhearth` (`MODELHEARTH_HOME` moves it), which the
-Claude desktop app sees the same as a real terminal, so `modelhearth` works from either.
+## More
 
-More about keys: [LiteLLM gateway](#litellm-gateway). The image digests are already pinned in
-`src/modelhearth/defaults/config.toml`. From then on,
-`modelhearth start` starts the stack (see Daily use).
-To share it on your tailnet (optional, with Tailscale installed): `modelhearth share start`.
-
-## Daily use
-
-From the checkout (`cd $HOME\git\modelhearth`), `modelhearth` starts, stops and checks the whole stack, or the part
-you name: `model` (the local model) or `litellm` (with its Postgres).
-
-```powershell
-modelhearth start                         # both; waits for the local model, "ready" after ~1 min (on vLLM ~3, and 10+ on its very first boot)
-modelhearth stop                          # both; the data stays in the volumes
-modelhearth status                        # one line per part, plus every tailnet share on this PC (--json for scripts)
-modelhearth test                          # local model: health, models, a chat; LiteLLM: gateway, keys, local chat and tool call,
-                                       # cloud calls
-modelhearth logs model --activity          # live activity: prefill and decode speed per request (below)
-modelhearth logs model --follow            # its whole log (or litellm); --tail N for the last N lines (200)
-modelhearth start litellm                 # start, stop and test take one part too
-modelhearth test --quiet                  # any command: print only the !! and FAIL lines (--config FILE works with any too)
-modelhearth model list                    # the model list's local models: which are here, and which one is in use (*)
-modelhearth model download local/<name>   # put one on this computer, with its engine; asks first (below)
-modelhearth model use local/<name>        # switch to one that's here (below)
-modelhearth model remove local/<name>     # delete one's files; asks first
-modelhearth restart model                 # after changing the local model in the model list (or litellm)
-modelhearth share start                   # once; persists across reboots; shares LiteLLM's /v1
-modelhearth share stop                    # stop sharing it, and check that it's gone
-modelhearth share list                    # every share on this PC, other projects' too
-modelhearth model bench                   # writing and reading speed; report saved in ~\.modelhearth\benchmarks
-```
-
-No window has to stay open. WSL shuts down a while after its last session ends, which would stop Docker, so
-`modelhearth start` keeps a hidden WSL session open until `modelhearth stop` stops both parts (it does nothing when
-Docker isn't in WSL). LiteLLM and Postgres restart with Docker, so they come back on their own
-whenever WSL does; the local model waits for `modelhearth start`. Every app goes through LiteLLM.
-
-While the local model loads, `modelhearth start` prints each milestone (weights loaded, slots ready; on vLLM also the
-extension, compile and CUDA graph capture) and a status line every 15 s with the current phase, VRAM and RAM. If the container dies, it
-shows the last log lines. Ctrl+C stops watching, not the model. Before it starts the model it waits (up to `model.start_wait_minutes`)
-until other programs hold less than `model.start_max_used_mib` of the GPU's memory. It starts LiteLLM
-first, so the gateway and the cloud models are up even when the local model has to wait or can't start. If a container that
-isn't this stack's holds the local model's port (for example another vLLM container, which Docker starts again after a reboot), `start` names it and the commands that stop it for good, and `status`
-shows the local model as "not this stack's container".
-
-`modelhearth logs model --activity` is a live activity view (here of vLLM, fed by its `/metrics`):
-
-```
-[23:48:46] request started  (running 1, waiting 0)
-[23:48:50]   generating at 88 tok/s | running 1, waiting 0 | KV cache 7%
-[23:48:56] done (1 req): prompt 3,200 tok, prefill 800 tok/s, first token 4.1s | output 440 tok, decode 88 tok/s | MTP accept 70%
-[23:49:40] expert cache hit rate 84%
-[23:50:02] !! POST /v1/chat/completions -> HTTP 404  (unknown model name or wrong URL path?)
-```
-
-The `done` line uses vLLM's per-request timings, so its prefill and decode speeds are exact for
-that request. Prefill counts only tokens actually computed, not prefix-cache hits. On Basalt the view comes from its log:
-the same `generating` and `done` lines, with the share of drafted tokens it accepted.
-
-Changing a setting takes effect on the next start after a stop, or right away with `modelhearth restart
-model` (or `litellm`). A new model (`repo`, `revision`, `folder`, `file`) or `vllm.extension.commit` needs `modelhearth setup`
-first, which downloads it. `modelhearth start` leaves a model server that is already running alone.
-
-Clients on the tailnet use **`http://<pc>.<tailnet>.ts.net:4000/v1`** (LiteLLM, model `local/qwen4-35b-a3b`, their
-own key from `modelhearth key add <name>`). The model server's port 8000 is not published on the tailnet, so
-nothing there can skip LiteLLM's keys and budgets.
-Use the address that `modelhearth share start` prints. The bare `100.x` IP returns `404 page not found`, because
-Tailscale routes HTTP shares by hostname. If a client runs in Docker and can't
-resolve the name, add `--add-host <pc>.<tailnet>.ts.net:<100.x IP>` to that container.
-
-Which devices reach this port is set with a grant in the Tailscale admin console (Access controls),
-for example:
-
-```json
-{"src": ["autogroup:member"], "dst": ["tag:llm-pc"], "ip": ["tcp:4000"]}
-```
-
-(`tag:llm-pc` is whatever tag or host name your PC has.) The agent platform publishes its Canvases on
-other ports, which need a tighter grant: see its README.
-
-## Your settings
-
-Settings are TOML, read in two layers, the second over the first:
-
-1. `src/modelhearth/defaults/config.toml`: defaults that work for anyone, and the pins. Its comments describe
-   each setting and what to run after changing it.
-2. Your `config.toml`, read on top a key at a time: what differs on your PC. `modelhearth` takes the file
-   `--config <file>` names, else the one `MODELHEARTH_CONFIG` names, else `config.toml` in its home folder,
-   `%USERPROFILE%\.modelhearth` (`~/.modelhearth` on Linux or a Mac; `MODELHEARTH_HOME` names another) when there is one,
-   else none: the defaults alone. A file that `--config` or `MODELHEARTH_CONFIG` names must exist.
-
-`modelhearth status`, `start`, `setup` and `test` say on their first line which settings they use; `modelhearth config`
-prints what they end up with, under the same tables and names, with the model list as `models` (`--json` for scripts).
-For example:
-
-```toml
-# %USERPROFILE%\.modelhearth\config.toml
-[wsl]
-memory = "48GB"
-
-[keys.opencode]
-budget = 10
-models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]
-```
-
-Only settings the defaults have (and a `[keys.<name>]` table for each of your keys) are accepted: a name
-`modelhearth` doesn't read is an error. `""` leaves an optional setting empty, like `litellm_http_port = ""` under
-`[tailnet]`.
-Pins (a setting named `image`, `image_repo`, `image_tag`, `tag`, `repo`, `version`, `commit` or ending in `sha256`)
-can't be changed in your `config.toml`. Keys and secrets never go in it. You can keep the home folder in a private git
-repo of your own, or keep your `config.toml` in one and point `MODELHEARTH_CONFIG` at it (`setx MODELHEARTH_CONFIG
-"C:\Users\<you>\git\<your settings repo>\config.toml"`, then open a new terminal; `models.toml` is read from beside it).
-
-A `models.toml` beside your `config.toml` replaces `src/modelhearth/defaults/models.toml`, the model list (see
-[LiteLLM gateway](#litellm-gateway)): that's where your cloud models go.
-
-## LiteLLM gateway
-
-LiteLLM runs next to the model server in WSL's Docker (the compose project `modelhearth`, with Postgres for keys and spend; it
-reaches both on the project's network) and serves the
-local model as `local/qwen4-35b-a3b` at `http://localhost:4000/v1` (the model server itself calls it `qwen4`), and as
-`local/default`, the local model in use, whichever that is.
-Model names follow `<local|cloud>/<model name with version>`.
-Each app, device or person that uses the models gets its own key, limited to the `models` in its `[keys.<name>]` table,
-with a monthly `budget`, so nothing shares the master key. The model server still listens on `127.0.0.1:8000` for tools on this PC (the live
-monitor, benchmarks), but only LiteLLM is published on the tailnet.
-
-LiteLLM shipped malware twice in 2026 (1.82.7/1.82.8 in March, 1.107.0 in October), so both images
-are pinned by digest in `src/modelhearth/defaults/config.toml`, never by tag. `tools/pin.py`, which sets the digests, also checks LiteLLM's cosign
-signature, but a signature only proves the image came from their pipeline (October's malware was
-signed too). The protection that matters is choosing a release that has been public for 14+
-days and pinning its digest.
-
-**Commands:**
-
-```powershell
-modelhearth start litellm                 # first run: secrets, both containers; later: applies your keys' models and budgets
-modelhearth test litellm                  # auth, key limits, pinned digest, local chat, local tool call, cloud chat, refused models
-modelhearth key add myapp                 # make a key, save its table in your config.toml, print it with the address
-modelhearth key list                      # every key: models, budget, what it spent this month (never the key itself)
-modelhearth key show myapp                # print a key; several names: one name=key line each
-modelhearth key rotate myapp              # revoke a key, make and print a new one
-modelhearth key remove myapp              # revoke a key and take its table out of your config.toml
-modelhearth openrouter-key                # store your OpenRouter API key (asked without showing it, or piped in)
-modelhearth restart litellm               # after changing the model list (models.toml) or litellm.env
-modelhearth logs litellm                  # its log (--follow to keep watching)
-modelhearth stop litellm                  # stops both containers; the database volume stays
-```
-
-`modelhearth` picks the Docker it uses with `[docker] mode`: `auto` (the default) uses a `docker` on this
-computer when one answers (Docker Desktop), else Docker Engine in WSL (`wsl.distro`). The compose file
-names no host paths (named volumes, LiteLLM's config inline) and goes to Docker on stdin, so secrets
-are never written next to it. LiteLLM reaches the local model (`http://model:8000/v1`) and Postgres (`db:5432`) by
-service name on the compose project's network.
-
-**Keys.** With LiteLLM running, `modelhearth key add <name>` makes a key and prints it with the address and model name an
-app needs. The key may use the local model (`local/default`), or every cloud model on a stack without one; `--models`
-names others, and `--budget` sets another limit than $10 a month. What the key may use goes in your `config.toml`:
-
-```toml
-[keys.zeroclaw]     # a name of your choice: a-z, 0-9, _ and -
-budget = 5          # USD a month, for cloud models (local ones are free); LiteLLM starts it again on the 1st
-models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]
-```
-
-That table never holds the key itself. Change it by hand when you like: `modelhearth start litellm` applies the models and
-the budget to the key, and makes a key for a table that's new. A budget or a list of models changed in LiteLLM's admin
-UI is set back to your `config.toml`'s on the next start. A key whose table you delete by hand works until
-`modelhearth key remove <name>` revokes it (`modelhearth key list` shows it).
-
-- OpenCode: `modelhearth key add opencode --models <the models it should use>`, then
-  `setx LITELLM_API_KEY (uv run modelhearth key show opencode)`, put a provider in
-  `%USERPROFILE%\.config\opencode\opencode.json`, with an entry under `models` for each model the key may use and that
-  model's limits from the model list, and restart OpenCode:
-
-  ```json
-  {
-    "$schema": "https://opencode.ai/config.json",
-    "model": "litellm/local/default",
-    "providers": {"litellm": {
-      "name": "LiteLLM (local gateway)",
-      "env": ["LITELLM_API_KEY"],
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {"baseURL": "http://localhost:4000/v1", "apiKey": "{env:LITELLM_API_KEY}"},
-      "models": {"local/default": {"name": "Local model", "limit": {"context": 131072, "output": 32768}}}
-    }}
-  }
-  ```
-- Your other apps (the maintainer's ZeroClaw, say): a key each, as above; keep their own
-  provider entries with your settings too.
-- An app in a container on the same Docker, like Open WebUI: `localhost` there is the container itself. Join it to the
-  compose project's network, `modelhearth_default`, and use `http://litellm:4000/v1`. For one that lists the models to
-  pick from, put `local/*` in its key's `models` ([Switching](#switching)).
-- Agent sandboxes (`sandcrew`): a key each, like any app. `modelhearth key show` with several names
-  prints a `name=key` line for each, which `sandcrew gateway-key --role all` reads, so the keys never land on a
-  command line: `uv run modelhearth key show sandbox review plan | sandcrew gateway-key --role all`.
-- Tailnet clients: `modelhearth share start` publishes the gateway on
-  `tailnet.litellm_http_port`; give each its own key
-  (`modelhearth key add <name>`).
-
-**Daily use:** nothing extra. Both containers restart with Docker, so they come up whenever WSL
-does, for example when `modelhearth start` runs. `modelhearth status`, `modelhearth restart litellm` (after changing
-the model list) and `modelhearth stop` (keeps the database) cover the rest.
-
-**Admin UI:** open `http://localhost:4000/ui` on this PC (the tailnet share publishes only `/v1`, so
-the UI isn't reachable from other machines). Log in as `admin` with the master key as the password.
-To print it from PowerShell:
-
-```powershell
-Select-String '^LITELLM_MASTER_KEY=(.*)' $env:USERPROFILE\.modelhearth\litellm\litellm.env | ForEach-Object { $_.Matches.Groups[1].Value }
-```
-
-The master key is full admin access, so keep it to yourself. Use the UI for keys, budgets, spend and
-logs. Keep models in the model list (`models.toml`) and leave "store model in DB" off, so the model setup stays in
-git.
-
-**Upgrading:** change `litellm.version` to a release that's 14+ days old with no advisory, run
-`uv run python tools/pin.py litellm`, then `modelhearth restart litellm` and `modelhearth test`, and commit `src/modelhearth/defaults/config.toml`.
-
-**The model list:** `modelhearth` makes LiteLLM's config from `models.toml`: the one beside your `config.toml`, else
-`src/modelhearth/defaults/models.toml`, which has the same local model on each engine (no cloud models by default). Each model is there once, with
-its context and output limits; LiteLLM reports those to every key that may use the model
-(`GET /v1/model/info`), which is where the agent platform takes them from. A model list without the local model
-gives a cloud-only stack (below). A local model's entry also says which engine runs it and how
-([Tuning](#tuning-the-local-models-entry-in-the-model-list-then-modelhearth-restart-model-and-modelhearth-restart-litellm)). `src/modelhearth/defaults/models.toml` describes each field.
-
-**Several local models:** the list can have more than one, each with its `engine` and settings, and, when it needs
-another version than the pinned one, its own engine `image` (with its digest). The card runs one at a time: the one
-`[model] use` names in your `config.toml`, or the list's first. `modelhearth setup` downloads that one,
-`modelhearth model download` any of them, LiteLLM offers the one in use and the cloud models, and a key may name the others too, for when they run.
-
-**Downloading one:** `modelhearth model download local/<name>` first checks that the card and driver can run the model's
-engine, that Hugging Face has the model at its pinned revision (and for Basalt, that this version can run it), and
-that there's room for it. On Windows that looks at the drive WSL's disk is on too, not only at the space inside WSL. It
-then says how large the engine (when it isn't here yet) and the model are, and asks before each. What runs goes on
-meanwhile. Run again, it goes on where it stopped. For a script, `--yes` answers both questions; without it and without
-a terminal, it downloads a model whose engine is here, and stops when the engine is missing.
-`modelhearth model remove local/<name>` deletes a model's files, never those of the one in use. Its entry stays in the
-list, and so does the engine's image.
-
-<a id="switching"></a>**Switching between them:** `modelhearth model use local/<name>` writes `[model] use` to your
-`config.toml` (making the file if there is none), stops the old one, starts the new one, recreates LiteLLM and checks
-it with a chat and a tool call. It never downloads: without the model or its engine it changes nothing and says what to
-run. The local model is away while the new one loads; the cloud models only for the seconds LiteLLM takes to restart. If
-the new one doesn't start, it says the command that goes back.
-
-Clients that name `local/default` go on working across a switch; a client that names one model gets an error while
-another runs. So for a client whose settings name one model, put `local/default` in its key's `models` and in those
-settings. For one that lists the models to pick from, put `local/*` in its key's `models`: the model in use, by its own
-name. After a switch, pick the new name in that app.
-
-<a id="basalt"></a>**Basalt** is the engine the default local model runs on: `engine = "basalt"` in its entry. vLLM is the other.
-[Basalt](https://github.com/jesdga95/basalt) is one program with hand-made kernels for NVIDIA Blackwell cards (RTX 50
-series, driver 580 or newer). It runs only the models it has kernels for, from model files of its own (`.basalt`):
-[its list](https://github.com/jesdga95/basalt/blob/v0.7.3/docs/models/index.md) has Qwen4 35B-A3B, Qwen3.8 27B, Gemma 4
-and others, with their files on Hugging Face. The default model is one of them. An entry for another:
-
-```
-[[model]]
-name = "local/gemma-4-26b-a4b"
-title = "Gemma 4 26B-A4B"
-engine = "basalt"
-repo = "jesdga/Gemma-4-Basalt"
-revision = "cb6c5e5d400c0a0640bc64974449ac3cb367bb8e"
-file = "Gemma-4-26B-A4B-it-NVFP4-F8.basalt"
-sha256 = "47b5c5a4fcabee663544a4a6b1f7551bfe780b4925b02b6f1cd0ff5ae8e2db9d"
-served_names = ["gemma4"]
-context = 131072
-output = 32768
-kv = "fp8"
-max_running = 4
-```
-
-Some need a larger card than 16 GB: each model's page there says what it takes. Basalt can keep the experts of some in RAM
-(Qwen4 35B-A3B and Gemma 4 26B-A4B, for example). Others, like Qwen3.6 35B-A3B, must fit on the card whole.
-
-`modelhearth setup` (or `model download`) builds Basalt's image, reads the start of the model's file over the network and
-stops if this Basalt can't run the model, before it downloads the rest. A download that stopped goes on where it was, and the
-whole file's sha256 is checked. Each file has a folder of its own in the models volume, `basalt/<the first 12 digits of its
-sha256>`, so a newer version never replaces the one in use. To free a model's space, run `modelhearth model remove` before you change
-its entry. Keep the model on an SSD: Basalt reads part of it while it answers. Its API is like
-vLLM's, reached the same way and no further: on this PC's loopback, and by LiteLLM on the project's
-network. It refuses requests for any other host name.
-
-<a id="cloud-only"></a>**Cloud only:** a model list with no model that has an `engine` has no local model.
-`modelhearth setup --models cloud` writes such a list for you (above), also when you had a local model before. `modelhearth setup` then skips the GPU check, the NVIDIA tools, the engine's image and the model download, on any
-computer, and `modelhearth start`, `test` and `status` leave the local model out by themselves (`status` shows it as
-`off`; `stop` still stops a model server left from before). A Mac leaves the local model out the same way, whatever its model list
-says. Each key's `models` in your `config.toml` has to name
-models from your list. For example, side by side:
-
-```
-# models.toml
-[[model]]
-name = "cloud/deepseek-v4.1-flash"
-title = "DeepSeek V4.1 Flash"
-openrouter = "deepseek/deepseek-v4.1-flash"
-open_weights = true
-context = 1000000
-output = 32000
-
-# config.toml
-[keys.myapp]
-budget = 10
-models = ["cloud/deepseek-v4.1-flash"]
-```
-
-The provider filters apply to every cloud model all the same. Add OpenRouter's key as described below.
-
-**Cloud models (OpenRouter):** for example the maintainer's:
-
-| Model | Role | Price with the filters below (per 1M tokens, in / out) |
-|---|---|---|
-| `cloud/deepseek-v4.1-flash` | cheap everyday model and coder | about $0.10 / $0.30 |
-| `cloud/deepseek-v4-pro-0813` | planner | about $1.30 / $4.00 |
-| `cloud/glm-5.3` | reviewer (a different model family) | about $0.60 / $2.50 |
-
-Clients use them only when you pick them by name. Which keys may call which models is set by each key's
-`models` (`[keys.<name>]` in your `config.toml`) and applied on every
-`modelhearth start`. Every cloud model sends the same OpenRouter provider filters, which
-`modelhearth` adds to each one itself (`src/modelhearth/_models.py`; `ci/check_repo.py` enforces them):
-
-- `data_collection: deny`: only hosts that don't keep or train on prompts.
-- `quantizations` fp8 or better, for models marked `open_weights = true`: the cheapest hosts often run fp4
-  builds that score below the published benchmarks. Don't mark a closed model (OpenAI, Anthropic): OpenRouter
-  lists their hosts' quantization as unknown, so the filter would leave no host.
-- `ignore`: China-based providers, by parent company (OpenRouter lists some of them as Singapore):
-  Baidu, Alibaba, DeepSeek, Z.AI, StreamLake, StepFun, SiliconFlow, Moonshot, MiniMax, Tencent,
-  Xiaomi, Novita and Nex AGI. It's a blocklist, so a China-based host that joins OpenRouter later
-  gets through until it's added. The models themselves are Chinese open-weight models, run by
-  hosts outside China.
-
-`modelhearth test` calls each cloud model a key may use (once OpenRouter's key is stored), so a filter that
-leaves a model with no host fails there.
-
-**Always, when adding a cloud model or provider:** never send prompts to a host that keeps or
-trains on them, or to a China-based provider.
-
-- A new OpenRouter model: add a `[[model]]` to your `models.toml` with its `openrouter` id and limits
-  (with `open_weights = true`, or `false` for a closed model: one of them is required), name it
-  `cloud/<model name with version>`, add it to the `models` of the keys that should use it, then `modelhearth restart litellm` and
-  `modelhearth test`. The agent sandboxes take it from their keys on their next `sandcrew configure`.
-- A China-based provider new to OpenRouter: add its slug to `CHINA_PROVIDERS` in
-  `src/modelhearth/_models.py` and in `ci/check_repo.py`. OpenRouter's
-  [providers list](https://openrouter.ai/api/v1/providers) gives the slugs; judge by parent
-  company, since it lists some Chinese companies as Singapore.
-- A provider other than OpenRouter: only if it offers the same guarantees (no retention or training
-  on prompts, not China-based). Write down how it meets them in this section.
-
-Setup:
-
-1. Run `modelhearth openrouter-key`: it asks for the key without showing it (or reads it from a pipe) and stores it
-   as `OPENROUTER_API_KEY` in `litellm.env` in `~\.modelhearth\litellm` (never the repo). In your
-   OpenRouter account, set a credit limit. Turning off providers that may train on your prompts
-   there too is a good backstop; the config already asks for it on every request.
-2. `modelhearth restart litellm`, then `modelhearth test`.
-
-Automatic fallback from the local model to a cloud one is not enabled yet: it needs `litellm.version` 1.108.22 or
-later (fallbacks are broken from 1.108.6) and a field for it in the model list.
-
-Secrets live in `modelhearth`'s home folder, `~\.modelhearth\litellm` (`db.env`, `litellm.env`,
-`keys/`), which only you, administrators and SYSTEM can read. Don't change `LITELLM_SALT_KEY` after the
-first start: it encrypts credentials stored in Postgres.
-
-## Tool calls
-
-Apps can let a model call tools, such as a web search or a coding agent's commands. Two pieces make that work here:
-
-- **The local model's engine** parses its tool calls. Basalt does by itself, for every model it runs; vLLM needs
-  `--enable-auto-tool-choice --tool-call-parser qwen4` in the
-  model's `args` (`src/modelhearth/defaults/models.toml`), matching `--reasoning-parser qwen4`. (`--enable-prompt-tokens-details`,
-  which modelhearth always adds, puts the prefix-cache hits into each response's usage, so OpenCode's token counts
-  show them.)
-- **LiteLLM** passes `tools` and `tool_choice` through to it unchanged. `modelhearth test` checks
-  it with a real tool call to the local model.
-
-## Moving to another PC
-
-On the new PC, clone this repo, bring your `config.toml` and `models.toml` (copy those two files from
-`%USERPROFILE%\.modelhearth`, not the rest of the folder, which the next paragraph covers; or clone the repo you keep them in and point `MODELHEARTH_CONFIG` at the file; see [Your settings](#your-settings)),
-adjust them if anything differs, and run `modelhearth setup` and the steps after it under
-[Fresh machine](#fresh-machine).
-
-LiteLLM's secrets and keys (`~\.modelhearth\litellm`) and its Postgres data (spend history) stay
-behind. The new PC makes new keys on its first start, so give each app its new one (`modelhearth key show <name>`, piped to
-`sandcrew gateway-key` for the agent sandboxes): OpenCode's
-`LITELLM_API_KEY`, ZeroClaw's api_key, your other apps and your tailnet users. Store OpenRouter's key
-again with `modelhearth openrouter-key`. To keep the old keys instead, move LiteLLM's database too (the volume
-`modelhearth_litellm-db`, for example with pg_dump and restore) along with that folder: the keys live in the database,
-so the folder alone leaves keys the new one doesn't know.
-
-## Not captured here (by design)
-
-- **Your own settings** (your keys' budgets and models, WSL's memory): your `config.toml` and the
-  `models.toml` beside it, in `%USERPROFILE%\.modelhearth` or wherever `MODELHEARTH_CONFIG` points, ideally in a private
-  git repo of their own (see [Your settings](#your-settings)). This repo holds only the defaults.
-
-- **Tailscale access** (who can reach this machine, node sharing) is managed in the Tailscale
-  admin console. To manage it as code too, use Tailscale's Terraform provider or keep the tailnet
-  policy file in git with their GitOps workflow.
-- **The apps that use the stack** (a chat app, OpenCode): their own settings, accounts and chats stay with them.
-- **The local model server's API key:** off by default (it listens on this PC's loopback only, and the tailnet reaches it
-  through LiteLLM's keys). To require one, put a random string in `~\.modelhearth\model\api_key`,
-  then `modelhearth restart model` and `modelhearth restart litellm` (LiteLLM sends it). It stays out of the repo on
-  purpose.
-
-## Tuning (the local model's entry in the model list, then `modelhearth restart model` and `modelhearth restart litellm`)
-
-The local model's entry in the model list describes it whole: where it comes from, how its engine
-serves it and what it needs from your card; `src/modelhearth/defaults/models.toml` describes each field. Its defaults are for
-Qwen4 35B-A3B NVFP4 on a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti) with 48 GB+ of RAM. Basalt fits itself to the card:
-it keeps as many of the model's experts there as fit and the rest in RAM. The vLLM entry's numbers are set by hand, following
-[Nick Pape's onboarding guide](https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md) for that card ("the guide"). On another card, start from the guide's
-"How to: change the suggested config".
-
-A `models.toml` beside your `config.toml` replaces `src/modelhearth/defaults/models.toml` whole, so copy the local model's entry from it
-and change what you need there. Another model (`repo`, `revision`, `folder`) needs `modelhearth setup`, which downloads
-it, before `modelhearth restart model`; another engine version (`vllm.image`, `[basalt]`) is a reviewed edit of `src/modelhearth/defaults/config.toml`,
-since it's a pin.
-
-| In the entry | Effect |
+| Page | What's in it |
 |---|---|
-| `context` | Context length, for Basalt and vLLM alike. A longer one takes room on the card from the model's experts, which makes it slower. |
-| `context`, `kv_cache_bytes` | On vLLM, the context (`--max-model-len`) and the KV pool behind it; change them together. 64k = `65536` / `920000000`; 128k = `131072` / `1400000000` and lower the expert cache's `active` by ~7 slots. The pool is shared, so one very long session leaves less room for a second request. |
-| `max_batched_tokens` | vLLM only: prefill chunk size. 2048 (default here) takes long-prompt prefill from ~1.2k to ~3k t/s in the guide's emulation for ~0.7 GB of GPU memory; 512 is the guide's base config. |
-| `vision` | `false` (default here) is text only. On Basalt, `true` takes room on the card only while it reads an image. On vLLM, `false` passes `--language-model-only`, which frees ~850 MiB to pay for the 2048 chunks. If you need image input: `vision = true` with `max_batched_tokens = 1024`. |
-| `served_names` | Model IDs clients may ask the engine for: the first is the one LiteLLM uses, the rest are aliases (Basalt takes one name). After changing the first, also `modelhearth restart litellm`. |
-| `image` | The engine's image for this model only, with its digest (`repo/name@sha256:...`), for a model that needs another version than the one `config.toml` pins. |
-| `args` | Its engine's other flags. The default vLLM entry's: Qwen4's reasoning and tool parsers, the NVFP4 KV cache, 20 GB of experts offloaded to RAM, one speculative token, two requests at once. |
-| `kv`, `max_running` | Basalt only: the KV cache's format (for Qwen `int8` or the smaller `nvfp4`, for Gemma 4 `fp8`), and how many requests run at once. They share one KV pool, which always holds one conversation of the whole `context`. |
-| `[model.expert_cache]` | vLLM only: runs the vllm-expert-cache extension (`[vllm.extension]` in the defaults), for the mixture-of-experts models it supports. Without it, the extension, its volume and `modelhearth setup`'s pinned-memory probe stay out. |
-| its `active` | Expert bank slots per layer. 56 (default here) pays for 128k context; 64 leaves room for a monitor on the card; 72 is the guide's default. Each 8 slots costs ~0.53 GiB. |
-| its `slots` | Slots reserved, so the bank can grow live with `ec_resize` (default 96). |
-| its `host_rows` | Host pool: system RAM holds only experts not in the bank. `"auto"` = `256 - active + 6`, ~4.4 GB less RAM once warm for ~1.5% speed; `256` = off. Boot peak RAM is unchanged. |
-
-`model.start_max_used_mib` (`[model] start_max_used_mib` in your `config.toml`) is the start-up guard: how much VRAM other
-apps may hold before the local model waits.
-
-On vLLM, the 2048-chunk and vision-off defaults follow the guide (addendum, 2026-12-06), which marks them as estimates until
-validated on a real 16 GB card. After a few requests the bank must still hold `active` slots: `modelhearth logs model
---activity` shows `bank N slots` with the hit rate and warns if the bank is empty, in which case lower `active` by 8.
-With vision off, image uploads (for example in a chat app) fail with an error.
-
-You can resize vLLM's bank live: `curl -s -X POST localhost:8000/collective_rpc -d '{"method":"ec_resize","args":["72"]}'` (in WSL, or
-`curl.exe` on Windows).
-
-## Benchmarks
-
-```powershell
-modelhearth model bench           # writing speed x2 (cold, warm), prompt reading, vLLM's counters, VRAM
-modelhearth model bench decode    # writing only; or prefill, reading only
-```
-
-Each run is saved to `~\.modelhearth\benchmarks\<timestamp>.txt` with the engine, its settings and VRAM recorded alongside, so you can
-compare before and after a change. Each section ends with a `SUMMARY` line. Pause other clients (apps,
-tailnet users, the agents) first; they skew the numbers.
-
-It is the same benchmark on either engine: four prompts one at a time, then with two and with four requests at once (an
-engine set to fewer makes the rest wait), then prompts of up to 16,000 words. Measured on an RTX 5070 Ti (PCIe Gen4 x16, 64 GB
-RAM, a desktop running on the card) on 2026-12-15, with Qwen4 35B-A3B at 128k context, in tokens a second:
-
-| | Basalt 0.7.3 (the default) | vLLM (`local/qwen4-35b-a3b-vllm`) |
-|---|---|---|
-| One request | 201 to 215 | 65 |
-| Two at once, together | 247 to 268 | 81 |
-| Four at once, together | 297 to 325 | 80 (at most two run) |
-| Reading a 16,000-word prompt | 3,520 to 3,760 | 1,570 |
-
-## Python package
-
-The stack is the `modelhearth` command, a Python package in this folder. Its commands are its public interface; its
-Python API is internal and may change in any release, so scripts run the commands (`status --json`
-and `config --json` for what they need to read). `uv tool install .` makes
-`modelhearth` a command on your PATH. The package carries its defaults (`src/modelhearth/defaults/`: `config.toml` and
-`models.toml`), so an installed `modelhearth` needs no checkout; `modelhearth config` shows which files it read
-(`defaults`, and your `config`).
-
-```powershell
-uv run modelhearth --help
-uv run modelhearth config               # the settings it reads (the defaults and your config.toml), checked
-uv run pytest; uv run ruff check; uv run mypy
-```
-
-**Releases** go to PyPI from `release.yml` in `.github/workflows/`, through trusted publishing (PyPI trusts that
-workflow in the repo's `pypi` environment, so no token is stored). Each file it uploads carries a
-[PEP 740](https://peps.python.org/pep-0740/) attestation saying which repo, workflow and tag built it, which PyPI
-shows and anyone can verify. Push a tag `vX.Y.Z` matching the version in
-`pyproject.toml` to build and publish the package. Run it by hand with `placeholder` on to publish a `0.0.0` that only
-holds the name, for while the repo is private; it refuses once the name has a release.
-
-## Updates
-
-[Renovate](https://github.com/apps/renovate) opens a pull request for each pinned dependency that has a newer
-release. `renovate.json` holds the rules, and a `# renovate:` comment above a line of
-`src/modelhearth/defaults/config.toml` tells it where that pin comes from.
-
-- **When:** daily, before 4am America/Chicago, for releases that have just turned 14 days old. A newer release that
-  turns 14 days old while a PR is open updates that PR. Docker digest updates are the exception: monthly (below).
-  Security fixes that OSV knows about (PyPI and npm packages only) skip both the wait and the schedule; for
-  LiteLLM, which the tailnet reaches, that's the point.
-- **One dependency per PR**, except the vLLM image and the expert-cache extension, which break each other. They come
-  as one PR, and only after you tick them on Renovate's Dependency Dashboard issue.
-- **LiteLLM** stays on its 1.108 LTS line; its PR changes `[litellm] version` only, and you add the digest with
-  `uv run python tools/pin.py litellm`.
-- **Postgres** stays on major version 16 (`[postgres] version`); a major upgrade needs a data migration.
-- **Docker digests** (Postgres, vLLM) carry no release date, so the 14-day minimum can't apply to them. Check the
-  image's date on Docker Hub before merging. Postgres' come on the first day of the month; vLLM's waits for the
-  Dependency Dashboard (above).
-- **Basalt's base images** (`[basalt.base]` CUDA, `[basalt.uv]`): monthly, and CUDA stays on 13, which Basalt is
-  built for.
-- **Not tracked:** the local model's `revision` (`src/modelhearth/defaults/models.toml`), cosign (`COSIGN_VERSION` and
-  its checksum in `tools/pin.py`), Basalt's release, Python and Python packages (below), and the tool versions in CI's
-  `env:` block. Bump those by hand.
-
-Each PR's description says how to apply it:
-
-| PR updates | Apply on the PC (check out the PR branch first) |
-|---|---|
-| `[litellm] version` | `uv run python tools/pin.py litellm` (resolves and cosign-verifies the digest), commit `src/modelhearth/defaults/config.toml` to the branch, `uv run modelhearth restart litellm` |
-| `[postgres] image` | `uv run modelhearth start litellm` (recreates Postgres) |
-| `[vllm] image`, `[vllm.extension] commit` | `uv run modelhearth model download local/qwen4-35b-a3b-vllm` (pulls the image, puts the extension in its volume), then `uv run modelhearth model use local/qwen4-35b-a3b-vllm` |
-| the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |
-| `[basalt.base]`, `[basalt.uv]` | `uv run modelhearth model download local/qwen4-35b-a3b` (builds the new image), then, with that model in use, `uv run modelhearth restart model` |
-| CI actions | nothing: CI on the PR is the test |
-
-Then run `modelhearth test` and merge. CI has already checked the PR: a bad pin or a moved `# renovate:` comment fails
-`ci/check_repo.py`. **Rollback** is reverting the PR's commit and applying again.
-
-**`tools/pin.py`** turns the versions and tags in `src/modelhearth/defaults/config.toml` into digests, for maintainers,
-in a checkout: `uv run python tools/pin.py` for every image, or with the names of some (`vllm`, `litellm`, `postgres`);
-`--dry-run` only prints. It reads the digests from the registries' API (no Docker needed) and checks LiteLLM's signature
-with cosign, which it downloads into `.build/pin` and checks against the checksum pinned in the script.
-
-**Basalt** publishes no image, so `modelhearth` builds one from its release
-([jesdga95/basalt](https://github.com/jesdga95/basalt/releases)) and gives it a local tag,
-`modelhearth-basalt:<version>-<hash>`. The hash covers the Dockerfile and every pin, so a change to either makes a new
-image and an unchanged one is never built twice. Renovate doesn't propose new releases, because a version without its
-checksum can't be built. To move to another release, at least 14 days old:
-
-1. Set `version` and `release_sha256` in `[basalt]` (`src/modelhearth/defaults/config.toml`). The release page shows
-   the sha256 of `basalt-v<version>-linux-x64.tar.gz`; check it against a download of your own.
-2. Compare the release's `requirements.txt` with the packages in `src/modelhearth/payload/basalt.Dockerfile`. For one
-   that changed, put in the new version and the sha256 of its wheel for Python 3.12 on x86-64 Linux, from its files on
-   PyPI. The build stops on a package or version that isn't there, or a wheel that doesn't match. Another Python
-   (`[basalt.python]`) needs its own wheels' hashes, and a `[basalt.uv]` new enough to know that version.
-3. Compare the release's list of models and the version of its model files (`model_file.py` in its `tools` folder) with `ARCHITECTURES`
-   and `PACK_VERSION` in `src/modelhearth/_basalt.py`, and its `serve --help` with the flags there.
-4. `uv run modelhearth setup` builds the image, then `uv run modelhearth restart model` and `uv run modelhearth test`.
-
-Old images stay on disk until you delete them (`docker image ls modelhearth-basalt`, then `docker image rm`). They share
-the CUDA layers, so each one after the first takes about 0.45 GB.
-
-## Testing and CI
-
-**CI** is one workflow (`ci.yml` in `.github/workflows/`), run on every pull request, into the default branch or any
-other, and on every push to `main` and `feature/*` branches (which collect several pull requests to test together).
-CI can't reach a GPU, WSL or Docker volumes with a model,
-so it checks everything else:
-
-| Job | What it checks |
-|---|---|
-| rules, shell scripts, workflows and compose file | the rules in AGENTS.md that a script can check (`ci/check_repo.py`: pins by digest and exact version, the local model's revision a full commit hash, each `# renovate:` comment matched by `renovate.json`, LF in git, no PowerShell, the paths the README and AGENTS.md name exist, every cloud model gets the privacy and provider filters, model names are `<local\|cloud>/<name>` and each client key's are in the model list, `exclude-newer` of 14 days and a `uv.lock`), then `bash -n` and shellcheck on the scripts, actionlint on the workflows, and `docker compose config` on the compose file as `modelhearth` renders it (`ci/render_compose.py`) |
-| Python (each system) | on Linux, Windows and macOS, with the tools `uv.lock` pins: ruff, mypy (strict), pytest (the settings, the shared modules, the command line, and each part against a fake Docker). On Linux, `pytest --cov` also fails below the coverage floor in `pyproject.toml`, and mypy and pytest run again on the newest Python. Then the package is built as a wheel: installed, outside the checkout, it must have every file it reads (`ci/check_installed.py`), and `config` runs |
-| secret scan | gitleaks over the whole history (`.gitleaks.toml`) |
-| all checks | passes when every other job passed: the one check to require |
-
-**Where it runs:** the `pick` job sends each system's jobs to self-hosted runners
-([runshed](https://github.com/seanmccu/runshed)) while their heartbeat (the repo variables
-`RUNSHED_WINDOWS_SEEN`, `RUNSHED_LINUX_SEEN`, `RUNSHED_MACOS_SEEN`) is under 3 minutes old, else to
-GitHub's `windows-latest`, `ubuntu-latest` or `macos-latest`. On a pull request whose jobs went to GitHub's runners,
-`pick` says so in a comment; that comment is the only reason it has `pull-requests: write`.
-
-To make CI a gate, protect the default branch with a ruleset that requires a pull request and the
-`modelhearth: all checks` job. Requiring that one rather than each job means a job added, renamed or skipped needs no
-change to the ruleset.
-
-**On this PC**, with the stack running: `modelhearth test` checks the local model's health, models and a chat, and LiteLLM
-(`modelhearth test litellm` checks only that part), and exits with code 1 if one
-fails. The checks CI runs, from a checkout (uv installs Python and the pinned tools):
-
-```powershell
-python3 ci/check_repo.py     # the rules; any Python 3.11+
-uv sync --locked
-uv run pytest                # in parallel (-n 0: one at a time); --cov for coverage
-uv run ruff check
-uv run mypy
-```
-
-## Layout
-
-Paths from this project's folder, the top of its repo.
-
-```
-pyproject.toml, uv.lock            the Python package modelhearth and its pinned tools
-src/modelhearth/                   its code: cli.py is the command line, Stack its one entry point (internal)
-  defaults/config.toml             the stack's settings: defaults that work for anyone, and the pins
-  defaults/models.toml             the default model list: the local model, on Basalt and on vLLM
-  _config.py, _settings.py         reading the settings: the defaults and your config.toml on top, checked
-  _setup.py                        modelhearth setup: the card, .wslconfig, the distro, Docker, images, the model
-  _local.py                        modelhearth model: which local models are here, downloading and deleting them
-  _card.py, _hub.py, _disk.py      this computer's card, what Hugging Face has of a model, how much Docker can still store
-  _userconfig.py                   writes a setting or a key's table to your config.toml and keeps the rest
-  _starter.py                      the starter config.toml and models.toml modelhearth setup --models cloud writes
-  _docker.py, _compose.py          Docker natively or in WSL ([docker] mode); the compose project modelhearth, rendered
-  _engine.py, _engines.py          what an engine (the program that runs the local model) tells the rest; which one is used
-  _vllm.py                         the vLLM engine: its flags, what setup fetches for it, startup milestones, activity view
-  _server.py                       the local model's container: start, wait, status, test, activity, for any engine
-  _bench.py                        the benchmarks
-  _project.py                      the compose project's names: its services, volumes and the model's address
-  _basalt.py                       the Basalt engine: its flags, setup, startup milestones, activity view
-  _basalt_image.py                 builds the image Basalt runs in, from payload/basalt.Dockerfile and the [basalt] pins
-  _gateway.py                      LiteLLM's containers: start, recreate, status, test, and the keys in it
-  _keys.py                         the key commands
-  _litellm.py, _tailnet.py         LiteLLM's secrets, keys and smoke test; the tailnet share
-  _models.py                       the model list (models.toml): LiteLLM's config, with every cloud model's provider
-                                   filters
-  payload/host-setup.sh            what setup installs as root on Linux or in WSL (Docker Engine, the NVIDIA toolkit)
-  payload/basalt.Dockerfile        the image Basalt runs in: its release and Python on NVIDIA's CUDA runtime, all pinned
-  payload/basalt_pack.py           checks and downloads a Basalt model file into its volume, run by setup in the image
-  payload/ec_probe.py              WSL2 pinned-memory go/no-go (no downloads), run by setup
-tests/                             its pytest tests (settings/: a user's config.toml and models.toml for them)
-ci/check_installed.py              checks that the installed package has every file it reads
-ci/render_compose.py               renders the compose file from the defaults for CI
-ci/check_repo.py                   checks the project's rules (AGENTS.md): pins, Renovate comments, the provider filters, ...
-tools/pin.py                       for maintainers: pins the images by digest and checks LiteLLM's signature
-renovate.json                      Renovate's rules for this project
-.gitleaks.toml                     the secret scan's settings for this folder
-.gitattributes, .gitignore         line endings, and what git leaves out (backups, secrets, logs, uv's caches)
-.github/                           CI (ci.yml), releases to PyPI (release.yml), the pull request checklist and
-                                   CODEOWNERS (the maintainer's approval is the one that counts)
-```
+| [docs/apps.md](docs/apps.md) | connect an app, a script, another device or another person |
+| [docs/models.md](docs/models.md) | local models: download, switch, delete, add one, tune it, benchmarks |
+| [docs/gateway.md](docs/gateway.md) | keys and budgets, cloud models and the providers they may use, the admin UI |
+| [docs/configuration.md](docs/configuration.md) | your `config.toml` and `models.toml` |
+| [docs/setup.md](docs/setup.md) | what `setup` does, in a script, moving to another computer, removing everything |
+| [docs/cli.md](docs/cli.md) | every command, exit codes, `--json` |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | what `setup` and `start` can stop on, and what to do |
+| [docs/design.md](docs/design.md) | what can reach what, what is pinned, where everything is kept |
+| [docs/development.md](docs/development.md) | work on modelhearth: layout, tests, CI, updates, releases |
