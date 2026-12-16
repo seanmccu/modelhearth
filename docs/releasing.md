@@ -33,7 +33,7 @@ Each PR's description says how to apply it:
 
 | PR updates | Apply it where the stack runs (check out the PR's branch first) |
 |---|---|
-| `[litellm] version` | `uv run python tools/pin.py litellm` (resolves and cosign-verifies the digest), commit `src/modelhearth/defaults/config.toml` to the branch, `uv run modelhearth restart litellm` |
+| `[litellm] version` | `uv run python tools/pin.py litellm` (resolves and cosign-verifies the digest), set `LITELLM_VERSION` in `tests/test_pin.py` (CI fails until then), commit both to the branch, `uv run modelhearth restart litellm` |
 | `[postgres] image` | `uv run modelhearth start litellm` (recreates Postgres) |
 | `[vllm] image`, `[vllm.extension] commit` | `uv run modelhearth model download local/qwen4-35b-a3b-vllm` (pulls the image, puts the extension in its volume), then `uv run modelhearth model use local/qwen4-35b-a3b-vllm` |
 | the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |

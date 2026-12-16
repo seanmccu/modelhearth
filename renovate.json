@@ -49,7 +49,7 @@
       "allowedVersions": "/^1\\.108\\.\\d+$/",
       "addLabels": ["needs-pin"],
       "prBodyNotes": [
-        "**Apply:** this PR changes `[litellm] version` only. On this branch run `uv run python tools/pin.py litellm` (resolves the image digest and checks LiteLLM's cosign signature), commit `src/modelhearth/defaults/config.toml` to this branch, then `uv run modelhearth restart litellm` and `uv run modelhearth test`. Don't merge without the pin commit: the old image would keep running."
+        "**Apply:** this PR changes `[litellm] version` only. On this branch run `uv run python tools/pin.py litellm` (resolves the image digest and checks LiteLLM's cosign signature), set `LITELLM_VERSION` in `tests/test_pin.py` (CI fails until then), commit both to this branch, then `uv run modelhearth restart litellm` and `uv run modelhearth test`. Don't merge without the pin commit: the old image would keep running."
       ]
     },
     {
