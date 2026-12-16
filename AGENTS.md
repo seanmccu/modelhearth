@@ -108,10 +108,10 @@ commit.
 ## Feature branches
 
 Work that takes several PRs and has to be tested as a whole goes into a `feature/<name>` branch off `main`. Each PR
-targets that branch, and the last one takes it to `main` once the maintainer has tested it. Rules for `main` apply to it
-too: changes land through PRs the maintainer merges. The exception is keeping it current: merge `main` into it (never
-rebase or force-push it, open PRs build on it). GitHub requires CI only for `main`, so check that a PR into a
-feature branch is green before it's merged.
+targets that branch, and the last one takes it to `main` once the maintainer has tested it. Changes land in it through
+PRs only, which an agent may merge once their CI has passed: GitHub requires CI only for `main`, so check that yourself.
+The last PR is the maintainer's to review and merge. To keep the branch current, merge `main` into it (never rebase or
+force-push it, open PRs build on it).
 
 ## Commits
 
