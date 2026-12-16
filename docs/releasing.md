@@ -69,19 +69,29 @@ the CUDA layers, so each one after the first takes about 0.45 GB.
 
 ## Releases
 
-Releases go to PyPI from `release.yml` in `.github/workflows/`, through trusted publishing (PyPI trusts that
-workflow in the repo's `pypi` environment, so no token is stored). Each file it uploads carries a
-[PEP 740](https://peps.python.org/pep-0740/) attestation saying which repo, workflow and tag built it, which PyPI
-shows and anyone can verify. Push a tag `vX.Y.Z` matching the version in
-`pyproject.toml` to build and publish the package. Run it by hand with `placeholder` on to publish a `0.0.0` that only
-holds the name, for while the repo is private; it refuses once the name has a release.
+The maintainer decides when there is a release and which version it gets, by [SemVer](https://semver.org). Before 1.0.0, a
+change that breaks the public interface (the commands and their switches, the settings, `--json` output, the exit codes)
+raises the minor version, and everything else the patch.
+
+1. **A pull request for the release,** titled with the version and a short summary. It sets the version in `pyproject.toml`
+   and `uv.lock` (`uv version X.Y.Z` does both), and turns "Unreleased" in `CHANGELOG.md` into the version and its date.
+2. **The tag** `vX.Y.Z` on the merge commit in `main`. It publishes nothing.
+3. **Publishing,** by hand: on GitHub under Actions, choose the workflow `release`, then "Run workflow", and pick the tag
+   under "Use workflow from". It stops when the tag isn't the version in `pyproject.toml`. This can't be undone: PyPI never
+   takes the same version twice.
+4. **A check from outside:** `uv tool install --force --refresh "modelhearth==X.Y.Z"`, then `modelhearth --version`. Right
+   after a release, PyPI may still give the version before to an install without a number.
+
+`release.yml` in `.github/workflows/` uses trusted publishing: PyPI trusts that workflow in the repo's `pypi` environment, so
+no token is stored. Each file it uploads carries a [PEP 740](https://peps.python.org/pep-0740/) attestation that says which
+repo, workflow and tag built it. PyPI shows it, and anyone can verify it.
 
 ## Outside this repo
 
 What the project needs that the repo doesn't hold, so it has to be set up again by hand if it's lost:
 
 - **PyPI's trusted publisher** for `modelhearth`: this repo, `release.yml`, the environment `pypi`. There is no token.
-- **The environment `pypi`** on GitHub, which only `main` and `v*` tags can use.
+- **The environment `pypi`** on GitHub, which only `main` and `v*` tags can use (the workflow itself runs only on a tag).
 - **The rulesets** on GitHub: `main` takes pull requests only, with CI passed and the maintainer's approval, and only an
   admin makes `v*` tags.
 - **Renovate's GitHub App,** installed on this repo. `renovate.json` holds its settings.
