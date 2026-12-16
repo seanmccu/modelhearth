@@ -142,7 +142,7 @@ Claude desktop app sees the same as a real terminal, so `modelhearth` works from
 
 More about keys: [LiteLLM gateway](#litellm-gateway). The image digests are already pinned in
 `src/modelhearth/defaults/config.toml`. From then on,
-`modelhearth start` starts the stack (see Daily use); the top README's "Running both" adds the agent sandboxes.
+`modelhearth start` starts the stack (see Daily use).
 To share it on your tailnet (optional, with Tailscale installed): `modelhearth share start`.
 
 ## Daily use
@@ -695,16 +695,15 @@ the CUDA layers, so each one after the first takes about 0.45 GB.
 
 **CI** is one workflow (`ci.yml` in `.github/workflows/`), run on every pull request, into the default branch or any
 other, and on every push to `main` and `feature/*` branches (which collect several pull requests to test together).
-Every path in it starts at its `PROJECT` folder, `.` here. CI can't reach a GPU, WSL or Docker volumes with a model,
+CI can't reach a GPU, WSL or Docker volumes with a model,
 so it checks everything else:
 
 | Job | What it checks |
 |---|---|
-| what changed | on a pull request, whether it changes the project; the other jobs skip if not |
-| rules, shell scripts and compose file | the rules in AGENTS.md that a script can check (`ci/check_repo.py`: pins by digest and exact version, the local model's revision a full commit hash, each `# renovate:` comment matched by `renovate.json`, LF in git, no PowerShell, the paths the README and AGENTS.md name exist, every cloud model gets the privacy and provider filters, model names are `<local\|cloud>/<name>` and each client key's are in the model list, `exclude-newer` of 14 days and a `uv.lock`), then `bash -n` and shellcheck on the scripts, and `docker compose config` on the compose file as `modelhearth` renders it (`ci/render_compose.py`) |
-| Python (each system) | on Linux, Windows and macOS, with the tools `uv.lock` pins: ruff, mypy (strict), pytest (the settings, the shared modules, the command line, and each part against a fake Docker). On Linux, `pytest --cov` also fails below the coverage floor in `pyproject.toml`. Then the package is built as a wheel and its `config` runs installed, outside the checkout |
+| rules, shell scripts, workflows and compose file | the rules in AGENTS.md that a script can check (`ci/check_repo.py`: pins by digest and exact version, the local model's revision a full commit hash, each `# renovate:` comment matched by `renovate.json`, LF in git, no PowerShell, the paths the README and AGENTS.md name exist, every cloud model gets the privacy and provider filters, model names are `<local\|cloud>/<name>` and each client key's are in the model list, `exclude-newer` of 14 days and a `uv.lock`), then `bash -n` and shellcheck on the scripts, actionlint on the workflows, and `docker compose config` on the compose file as `modelhearth` renders it (`ci/render_compose.py`) |
+| Python (each system) | on Linux, Windows and macOS, with the tools `uv.lock` pins: ruff, mypy (strict), pytest (the settings, the shared modules, the command line, and each part against a fake Docker). On Linux, `pytest --cov` also fails below the coverage floor in `pyproject.toml`, and mypy and pytest run again on the newest Python. Then the package is built as a wheel: installed, outside the checkout, it must have every file it reads (`ci/check_installed.py`), and `config` runs |
 | secret scan | gitleaks over the whole history (`.gitleaks.toml`) |
-| all checks | passes when every other job passed or skipped: the one check to require |
+| all checks | passes when every other job passed: the one check to require |
 
 **Where it runs:** the `pick` job sends each system's jobs to self-hosted runners
 ([runshed](https://github.com/seanmccu/runshed)) while their heartbeat (the repo variables
@@ -761,10 +760,11 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   payload/basalt_pack.py           checks and downloads a Basalt model file into its volume, run by setup in the image
   payload/ec_probe.py              WSL2 pinned-memory go/no-go (no downloads), run by setup
 tests/                             its pytest tests (settings/: a user's config.toml and models.toml for them)
+ci/check_installed.py              checks that the installed package has every file it reads
 ci/render_compose.py               renders the compose file from the defaults for CI
 ci/check_repo.py                   checks the project's rules (AGENTS.md): pins, Renovate comments, the provider filters, ...
 tools/pin.py                       for maintainers: pins the images by digest and checks LiteLLM's signature
-renovate.json                      Renovate's rules for this project, written for its own repo (the top renovate.json is built from it)
+renovate.json                      Renovate's rules for this project
 .gitleaks.toml                     the secret scan's settings for this folder
 .gitattributes, .gitignore         line endings, and what git leaves out (backups, secrets, logs, uv's caches)
 .github/                           CI (ci.yml), releases to PyPI (release.yml), the pull request checklist and

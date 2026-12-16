@@ -49,11 +49,9 @@ MODEL_NAME = re.compile(r"^(local|cloud)/[a-z0-9][a-z0-9.-]*$")
 MODEL_SETTING = re.compile(r"keys\.[^.]+\.models")
 # .\x.ps1 or .\folder\x.ps1 in a doc: a script the project doesn't have
 SCRIPT_RE = re.compile(r"\.\\((?:[\w-]+\\)*)([A-Za-z][\w-]*)\.ps1")
-# A path a doc names, from the project's folder (the top of its repo). One that starts with the folder's name
-# (stack/src/...) is a path from a bigger repo the project once lived in: wrong in its own.
-DOC_PATH_RE = re.compile(r"(?<![\w./-])((?:stack/)?(?:src|tests|ci|tools)/[\w./-]+\.(?:ps1|sh|py|ya?ml|json|md|toml)"
+# A path a doc names, from the top of the repo
+DOC_PATH_RE = re.compile(r"(?<![\w./-])((?:src|tests|ci|tools)/[\w./-]+\.(?:ps1|sh|py|ya?ml|json|md|toml)"
                          r"|\.github/[\w./-]+\.ya?ml)")
-FOLDER_PREFIX = "stack/"
 MIN_AGE = re.compile(r'(?m)^exclude-newer\s*=\s*"(\d+) days"')
 
 
@@ -78,7 +76,7 @@ def read_models(root: Path) -> list[dict[str, object]]:
 
 
 def git_files(root: Path, *patterns: str) -> list[str]:
-    """Paths from root that git tracks; root may be a folder of a bigger repo."""
+    """Paths from root that git tracks."""
     out = subprocess.run(["git", "-C", str(root), "ls-files", "--", *(patterns or ["."])],
                          capture_output=True, text=True, check=True).stdout
     return out.splitlines()
@@ -144,10 +142,7 @@ def doc_problems(root: Path, name: str, content: str) -> list[str]:
             problems.append(f"{where}: names .\\{m.group(1)}{m.group(2)}.ps1, but the project has no "
                             "PowerShell scripts")
         for m in DOC_PATH_RE.finditer(line):
-            if m.group(1).startswith(FOLDER_PREFIX):
-                problems.append(f"{where}: names {m.group(1)}; paths here start at the project's folder "
-                                f"({m.group(1).removeprefix(FOLDER_PREFIX)})")
-            elif not (root / m.group(1)).exists():
+            if not (root / m.group(1)).exists():
                 problems.append(f"{where}: names {m.group(1)}, which doesn't exist")
     return problems
 
