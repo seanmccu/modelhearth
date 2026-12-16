@@ -32,8 +32,9 @@ Paths below are from this folder, the top of the repo; docs and messages name fi
 
 ## Keep the docs current
 
-The README is for someone new: what it is, what it needs, install, first chat, daily commands. It stays about 150 lines.
-Everything else is in `docs/`, a page for each subject. Write for a stranger: no one person's computer, apps, prices or
+The README is for someone new: what it is and why, what it needs, install, first chat, daily commands, and a short section on
+each subject that links to its page. It stays about 200 lines. Everything else is in `docs/`, a page for each subject. PyPI
+shows the README too, and relative links are broken there, so its links are full GitHub addresses. Write for a stranger: no one person's computer, apps, prices or
 other projects.
 
 Update them when a change makes them wrong or incomplete, in the same change. Check at least:

@@ -1,6 +1,6 @@
 # Setup
 
-How to install it is in the [README](../README.md#install). This page says what `modelhearth setup` does, and covers the
+How to install it is in the [README](../README.md#getting-started). This page says what `modelhearth setup` does, and covers the
 less common cases.
 
 `setup` checks each thing first and only changes what is missing, so you can run it again at any time.

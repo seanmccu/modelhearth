@@ -44,7 +44,7 @@ answer = client.chat.completions.create(
 print(answer.choices[0].message.content)
 ```
 
-With PowerShell or `curl`: [README](../README.md#first-chat).
+With PowerShell or `curl`: [README](../README.md#getting-started).
 
 ## Open WebUI
 
