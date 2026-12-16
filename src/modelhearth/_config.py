@@ -301,6 +301,19 @@ class Values:
             return 0.0
         return float(value)
 
+    def flag(self, path: str | Key) -> bool:
+        """A required true or false (False when it is missing or wrong: check() then fails)."""
+        value, name = self._get(path)
+        if value is MISSING:
+            self.problem(f"{self.source} has no {name}")
+            return False
+        if isinstance(value, str) and name != dotted(key_of(path)):   # from an environment variable
+            value = {"true": True, "false": False}.get(value.strip().lower(), value)
+        if not isinstance(value, bool):
+            self.problem(f"{name} must be true or false, not '{value}'")
+            return False
+        return value
+
     def choice(self, path: str | Key, options: tuple[str, ...], *, required: bool = True, default: str = "") -> str:
         value = self.text(path, required=required, default=default)
         if value and value not in options:

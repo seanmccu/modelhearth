@@ -14,13 +14,13 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import _config, _models, _pin, _starter
+from . import _config, _models, _pin, _starter, _userconfig
 from ._errors import ModelhearthError, NotRunning, SettingsError
 from ._http import UrllibHttp
 from ._paths import home_dir
 from ._report import Level, Line, Report
 from ._runner import SubprocessRunner
-from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, HOME_ENV_VAR, Part, Settings, load_settings
+from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, ENV_PREFIX, HOME_ENV_VAR, Part, Settings, load_settings
 from ._stack import Stack
 from ._types import PinResult
 
@@ -52,9 +52,10 @@ def _skip(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=PROG,
-        description="A local AI stack: a local model on an NVIDIA GPU, LiteLLM as the gateway to local and cloud "
-                    "models, and Open WebUI, in Docker, shared on your tailnet.",
-        epilog="Parts: model (the local model), litellm (with its Postgres), openwebui.")
+        description="A local AI stack in Docker: a local model on an NVIDIA GPU, and LiteLLM as the gateway to local "
+                    "and cloud models. Optional: Open WebUI, a chat app, and sharing on your tailnet with Tailscale.",
+        epilog="Parts: model (the local model), litellm (with its Postgres), openwebui (optional: setup --openwebui no "
+               "turns it off, and the commands then leave it out).")
     p.add_argument("--config", type=Path, metavar="FILE",
                    help=f"your config.toml, read on top of the defaults (default: {CONFIG_ENV_VAR}, else "
                         f"~/.{APP_NAME}/config.toml when there is one)")
@@ -72,6 +73,9 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--models", choices=["local", "cloud"],
                    help="local: the local model (an NVIDIA GPU); cloud: cloud models only, with a starter "
                         "config.toml and models.toml. Asked on a first setup in a terminal when left out")
+    c.add_argument("--openwebui", choices=["yes", "no"],
+                   help="whether to run Open WebUI, the optional chat app: written to your config.toml when it changes "
+                        "the setting. Asked on a first setup in a terminal when left out")
     _skip(cmd("start", "start the parts and wait until they answer"))
     _skip(cmd("stop", "stop the parts (their data stays)"))
     c = cmd("status", "one line per part, and the tailnet shares")
@@ -91,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("names", nargs="+", metavar="name", help="a client, as in [litellm.keys.<name>]")
     cmd("sync-keys", "make the missing client keys and apply each key's models (start does it too)")
     cmd("openrouter-key", "store OpenRouter's API key for the cloud models (piped in, or typed without showing it)")
-    c = cmd("share", "share LiteLLM's /v1 and Open WebUI on the tailnet")
+    c = cmd("share", "share LiteLLM's /v1, and Open WebUI when it's on, on the tailnet (optional: needs Tailscale)")
     which = c.add_mutually_exclusive_group()
     which.add_argument("--stop", action="store_true", help="stop sharing")
     which.add_argument("--status", action="store_true", help="list every share on this computer")
@@ -234,39 +238,69 @@ def _defaults(args: argparse.Namespace) -> Path:
     return args.defaults.resolve() if args.defaults else DEFAULTS
 
 
+def _ask(question: str, prompt: str, answers: dict[str, str], out: TextIO) -> str:
+    """Asks until the reply is one of answers, and returns what that one stands for."""
+    print(question, file=out)
+    while True:
+        reply = input(prompt).strip().lower()
+        if reply in answers:
+            return answers[reply]
+
+
 def _setup_settings(args: argparse.Namespace, out: TextIO) -> tuple[Settings, bool]:
-    """setup's question: the local model, or cloud models only with a starter config.toml and
-    models.toml. Asked only on a first setup (no config.toml of the user's found) in a terminal; --models answers it
-    ahead. On a Mac, which can't run the local model (it needs an NVIDIA GPU), cloud is the answer without asking.
+    """setup's questions, asked only on a first setup (no config.toml of the user's found) in a terminal:
+    - the local model, or cloud models only with a starter config.toml and models.toml. --models answers it ahead. On a
+      Mac, which can't run the local model (it needs an NVIDIA GPU), cloud is the answer without asking.
+    - whether to run Open WebUI. --openwebui answers it ahead, and on a later setup changes it.
     Returns the settings to set up with, and whether to ask for OpenRouter's key."""
-    choice = args.models
-    if choice != "cloud":
-        settings = load_settings(args.config, defaults=_defaults(args))
-        if choice == "local" or settings.config is not None or not _interactive():
-            return settings, False
-        if _on_a_mac():
-            print("A Mac can't run the local model (it needs an NVIDIA GPU): setting up cloud models only "
-                  "(through OpenRouter)", file=out)
-            choice = "cloud"
-        else:
-            print("Run a local model on this computer's NVIDIA GPU, or cloud models only (through OpenRouter)?",
-                  file=out)
-        while choice not in ("local", "cloud"):
-            choice = input("local or cloud: ").strip().lower()
-        if choice == "local":
-            return settings, False
-    # Before reading the settings: the file named may not be there yet
+    # Where the user's config.toml is, or will be: the file named may not be there yet
     named = args.config or (Path(os.environ[CONFIG_ENV_VAR]) if os.environ.get(CONFIG_ENV_VAR) else None)
     config = named or home_dir(APP_NAME, HOME_ENV_VAR) / _config.CONFIG_NAME
-    written = _starter.write_starter(config)
-    for path in written:
-        print(f"    ok wrote {path}", file=out)
-    if not written:
-        print(f"    ok {config} and its model list are already there; kept them", file=out)
-    if args.config is not None:
-        print(f"    Your settings are in {config}: give --config {config} to every modelhearth command, or set "
-              f"{CONFIG_ENV_VAR} to it", file=out)
-    return load_settings(config, defaults=_defaults(args)), bool(written) and _interactive()
+    models, openwebui = args.models, args.openwebui
+    settings = None if models == "cloud" else load_settings(args.config, defaults=_defaults(args))
+    # Every question before anything is written, so stopping at one leaves a first setup to start over
+    if _interactive() and not config.is_file():
+        if models is None and _on_a_mac():
+            print("A Mac can't run the local model (it needs an NVIDIA GPU): setting up cloud models only "
+                  "(through OpenRouter)", file=out)
+            models = "cloud"
+        elif models is None:
+            models = _ask("Run a local model on this computer's NVIDIA GPU, or cloud models only (through "
+                          "OpenRouter)?", "local or cloud: ", {"local": "local", "cloud": "cloud"}, out)
+        if openwebui is None:
+            openwebui = _ask("Run Open WebUI too, a chat app in the browser? It's optional: other apps use the models "
+                             "through LiteLLM without it.", "yes or no (Enter: yes): ",
+                             {"": "yes", "y": "yes", "yes": "yes", "n": "no", "no": "no"}, out)
+    ask_key = False
+    if models == "cloud":
+        written = _starter.write_starter(config)
+        for path in written:
+            print(f"    ok wrote {path}", file=out)
+        if not written:
+            print(f"    ok {config} and its model list are already there; kept them", file=out)
+        if args.config is not None:
+            print(f"    Your settings are in {config}: give --config {config} to every modelhearth command, or set "
+                  f"{CONFIG_ENV_VAR} to it", file=out)
+        settings = load_settings(config, defaults=_defaults(args))
+        ask_key = bool(written) and _interactive()
+    assert settings is not None
+    if openwebui is not None:
+        settings = _set_openwebui(settings, config, openwebui == "yes", _defaults(args), out)
+    return settings, ask_key
+
+
+def _set_openwebui(settings: Settings, config: Path, on: bool, defaults: Path, out: TextIO) -> Settings:
+    """The settings with Open WebUI on or off: written to the user's config.toml when they say otherwise."""
+    if settings.openwebui.enabled == on:
+        return settings
+    variable = _config.env_name(ENV_PREFIX, ("openwebui", "enabled"))
+    if variable in os.environ:
+        raise SettingsError([f"the environment variable {variable} is {os.environ[variable]}, which wins over "
+                             "config.toml: unset it first"])
+    _userconfig.check_list(config, settings.litellm.models_file, "modelhearth setup --openwebui")
+    _userconfig.write(config, "openwebui", "enabled", on, "modelhearth setup")
+    print(f"    ok {_userconfig.line('enabled', on)} under [openwebui] in {config}", file=out)
+    return load_settings(config, defaults=defaults)
 
 
 def _ask_openrouter_key(stack: Stack, out: TextIO) -> None:

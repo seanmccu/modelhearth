@@ -58,8 +58,8 @@ def test_the_openrouter_key_goes_into_litellm_env(tmp_path: Path) -> None:
         stack.set_openrouter_key("two words")
 
 
-def _args(models: str | None, config: Path | None = None) -> argparse.Namespace:
-    return argparse.Namespace(models=models, config=config, defaults=None)
+def _args(models: str | None, config: Path | None = None, openwebui: str | None = None) -> argparse.Namespace:
+    return argparse.Namespace(models=models, config=config, defaults=None, openwebui=openwebui)
 
 
 def test_setup_asks_in_a_terminal_and_writes_the_starter(home: Path, tmp_path: Path,
@@ -67,12 +67,12 @@ def test_setup_asks_in_a_terminal_and_writes_the_starter(home: Path, tmp_path: P
     """A first setup: no config.toml in the home folder yet, so the starter goes there."""
     monkeypatch.setattr(cli, "_interactive", lambda: True)
     monkeypatch.setattr(cli, "_on_a_mac", lambda: False)   # CI's macOS runner too
-    answers = iter(["", "maybe", "cloud"])
+    answers = iter(["", "maybe", "cloud", "perhaps", ""])
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     out = io.StringIO()
     settings, ask_key = cli._setup_settings(_args(None), out)
     assert ask_key and settings.config == home / "config.toml" and settings.local_model is None
-    assert settings.litellm.models_file == home / "models.toml"
+    assert settings.litellm.models_file == home / "models.toml" and settings.openwebui.enabled   # Enter: yes
     assert "--config" not in out.getvalue()   # the home folder's is found without being named
 
     keys = iter(["or-typed-key"])
@@ -89,10 +89,10 @@ def test_setup_asks_in_a_terminal_and_writes_the_starter(home: Path, tmp_path: P
 
 
 def test_setup_on_a_mac_takes_cloud_without_asking(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A Mac can't run the local model, so its first setup writes the starter without the question."""
+    """A Mac can't run the local model, so its first setup writes the starter without that question."""
     monkeypatch.setattr(cli, "_interactive", lambda: True)
     monkeypatch.setattr(cli, "_on_a_mac", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked"))
+    monkeypatch.setattr("builtins.input", lambda prompt: "y" if "yes or no" in prompt else pytest.fail("asked"))
     out = io.StringIO()
     settings, ask_key = cli._setup_settings(_args(None), out)
     assert ask_key and settings.config == home / "config.toml" and settings.local_model is None
@@ -110,7 +110,7 @@ def test_setup_asks_nothing_with_a_config_or_without_a_terminal(home: Path, tmp_
     mine.write_text("")
     settings, ask_key = cli._setup_settings(_args(None, mine), io.StringIO())
     assert (settings.config, ask_key) == (mine, False)
-    settings, ask_key = cli._setup_settings(_args("local"), io.StringIO())
+    settings, ask_key = cli._setup_settings(_args("local", openwebui="yes"), io.StringIO())
     assert (settings.config, ask_key, settings.local_model is not None) == (None, False, True)
     assert not (home / "config.toml").exists()
 

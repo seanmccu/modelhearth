@@ -86,6 +86,13 @@ swap = ""
 
 # ---- Open WebUI (a container in the compose project modelhearth) ------------------------------
 [openwebui]
+# Whether this stack runs Open WebUI, a chat app in the browser: true or false. It is optional: LiteLLM serves every
+# other client without it. modelhearth setup asks on a first setup; modelhearth setup --openwebui yes (or no) writes
+# your answer to your config.toml later. With false, modelhearth setup doesn't download its image, start, test and share
+# leave it out, and no new LiteLLM key is made for it. Its accounts, chats and key stay for when it's on again.
+# After turning it off: modelhearth stop --skip model,litellm stops one that runs. After turning it on: modelhearth
+# setup, then modelhearth start.
+enabled = true
 # Published on loopback only, like LiteLLM; the tailnet reaches it through modelhearth share.
 # Apply with modelhearth restart openwebui, then modelhearth share (its tailnet share points at this port).
 port = 3000

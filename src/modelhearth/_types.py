@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from ._settings import Part
 
-# off: not used (a cloud-only stack has no local model)
+# off: not used (a cloud-only stack has no local model, and Open WebUI can be turned off)
 PartState = Literal["running", "starting", "stopped", "missing", "off"]
 
 

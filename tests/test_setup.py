@@ -158,7 +158,9 @@ def test_tailscale_is_optional(tmp_path: Path) -> None:
     world = SetupWorld(wsl=False)
     stack = setup_stack(tmp_path, world, platform="linux")
     done_before(tmp_path)
-    assert "Tailscale not found: only needed to share" in text(stack.setup())
+    report = stack.setup()
+    assert "Tailscale isn't installed. It's optional: only modelhearth share needs it" in text(report)
+    assert not any("Tailscale" in line.text for line in report.warnings)
     stack._which = lambda name: "/usr/bin/tailscale" if name == "tailscale" else None
     assert "Tailscale found (modelhearth share)" in text(stack.setup())
 
