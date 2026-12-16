@@ -11,9 +11,10 @@ modelhearth sets all of that up with one command, and runs it:
 - **Fast on your card,** thanks to [Basalt](https://github.com/jesdga95/basalt), the open-source engine that runs the default
   model. On an RTX 5070 Ti with 16 GB, Qwen4 35B-A3B writes over 200 tokens a second: about three times as fast as our vLLM
   setup for the same model ([benchmarks](https://github.com/seanmccu/modelhearth/blob/main/docs/models.md#benchmarks)).
-- **Models bigger than your card.** With some models, the parts that don't fit on the card can stay in RAM. Basalt does that
-  by itself. vLLM does it with [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache), an open-source extension
-  by [Nick Pape](https://github.com/nick-pape), who also helped with the tuning.
+- **Models bigger than your card.** A mixture-of-experts model is mostly experts: small networks, of which it uses only a few
+  for each token. The ones that don't fit on your card stay in RAM. Basalt does that by itself. vLLM does it with
+  [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache), an open-source extension by
+  [Nick Pape](https://github.com/nick-pape), who also helped with the tuning.
 - **Little to set up.** `modelhearth setup` checks your card, installs what is missing, and downloads an engine and a model
   with settings that were tested together.
 - **Local and cloud models at one address,** through [LiteLLM](https://github.com/BerriAI/litellm), the open-source gateway
@@ -125,7 +126,7 @@ your other devices ── Tailscale ──► the gateway ──► the local mo
 
 - **The local model** runs on [Basalt](https://github.com/jesdga95/basalt), or on
   [vLLM](https://github.com/vllm-project/vllm) for models that Basalt doesn't have. Qwen4 35B-A3B is a mixture-of-experts
-  model: the parts that don't fit on the card stay in RAM.
+  model: the experts that don't fit on the card stay in RAM.
 - **The gateway** is [LiteLLM](https://github.com/BerriAI/litellm). It checks each key, counts what it spends, and passes the
   request on.
 - **Everything runs in Docker,** on Windows inside WSL 2. Why it's built this way: [docs/design.md](https://github.com/seanmccu/modelhearth/blob/main/docs/design.md#decisions).
