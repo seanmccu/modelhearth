@@ -40,6 +40,15 @@ it goes on working. Otherwise use another model, or update modelhearth.
 
 **A download was cut off.** Run the command again. It goes on where it stopped.
 
+**"this computer has an Open WebUI already".** `setup` only installs a first one. To use the one you have with
+modelhearth: [apps.md](apps.md#one-you-have-already).
+
+**"another program answers on http://localhost:3000".** Open WebUI needs that port. Stop the other program, then run
+`modelhearth setup --open-webui` again. To use another port, install it [by hand](apps.md#by-hand).
+
+**Open WebUI "doesn't answer".** `setup` prints the command that shows its log. A slow computer may only need more time:
+open `http://localhost:3000` after a few minutes.
+
 ## Start
 
 **"other programs use ... of the card's memory".** The local model starts with less of it on the card, and writes

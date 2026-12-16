@@ -83,6 +83,11 @@ class World:
         self.in_folder = 0                  # bytes in a model's folder
         self.missing: set[str] = set()      # images that aren't here
         self.removed: list[str] = []        # folders deleted from the models volume
+        # Open WebUI: the files in ~/open-webui in WSL, the containers docker ps lists (name, image, state, project,
+        # folder), what its compose up exits with, whether it answers then, and another program on its port
+        self.webui_files: dict[str, str] = {}
+        self.containers: list[tuple[str, str, str, str, str]] = []
+        self.webui_code, self.webui_healthy, self.on_3000 = 0, True, False
 
     # vLLM's state
 
@@ -103,7 +108,7 @@ class World:
         if args[:4] == ("wsl.exe", "-d", "Ubuntu", "--exec"):
             inner = args[4:]
             if inner[0] != "docker":
-                return self._wsl(inner, args)
+                return self._wsl(inner, args, input)
             args = inner
         if args[0] == "nvidia-smi":
             return self._gpu(args)
@@ -112,7 +117,20 @@ class World:
 
     def interactive(self, args: Sequence[str], *, input: str | None = None) -> int:
         self.calls.append(tuple(args))
+        if "compose" in args:
+            return self._webui_up(tuple(args))
         return 0
+
+    def _webui_up(self, args: tuple[str, ...]) -> int:
+        """docker compose -f <folder>/compose.yaml up -d"""
+        path = args[args.index("-f") + 1]
+        assert args[-2:] == ("up", "-d") and path.replace("\\", "/").endswith("/open-webui/compose.yaml"), args
+        if self.webui_code == 0:
+            folder = path.removesuffix("/compose.yaml")
+            self.containers.append(("open-webui-open-webui-1", "ghcr.io/open-webui/open-webui:v0", "running",
+                                    "open-webui", folder))
+            self.volumes.add("open-webui_data")
+        return self.webui_code
 
     def spawn(self, args: Sequence[str]) -> None:
         self.spawned.append(tuple(args))
@@ -131,7 +149,7 @@ class World:
             values["memory.used"] = str(self.vram.pop(0) if len(self.vram) > 1 else self.vram[0])
         return self._done(args, ", ".join(values[f] for f in asked) + "\n")
 
-    def _wsl(self, inner: tuple[str, ...], args: tuple[str, ...]) -> Completed:
+    def _wsl(self, inner: tuple[str, ...], args: tuple[str, ...], input: str | None = None) -> Completed:
         if inner[0] == "/usr/lib/wsl/lib/nvidia-smi":
             return self._gpu(inner)
         if inner[0] == "cat" and inner[1] == "/proc/meminfo":
@@ -145,6 +163,14 @@ class World:
             return self._done(args, wsl_path(inner[2]) + "\n")
         assert inner[:2] == ("sh", "-c"), inner
         script = inner[2]
+        if "/open-webui" in script:
+            if "ls -A" in script:
+                return self._done(args, "\n".join(["/home/me/open-webui", *self.webui_files]) + "\n")
+            name = script.rpartition("/")[2].strip('"') if script.startswith("cat ") else script.split('"')[-2]
+            if input is not None:
+                assert "umask 077" in script
+                self.webui_files[name] = input
+            return self._done(args, self.webui_files[name])
         if "api_key" in script:
             return self._done(args, "")
         if "echo $HOME" in script:
@@ -185,6 +211,9 @@ class World:
         if d[:3] == ("ps", "--filter", "publish=8000"):
             return self._done(args, "".join(f"{n}\n" for n in self.on_8000)
                               + ("modelhearth-model-1\n" if "model" in self.running else ""))
+        if d[:2] == ("ps", "--all"):
+            ours = [(f"modelhearth-{s}-1", "x", "running", "modelhearth", "/x") for s in sorted(self.running)]
+            return self._done(args, "".join("\t".join(row) + "\n" for row in [*ours, *self.containers]))
         if d[0] == "ps":
             return self._done(args, "litellm\nlitellm-db\n")
         if d[0] == "logs":
@@ -246,6 +275,10 @@ class World:
             return self._answer(200, self.hub) if self.hub else self._answer(404, {"error": "Repository not found"})
         if url.startswith("http://localhost:8000"):
             return self._vllm(method, url[len("http://localhost:8000"):], json)
+        if url.startswith("http://localhost:3000"):
+            if not self.on_3000 and not (self.webui_healthy and self.containers):
+                raise NotRunning("nothing on 3000")
+            return self._answer(200, {"status": True})
         assert url.startswith("http://localhost:4000"), url
         path = url[len("http://localhost:4000"):]
         if "litellm" not in self.running:

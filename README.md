@@ -17,8 +17,8 @@ It's for you if you want to use the same models from several apps or devices, kn
 rebuild the whole setup with one command. Every image, package and model is pinned to an exact version, and cloud models
 only go to providers that don't keep your prompts or train on them.
 
-It is not a chat app. You connect the apps you already use, or a chat page in your browser with a file that is ready for
-it: [docs/apps.md](docs/apps.md).
+It is not a chat app. You connect the apps you already use: [docs/apps.md](docs/apps.md). If you don't have one,
+`modelhearth setup` can install [Open WebUI](docs/apps.md#open-webui), a chat page in your browser, as an app of its own.
 
 ## What you need
 
@@ -67,7 +67,7 @@ modelhearth setup
 It looks at your graphics card and asks whether you want the local model or cloud models only. It says how large each
 download is and asks before it starts (about 36 GB for the default local model). On Windows and Linux it asks for your
 Linux password to install Docker. When it stops, it says what to do. Then run it again: it only does what's still
-missing. At the end it offers to start everything.
+missing. At the end it offers to start everything, and to install Open WebUI if you want a chat page in your browser.
 
 ## First chat
 

@@ -19,6 +19,9 @@ less common cases.
 6. **Asks, then downloads the engine and the model.** It shows how large each is and how much space is free: about 2 GB and
    34 GB for the default model, which take about 40 GB on the disk. A download that was cut off goes on where it stopped.
 7. **Offers to start everything.**
+8. **Offers [Open WebUI](apps.md#open-webui),** a chat page in your browser, when the gateway runs and this computer has
+   none. It is an app of its own. After a no, `setup` doesn't ask again: `modelhearth setup --open-webui` installs it
+   whenever you want.
 
 WSL has to restart for a new memory limit and for systemd. That ends everything that runs in WSL, so `setup` asks first
 when something does.
@@ -32,9 +35,11 @@ After a no to a download, `setup` finishes the rest. `modelhearth model download
 | `--models local` or `--models cloud` | answers the first question |
 | `--yes` | agrees to the downloads and to a restart of WSL |
 | `--skip-model` | leaves the local model and its engine out |
+| `--open-webui` | also installs Open WebUI, without asking. It starts the gateway when that doesn't run |
 
-Without a terminal and without one of the last two, `setup` does everything else, says what is missing and exits 1. It
-never starts the stack by itself. For cloud models, pipe the OpenRouter key in from wherever you keep your secrets:
+Without a terminal and without `--yes` or `--skip-model`, `setup` does everything else, says what is missing and exits 1.
+It never starts the local model by itself, and the gateway only for `--open-webui`. For cloud models, pipe the OpenRouter
+key in from wherever you keep your secrets:
 
 ```sh
 modelhearth setup --models cloud --yes
@@ -84,7 +89,8 @@ prints them, to put in your apps. What was spent isn't moved either. Store your 
 ## Removing everything
 
 This deletes the models, the keys and what was spent, and can't be undone. If you want to keep them, copy your
-`config.toml` and `models.toml` first.
+`config.toml` and `models.toml` first. If you installed Open WebUI, [remove it](apps.md#open-webui) first, or keep it for
+other models: it stays in the network `modelhearth_default`, which the last command then can't delete.
 
 ```powershell
 modelhearth share stop

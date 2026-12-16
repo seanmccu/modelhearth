@@ -18,6 +18,8 @@ EXT_VOLUME = "vllm-ext"          # the expert-cache extension, a git checkout of
 CACHE_VOLUME = "vllm-cache"      # vLLM's compile cache (makes every boot after the first faster)
 BASALT_VOLUME = "basalt"         # Basalt's home folder: its engine log, and what it keeps between starts
 VOLUMES = (DB_VOLUME, MODEL_VOLUME, EXT_VOLUME, CACHE_VOLUME, BASALT_VOLUME)
+# How to connect an app, for the messages
+APPS_PAGE = "https://github.com/seanmccu/modelhearth/blob/main/docs/apps.md"
 
 
 def volume(name: str) -> str:

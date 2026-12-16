@@ -117,6 +117,8 @@ class SetupWorld(World):
             self.downloads += 1
             self.model_in_volume = True
             return 0
+        if inner[:2] == ("docker", "compose"):
+            return self._webui_up(inner)
         raise AssertionError(f"unexpected interactive {a}")
 
 
@@ -447,7 +449,7 @@ def test_setup_offers_to_start(tmp_path: Path) -> None:
         folder.mkdir()
         stack = setup_stack(folder, world)
         done_before(folder)
-        report = stack.setup(ask_start=lambda question, answer=answer: answer)
+        report = stack.setup(ask_after=lambda question, answer=answer: answer and "Start" in question)
         assert report.ok, text(report)
         assert world.running == ({"model", "litellm", "db"} if answer else set())
         assert ("address for the apps on this computer: http://localhost:4000/v1" in text(report)) == answer

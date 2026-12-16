@@ -1,5 +1,7 @@
-# Open WebUI, a chat app in the browser, next to modelhearth. How to use it: docs/apps.md, "Open WebUI".
-# It reads OPENAI_API_KEY (a key from modelhearth) and WEBUI_SECRET_KEY from a file .env beside this one.
+# Open WebUI, a chat app in the browser, next to modelhearth. It is an app of its own: update it and back it up yourself.
+# modelhearth setup --open-webui saves this as compose.yaml, and docs/apps.md ("Open WebUI") says how to do it by hand.
+# OPENAI_API_KEY (a key from modelhearth) and WEBUI_SECRET_KEY are in a file .env beside this one. They come in through
+# env_file, since a variable of the same name in your shell would win over ${OPENAI_API_KEY} here.
 name: open-webui
 services:
   open-webui:
@@ -7,10 +9,9 @@ services:
     restart: unless-stopped
     # This computer only: the first account anyone makes is the administrator
     ports: ["127.0.0.1:3000:8080"]
+    env_file: .env
     environment:
       OPENAI_API_BASE_URL: http://litellm:4000/v1
-      OPENAI_API_KEY: ${OPENAI_API_KEY:?put a key from modelhearth in .env}
-      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?put a long random text in .env}
       ENABLE_OLLAMA_API: "False"
     volumes: ["data:/app/backend/data"]
     networks: [modelhearth_default]
