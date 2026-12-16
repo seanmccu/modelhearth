@@ -87,7 +87,9 @@ Then search them and the commands' `--help` for the old name or value before cal
   script sent to bash in WSL or a container.
 - The package keeps what it makes in its home folder, `~/.modelhearth`, not under `%LOCALAPPDATA%`: some apps that run
   agents keep their own copy of `%LOCALAPPDATA%` (the Claude desktop app does), and what a tool stored there from
-  such an app was invisible to a real terminal. Keep new files there too.
+  such an app was invisible to a real terminal. Keep new files there too. The one exception is Open WebUI, which `setup`
+  can install as an app of its own: its files are in `~/open-webui` where Docker runs, and nothing else in the package
+  may start, stop, change or delete it.
 - A key's models and budget in `[keys.<name>]` win over what LiteLLM's admin UI has: every `start` applies them. Keys
   never go in a URL or a log: look one up by its sha256 (`LiteLLMAdmin.info`).
 

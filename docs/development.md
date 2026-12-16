@@ -64,6 +64,7 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   _local.py                        modelhearth model: which local models are here, downloading and deleting them
   _card.py, _hub.py, _disk.py      this computer's card, what Hugging Face has of a model, how much Docker can still store
   _userconfig.py                   writes a setting or a key's table to your config.toml and keeps the rest
+  _openwebui.py                    installs Open WebUI as an app of its own, at the end of setup
   _starter.py                      the starter config.toml and models.toml modelhearth setup --models cloud writes
   _docker.py, _compose.py          Docker natively or in WSL ([docker] mode); the compose project modelhearth, rendered
   _engine.py, _engines.py          what an engine (the program that runs the local model) tells the rest; which one is used
@@ -81,6 +82,7 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   payload/host-setup.sh            what setup installs as root on Linux or in WSL (Docker Engine, the NVIDIA toolkit)
   payload/basalt.Dockerfile        the image Basalt runs in: its release and Python on NVIDIA's CUDA runtime, all pinned
   payload/basalt_pack.py           checks and downloads a Basalt model file into its volume, run by setup in the image
+  payload/compose.open-webui.yaml  Open WebUI's compose file, for setup and for installing it by hand (docs/apps.md)
   payload/ec_probe.py              WSL2 pinned-memory go/no-go (no downloads), run by setup
 tests/                             its pytest tests (settings/: a user's config.toml and models.toml for them)
 ci/check_installed.py              checks that the installed package has every file it reads
@@ -88,7 +90,6 @@ ci/render_compose.py               renders the compose file from the defaults fo
 ci/check_repo.py                   checks the project's rules (AGENTS.md): pins, Renovate comments, the provider filters, ...
 tools/pin.py                       for maintainers: pins the images by digest and checks LiteLLM's signature
 docs/                              what the README links to
-examples/open-webui/compose.yaml   Open WebUI next to modelhearth, for docs/apps.md
 renovate.json                      Renovate's rules for this project
 .gitleaks.toml                     the secret scan's settings for this folder
 .gitattributes, .gitignore         line endings, and what git leaves out (secrets, logs, uv's caches)
@@ -116,8 +117,9 @@ release. `renovate.json` holds the rules, and a `# renovate:` comment above a li
   Dependency Dashboard (above).
 - **Basalt's base images** (`[basalt.base]` CUDA, `[basalt.uv]`): monthly, and CUDA stays on 13, which Basalt is
   built for.
-- **The Open WebUI example** (`examples/open-webui/compose.yaml`): its version, like any other. Try it as `docs/apps.md`
-  says before merging.
+- **Open WebUI** (`src/modelhearth/payload/compose.open-webui.yaml`): its version, like any other. Only new installs get
+  it. Try it as `docs/apps.md` says before merging, and when the image's size changed much, correct `DOWNLOAD` and `DISK`
+  in `src/modelhearth/_openwebui.py`. The file's name has to start with `compose`, or Renovate doesn't find it.
 - **Not tracked:** the local model's `revision` (`src/modelhearth/defaults/models.toml`), cosign (`COSIGN_VERSION` and
   its checksum in `tools/pin.py`), Basalt's release, Python and Python packages (below), and the tool versions in CI's
   `env:` block. Bump those by hand.

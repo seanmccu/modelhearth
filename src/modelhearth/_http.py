@@ -3,6 +3,7 @@ fake."""
 
 from __future__ import annotations
 
+import http.client
 import json as jsonlib
 import urllib.error
 import urllib.request
@@ -61,6 +62,6 @@ class UrllibHttp:
                 return Response(resp.status, resp.read(), dict(resp.headers.items()))
         except urllib.error.HTTPError as e:
             return Response(e.code, e.read(), dict(e.headers.items()) if e.headers else {})
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
             reason = getattr(e, "reason", e)
             raise NotRunning(f"{url} did not answer: {reason}") from e

@@ -20,6 +20,8 @@ There are two parts: `model` (the local model) and `litellm` (the gateway, with 
 take one or both, and do both when you name none. `restart` and `logs` need one.
 
 - **`setup`** has `--models local` or `--models cloud`, and `--yes` or `--skip-model` for scripts: [setup.md](setup.md).
+  `setup --open-webui` also installs [Open WebUI](apps.md#open-webui), a chat page in your browser. It is an app of its
+  own, so no other command starts, stops or shows it.
 - **`start`** starts the gateway first, so the cloud models are up while the local model loads. It prints each step the
   local model takes, and a line every 15 seconds. Ctrl+C stops watching, not the model. A part that already runs is left
   alone.

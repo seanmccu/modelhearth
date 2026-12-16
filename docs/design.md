@@ -49,6 +49,7 @@ for vLLM, which was 2 days old. A new version of modelhearth brings new pins, ea
 | `config.toml`, `models.toml` | your settings |
 | `litellm/` | LiteLLM's master key, the database's password, your OpenRouter key, and the keys you made |
 | `benchmarks/` | reports of `modelhearth model bench` |
+| `open-webui-declined` | there when you said no to Open WebUI, so `setup` doesn't offer it again |
 
 **In Docker volumes,** each with `modelhearth_` before its name: `models` (the models), `litellm-db` (keys and what was
 spent), `basalt`, `vllm-cache` and `vllm-ext` (what the engines keep).
@@ -61,5 +62,8 @@ Don't change `LITELLM_SALT_KEY` in `litellm/litellm.env`: the database is encryp
 
 - **Your settings.** The repository holds only the defaults.
 - **Who can reach the share.** Your tailnet's access rules are in the Tailscale admin console.
-- **The apps that use the models,** with their settings, accounts and chats.
+- **The apps that use the models,** with their settings, accounts and chats. That includes Open WebUI, also when `setup`
+  installed it. Its files are in `open-webui` in your own home folder where Docker runs, and not in modelhearth's, so
+  that `docker compose` works there and removing modelhearth doesn't delete them. Its port, 3000, listens on this computer
+  only, and modelhearth never shares it.
 - **The local model's API key,** which is off by default (above).

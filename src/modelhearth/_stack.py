@@ -11,7 +11,7 @@ from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from . import _bench, _compose, _config, _disk, _litellm, _project, _setup, _tailnet, _userconfig
+from . import _bench, _compose, _config, _disk, _litellm, _openwebui, _project, _setup, _tailnet, _userconfig
 from ._card import this_card
 from ._docker import Compose, Docker
 from ._engine import Engine, Place
@@ -21,7 +21,9 @@ from ._gateway import Gateway
 from ._http import Http, UrllibHttp, answers
 from ._keys import DEFAULT_BUDGET, Keys
 from ._local import Ask, LocalModels, nobody
+from ._models import ANY_LOCAL
 from ._paths import home_dir
+from ._project import APPS_PAGE
 from ._report import OnLine, Report
 from ._runner import Runner, SubprocessRunner
 from ._server import ModelServer
@@ -38,9 +40,6 @@ def parts(names: Collection[Part | str]) -> set[Part]:
         except ValueError:
             raise SettingsError([f"'{name}' is not a part: use {', '.join(p.value for p in Part)}"]) from None
     return found
-
-# How to connect an app, for someone who has none yet
-APPS_PAGE = "https://github.com/seanmccu/modelhearth/blob/main/docs/apps.md"
 
 
 class Stack:
@@ -327,17 +326,48 @@ class Stack:
 
     # Setup and upgrades
 
-    def setup(self, *, skip_model: bool = False, ask: Ask = nobody, ask_start: Ask = nobody,
-              on_line: OnLine | None = None) -> Report:
+    def setup(self, *, skip_model: bool = False, open_webui: bool = False, ask: Ask = nobody,
+              ask_after: Ask = nobody, on_line: OnLine | None = None) -> Report:
         """Checks and installs what this computer needs (Docker, GPU support, WSL on Windows), pulls LiteLLM's images,
-        and gets the local model with its engine, asking first. Safe to run again. ask_start: whether to start what was
-        set up, at the end."""
+        and gets the local model with its engine, asking first. Safe to run again. ask_after: the questions at the end,
+        whether to start what was set up and whether to install Open WebUI. open_webui: install it without asking."""
         r = Report(on_line)
         ready = _setup.Setup(self._settings, self._runner, self._docker, self._local, home=self._home,
                              which=self._which, ram=self._ram, sleep=self._sleep).run(r, ask, skip_model=skip_model)
-        if ready and ask_start("Start it now?"):
+        if ready and ask_after("Start it now?"):
             self._start(ready, True, r)
+        if ready and r.ok:
+            self._open_webui(open_webui, ask_after, r)
+        elif open_webui:
+            r.bad(f"Open WebUI isn't installed: it needs the rest first. Then: {_openwebui.COMMAND}")
         return r
+
+    def _open_webui(self, asked_for: bool, ask: Ask, r: Report) -> None:
+        """Installs Open WebUI as an app of its own, when the user asked for it or says yes to the offer."""
+        app = _openwebui.OpenWebUI(self._docker, self._http, home=self._home, data_dir=self._data_dir,
+                                   free=self._free, sleep=self._sleep)
+        try:
+            if not asked_for and not app.wanted(self.litellm_running(), ask, r):
+                return
+            if app.can_install(r):
+                if not self.litellm_running():      # it makes the key, and Open WebUI joins its network
+                    self._start([Part.LITELLM], True, r)
+                    r.section("Installing Open WebUI")
+                if r.ok:
+                    app.install(lambda: self._open_webui_key(r), self._settings.litellm.port, r)
+                if r.ok and self._no_model is None and not self._model_up():
+                    r.say("the local model isn't running, so it can't answer there yet: modelhearth start")
+        except ModelhearthError as e:
+            r.bad(str(e))
+        if not r.ok:
+            r.say(f"The rest of modelhearth is set up. To try Open WebUI again: {_openwebui.COMMAND}")
+
+    def _open_webui_key(self, r: Report) -> str:
+        """The key it has, or a new one: for the local model under its own name, else for every cloud model."""
+        if self._settings.key(_openwebui.KEY) is not None:
+            return self._keys.show(_openwebui.KEY)
+        models = [ANY_LOCAL] if self._no_model is None else []
+        return self._keys.add(_openwebui.KEY, models, DEFAULT_BUDGET, r).key
 
     def runs_local(self, r: Report) -> bool:
         """Whether this computer can run the local model in use. Reports what it found."""

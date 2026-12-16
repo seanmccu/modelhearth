@@ -70,7 +70,11 @@ jobs:
           pip install --user "uv==${UV_VERSION}"
           uv run --locked python ci/render_compose.py | docker compose -f - config --quiet
           echo "compose file is valid"
-          OPENAI_API_KEY=ci WEBUI_SECRET_KEY=ci docker compose -f examples/open-webui/compose.yaml config --quiet
+          # Open WebUI's, as setup installs it: with its .env beside it
+          mkdir "$RUNNER_TEMP/open-webui"
+          cp src/modelhearth/payload/compose.open-webui.yaml "$RUNNER_TEMP/open-webui/compose.yaml"
+          printf 'OPENAI_API_KEY=ci\nWEBUI_SECRET_KEY=ci\n' > "$RUNNER_TEMP/open-webui/.env"
+          docker compose -f "$RUNNER_TEMP/open-webui/compose.yaml" config --quiet
 
   python:
     # The Python package on every system it supports. uv.lock pins every tool; --locked fails when it is out of date

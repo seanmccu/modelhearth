@@ -49,24 +49,30 @@ With PowerShell or `curl`: [README](../README.md#first-chat).
 ## Open WebUI
 
 [Open WebUI](https://github.com/open-webui/open-webui) (0.14.0) is a chat app in the browser, with accounts, files and web
-search. It runs in a container next to modelhearth's.
+search. `modelhearth setup` offers to install it at the end. Later, or after a no:
 
-1. Make a key that lists the models:
+```powershell
+modelhearth setup --open-webui
+```
 
-   ```powershell
-   modelhearth key add openwebui --models "local/*"
-   ```
+It downloads about 1.5 GB, which takes about 6 GB on the disk. Then open `http://localhost:3000` and **create your account
+at once:** the first account is the administrator, whoever makes it.
 
-2. Where Docker runs (on Windows, in a WSL terminal), make a folder for it, and save
-   [compose.yaml](../examples/open-webui/compose.yaml) there.
-3. In that folder, make a file `.env` with the key and a random text. Keep it to yourself:
+It is an app of its own, next to modelhearth. It has a key like any other app, `openwebui`, for the local model, or for
+every cloud model on a stack without one. `modelhearth start`, `stop` and `status` don't know about it, and updating it
+and backing it up are up to you. When Docker runs in WSL, `modelhearth stop` lets WSL shut down, and Open WebUI with it.
+It comes back with `modelhearth start`.
 
-   ```sh
-   (umask 077; printf 'OPENAI_API_KEY=%s\nWEBUI_SECRET_KEY=%s\n' "sk-your-key" "$(openssl rand -hex 32)" > .env)
-   ```
+Its files are in the folder `open-webui` in your home folder, where Docker runs (on Windows, in WSL). Open a terminal
+there (on Windows, a WSL terminal) and run `cd ~/open-webui` for these:
 
-4. Run `docker compose up -d`, wait a minute, and open `http://localhost:3000`.
-5. **Create your account at once.** The first account is the administrator, whoever makes it.
+| | |
+|---|---|
+| Stop or start it | `docker compose stop`, `docker compose up -d` |
+| Update it | put the new version and its digest after `image:` in `compose.yaml`, then `docker compose up -d` |
+| Remove it, **with its accounts and chats** | `docker compose down --volumes`, then delete the folder and run `modelhearth key remove openwebui` |
+
+Its accounts and chats are in the volume `open-webui_data`.
 
 Open WebUI reads the address and the key on its first start only. Change them later in its Admin Panel, under Settings >
 Connections.
@@ -77,7 +83,29 @@ Connections.
 tailscale serve --bg --https=8443 http://127.0.0.1:3000
 ```
 
-Its chats are in the volume `open-webui_data`, which modelhearth doesn't know about: back it up yourself.
+### One you have already
+
+`setup` leaves an Open WebUI that is on this computer alone. To use it with modelhearth, make a key with
+`modelhearth key add openwebui --models "local/*"`, and add a connection in its Admin Panel, under Settings > Connections.
+When it runs in a container, it has to be in modelhearth's network to reach the [address](#address) for containers:
+`docker network connect modelhearth_default` with the container's name does that, until the container is made again.
+
+### By hand
+
+For another port or folder, do what `setup` does yourself:
+
+1. Make a key that lists the models: `modelhearth key add openwebui --models "local/*"` (without `--models` on a
+   stack without a local model).
+2. Where Docker runs (on Windows, in a WSL terminal), make a folder for it, and save
+   [compose.open-webui.yaml](../src/modelhearth/payload/compose.open-webui.yaml) there as `compose.yaml`. The port is the
+   `3000` in it.
+3. In that folder, make a file `.env` with the key and a random text. Keep it to yourself:
+
+   ```sh
+   (umask 077; printf 'OPENAI_API_KEY=%s\nWEBUI_SECRET_KEY=%s\n' "sk-your-key" "$(openssl rand -hex 32)" > .env)
+   ```
+
+4. Run `docker compose up -d`, wait a minute, and open the page.
 
 ## OpenCode
 

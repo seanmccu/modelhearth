@@ -91,7 +91,7 @@ def use_it(user: User, model: str) -> None:
     code, said = user.run("test")
     assert code == 0, said
     code, said = user.run("key", "add", "myapp")
-    assert code == 0 and model in said and "http://localhost:4000/v1" in said, said
+    assert code == 0 and model in said and "http://localhost:4000/v1" in said and "docs/apps.md" in said, said
     code, said = user.run("test")
     assert code == 0 and "FAIL" not in said, said
     code, said = user.run("start", "litellm")
@@ -102,9 +102,9 @@ def use_it(user: User, model: str) -> None:
 
 @pytest.mark.parametrize("platform", ["win32", "linux"])
 def test_a_local_model(platform: str, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An RTX 50 series card: the choice, the engine, the model and the start are the only questions."""
+    """An RTX 50 series card: the choice, the engine, the model, the start and a chat page are the only questions."""
     world = NewComputer(platform, dict(CARD))
-    user = User(world, home, monkeypatch, ["local", "yes", "y", "yes"])
+    user = User(world, home, monkeypatch, ["local", "yes", "y", "yes", "no"])
     code, said = user.run("setup")
     assert code == 0 and user.replies == [], said
     assert "Download Basalt (about 2 GB, 6 GB on disk)?" in said and f"Download {LOCAL.title} (34 GB)?" in said
@@ -113,6 +113,10 @@ def test_a_local_model(platform: str, home: Path, monkeypatch: pytest.MonkeyPatc
     assert "no keys yet" in said and "modelhearth key add NAME" in said and "docs/apps.md" in said
     use_it(user, "local/default")
     assert [key.name for key in load_settings(home / "config.toml").keys] == ["myapp"]     # all it had to write
+    user.replies = ["yes"]                                                                 # only the start again
+    code, said = user.run("setup")
+    assert code == 0 and user.replies == [] and "Open WebUI" not in said, said
+    assert not world.containers and not world.webui_files and not (home / "profile" / "open-webui").exists()
 
 
 @pytest.mark.parametrize(("platform", "card", "replies"), [
@@ -124,13 +128,30 @@ def test_cloud_models(platform: str, card: dict[str, str] | None, replies: list[
     world = NewComputer(platform, card)
     if platform == "darwin":
         world.host.update(docker="yes")
-    user = User(world, home, monkeypatch, [*replies, "sk-or-v1-test-key", "yes"])
+    user = User(world, home, monkeypatch, [*replies, "sk-or-v1-test-key", "yes", "no"])
     code, said = user.run("setup")
     assert code == 0 and user.replies == [], said
     assert not world.downloads and not any("build" in c for c in world.calls)
     assert all(call[-1] == "0" for call in world.sudo)     # no NVIDIA toolkit
     assert world.running == {"litellm", "db"} and "no OpenRouter key" not in said
     use_it(user, "cloud/deepseek-v4.1-flash")
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_a_chat_page(platform: str, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A yes to Open WebUI: it runs with a key of its own, and the stack's commands leave it alone."""
+    world = NewComputer(platform, dict(CARD))
+    user = User(world, home, monkeypatch, ["local", "yes", "y", "yes", "yes"])
+    code, said = user.run("setup")
+    assert code == 0 and user.replies == [] and "Open WebUI runs on http://localhost:3000" in said, said
+    assert "create your account now" in said and "sk-made" not in said
+    containers = list(world.containers)
+    for command in ("status", "test", "stop", "start"):
+        code, said = user.run(command)
+        assert code == 0 and "localhost:3000" not in said and world.containers == containers, said
+    user.replies = ["yes"]
+    code, said = user.run("setup")
+    assert code == 0 and user.replies == [] and world.containers == containers, said
 
 
 def test_a_script(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

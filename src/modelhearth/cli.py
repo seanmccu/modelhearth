@@ -19,7 +19,9 @@ from ._errors import ModelhearthError, NoTailscale, SettingsError
 from ._keys import DEFAULT_BUDGET
 from ._keys import unknown as unknown_key
 from ._local import Ask, nobody
+from ._openwebui import DOWNLOAD
 from ._paths import home_dir
+from ._project import APPS_PAGE
 from ._report import Level, Line, Report
 from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, HOME_ENV_VAR, Part, Settings, as_tables, load_settings
 from ._stack import Stack
@@ -90,6 +92,9 @@ def build_parser() -> argparse.ArgumentParser:
     either.add_argument("--yes", action="store_true", help="for a script: don't ask before the downloads and "
                         "before WSL restarts")
     either.add_argument("--skip-model", action="store_true", help="leave the local model and its engine out")
+    c.add_argument("--open-webui", action="store_true",
+                   help="also install Open WebUI, a chat page in your browser, as an app of its own (about "
+                        f"{DOWNLOAD}). Offered at the end of setup in a terminal when left out")
     _parts(cmd("start", "start the parts and wait until they answer"))
     _parts(cmd("stop", "stop the parts (their data stays)"))
     c = cmd("status", "one line per part, and the tailnet shares")
@@ -371,9 +376,11 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
         case "setup":
             if to_cloud and _interactive() and not stack.has_openrouter_key():
                 _ask_openrouter_key(stack, out)
-            # --yes is for the downloads and WSL's restart: a script starts the stack itself
-            report = stack.setup(skip_model=args.skip_model, ask=_yes_or_no(args.yes, out),
-                                 ask_start=nobody if args.yes else _yes_or_no(False, out), on_line=show)
+            # --yes is for the downloads and WSL's restart: a script starts the stack itself, and asks for Open WebUI
+            # with its own switch
+            report = stack.setup(skip_model=args.skip_model, open_webui=args.open_webui,
+                                 ask=_yes_or_no(args.yes, out),
+                                 ask_after=nobody if args.yes else _yes_or_no(False, out), on_line=show)
         case "openrouter-key":
             stack.set_openrouter_key(_read_secret("OpenRouter API key"))
             print("    ok stored OpenRouter's key in LiteLLM's secrets", file=out)
@@ -443,6 +450,8 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
         case "key" if args.action == "add":
             _print_new_key(stack.add_key(args.name, models=args.models, budget=args.budget, on_line=show), args.quiet,
                            out)
+            if not args.quiet:
+                print(f"How to connect an app: {APPS_PAGE}", file=out)
             return 0
         case "key" if args.action == "rotate":
             _print_new_key(stack.rotate_key(args.name, on_line=show), args.quiet, out)
