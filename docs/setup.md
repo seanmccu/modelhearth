@@ -38,7 +38,8 @@ After a no to a download, `setup` finishes the rest. `modelhearth model download
 | `--open-webui` | also installs Open WebUI, without asking. It starts the gateway when that doesn't run |
 
 Without a terminal and without `--yes` or `--skip-model`, `setup` does everything else, says what is missing and exits 1.
-It never starts the local model by itself, and the gateway only for `--open-webui`. For cloud models, pipe the OpenRouter key in from wherever you keep your secrets:
+It never starts the local model by itself, and the gateway only for `--open-webui`. For cloud models, pipe the OpenRouter
+key in from wherever you keep your secrets:
 
 ```sh
 modelhearth setup --models cloud --yes
