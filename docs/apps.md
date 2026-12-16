@@ -44,7 +44,24 @@ answer = client.chat.completions.create(
 print(answer.choices[0].message.content)
 ```
 
-With PowerShell or `curl`: [README](../README.md#getting-started).
+In PowerShell, for an app with a key named `myapp`:
+
+```powershell
+$body = '{"model": "local/default", "messages": [{"role": "user", "content": "Say hello in five words."}]}'
+$headers = @{Authorization = "Bearer $(modelhearth key show myapp)"}
+$answer = Invoke-RestMethod http://localhost:4000/v1/chat/completions -Method Post -ContentType application/json -Headers $headers -Body $body
+$answer.choices[0].message.content
+```
+
+On Linux or a Mac:
+
+```sh
+curl http://localhost:4000/v1/chat/completions -H "Authorization: Bearer $(modelhearth key show myapp)" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "local/default", "messages": [{"role": "user", "content": "Say hello in five words."}]}'
+```
+
+With cloud models only, use a name like `cloud/deepseek-v4.1-flash` as the model.
 
 ## Open WebUI
 

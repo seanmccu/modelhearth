@@ -8,8 +8,9 @@ it is hard to see which app spends what.
 
 modelhearth sets all of that up with one command, and runs it:
 
-- **Fast on your card.** The default model, Qwen4 35B-A3B, writes over 200 tokens a second on an RTX 5070 Ti with 16 GB:
-  about three times as fast as our vLLM setup for the same model ([benchmarks](https://github.com/seanmccu/modelhearth/blob/main/docs/models.md#benchmarks)).
+- **Fast on your card,** thanks to [Basalt](https://github.com/jesdga95/basalt), the open-source engine that runs the default
+  model. On an RTX 5070 Ti with 16 GB, Qwen4 35B-A3B writes over 200 tokens a second: about three times as fast as our vLLM
+  setup for the same model ([benchmarks](https://github.com/seanmccu/modelhearth/blob/main/docs/models.md#benchmarks)).
 - **Little to set up.** `modelhearth setup` checks your card, installs what is missing, and downloads an engine and a model
   with settings that were tested together.
 - **Local and cloud models at one address.** Any app that can use an OpenAI-compatible API works. Cloud models come through
@@ -88,36 +89,22 @@ modelhearth sets all of that up with one command, and runs it:
 
    It asks whether you want the local model or cloud models only, and asks before each download (about 36 GB for the local
    model). On Windows and Linux it asks for your Linux password to install Docker. When it stops, it says what to do: do
-   that, then run it again. At the end it offers to start everything.
+   that, then run it again. At the end it offers to start everything, and to install
+   [Open WebUI](https://github.com/open-webui/open-webui), a chat page in your browser. Say yes to both.
 
-4. **Make a key for your app:**
+4. **Chat.** Open `http://localhost:3000` in your browser and create your account right away: the first account is the
+   administrator. Then pick the model at the top and say hello.
 
-   ```powershell
-   modelhearth start
-   modelhearth key add myapp
-   modelhearth test
-   ```
+If you said no to Open WebUI, `modelhearth setup --open-webui` installs it later.
 
-   `key add` prints the key, the address and the model's name. `test` checks that everything answers.
-
-**Your first chat.** Put those three in your app ([recipes](https://github.com/seanmccu/modelhearth/blob/main/docs/apps.md)), or try them here. In PowerShell:
+**Connect your own apps.** Each one gets a key:
 
 ```powershell
-$body = '{"model": "local/default", "messages": [{"role": "user", "content": "Say hello in five words."}]}'
-$headers = @{Authorization = "Bearer $(modelhearth key show myapp)"}
-$answer = Invoke-RestMethod http://localhost:4000/v1/chat/completions -Method Post -ContentType application/json -Headers $headers -Body $body
-$answer.choices[0].message.content
+modelhearth key add myapp
 ```
 
-On Linux or a Mac:
-
-```sh
-curl http://localhost:4000/v1/chat/completions -H "Authorization: Bearer $(modelhearth key show myapp)" \
-  -H "Content-Type: application/json" \
-  -d '{"model": "local/default", "messages": [{"role": "user", "content": "Say hello in five words."}]}'
-```
-
-With cloud models only, use a name like `cloud/deepseek-v4.1-flash` as the model.
+It prints the key, the address and the model's name, which is all that an app with an OpenAI-compatible API needs. Recipes
+for some apps, and for a script: [docs/apps.md](https://github.com/seanmccu/modelhearth/blob/main/docs/apps.md). To check that everything answers, run `modelhearth test`.
 
 After you restart the computer, run `modelhearth start`. No window has to stay open. To update:
 [docs/setup.md](https://github.com/seanmccu/modelhearth/blob/main/docs/setup.md#updating). Something doesn't work: [docs/troubleshooting.md](https://github.com/seanmccu/modelhearth/blob/main/docs/troubleshooting.md).
