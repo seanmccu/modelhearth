@@ -12,7 +12,6 @@ from ._report import Level, Line, OnLine, Report
 from ._runner import Completed, Runner
 from ._settings import (
     ClientKey,
-    CosignPin,
     DockerSettings,
     ExtensionRef,
     ImageRef,
@@ -26,13 +25,13 @@ from ._settings import (
     load_settings,
 )
 from ._stack import Stack
-from ._types import BenchResult, PartStatus, PinResult, Share
+from ._types import BenchResult, PartStatus, Share
 
 __all__ = [
-    "ModelhearthError", "BasaltModel", "BenchResult", "ClientKey", "CommandFailed", "Completed", "CosignPin",
+    "ModelhearthError", "BasaltModel", "BenchResult", "ClientKey", "CommandFailed", "Completed",
     "DockerSettings",
     "ExpertCache", "ExtensionRef", "GatewayModel", "Http", "ImageRef", "Level", "Line", "LiteLLMSettings",
-    "ModelSettings", "NotRunning", "OnLine", "Part", "PartStatus", "PinResult", "Report",
+    "ModelSettings", "NotRunning", "OnLine", "Part", "PartStatus", "Report",
     "Response", "Runner", "Settings", "SettingsError", "Share", "Stack", "TailnetSettings", "VllmModel",
     "VllmSettings", "VramGuard", "load_settings",
 ]

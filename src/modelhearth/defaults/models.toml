@@ -1,13 +1,12 @@
-# The models the stack's LiteLLM offers: each one once, with its limits. modelhearth makes LiteLLM's config
-# and OpenCode's entries (modelhearth opencode) from it. A models.toml beside your config.toml replaces this file;
-# apply a change with modelhearth restart litellm, then modelhearth sync-keys.
+# The models the stack's LiteLLM offers: each one once, with its limits. modelhearth makes LiteLLM's config from it.
+# A models.toml beside your config.toml replaces this file; apply a change with modelhearth restart litellm, then modelhearth sync-keys.
 #
 # There can be several local models. The card runs one at a time: the one [model] use names in config.toml, or the
 # first one here. LiteLLM offers that one and the cloud models.
 #
 # Each [[model]] has:
 #   name          <local|cloud>/<model name with version>: what clients ask for, and what litellm.keys.<name>.models name
-#   title         how clients like OpenCode show it
+#   title         its name for people
 #   context, output   its limits in tokens; LiteLLM reports them to the keys that may use it
 #   openrouter    a cloud model's id on OpenRouter (the only cloud provider, README.md "Cloud models"); every
 #                 cloud model gets the privacy and provider filters automatically

@@ -28,15 +28,6 @@ class Share:
 
 
 @dataclass(frozen=True)
-class PinResult:
-    image: str
-    tag: str
-    digest: str
-    verified: bool           # the cosign signature was checked
-    changed: bool            # the defaults had a different digest
-
-
-@dataclass(frozen=True)
 class BenchResult:
     decode_tok_s: list[float] = field(default_factory=list)          # one request at a time
     at_once_tok_s: dict[int, float] = field(default_factory=dict)    # by requests at once: their total

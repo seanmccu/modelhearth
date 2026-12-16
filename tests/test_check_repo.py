@@ -25,7 +25,6 @@ LOCAL = {"name": "local/m", "engine": "vllm", "revision": "b" * 40}
 
 def _pins(**changes: object) -> dict[str, object]:
     cfg: dict[str, object] = {"vllm.image": f"vllm/vllm-openai@{DIGEST}", "vllm.extension.commit": "c" * 40,
-                              "cosign.checksums_sha256": "d" * 64, "cosign.version": "2.4.1",
                               "litellm.version": "1.108.15",
                               "basalt.version": "0.7.3", "basalt.release_sha256": "e" * 64,
                               "basalt.python.version": "3.12.16"}

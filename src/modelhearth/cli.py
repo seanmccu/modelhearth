@@ -14,15 +14,12 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import _config, _models, _pin, _starter
+from . import _config, _starter
 from ._errors import ModelhearthError, NotRunning, SettingsError
-from ._http import UrllibHttp
 from ._paths import home_dir
 from ._report import Level, Line, Report
-from ._runner import SubprocessRunner
 from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, HOME_ENV_VAR, Part, Settings, load_settings
 from ._stack import Stack
-from ._types import PinResult
 
 PROG = "modelhearth"
 PARTS = [p.value for p in Part]
@@ -58,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--config", type=Path, metavar="FILE",
                    help=f"your config.toml, read on top of the defaults (default: {CONFIG_ENV_VAR}, else "
                         f"~/.{APP_NAME}/config.toml when there is one)")
-    # Another defaults file (the defaults and pins), for tests and maintainers; pin writes it
+    # Another defaults file (the defaults and pins), for tests and maintainers
     p.add_argument("--defaults", type=Path, metavar="PATH", help=argparse.SUPPRESS)
     p.add_argument("--quiet", action="store_true", help="print only !! and FAIL lines")
     p.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
@@ -95,18 +92,11 @@ def build_parser() -> argparse.ArgumentParser:
     which = c.add_mutually_exclusive_group()
     which.add_argument("--stop", action="store_true", help="stop sharing")
     which.add_argument("--status", action="store_true", help="list every share on this computer")
-    c = cmd("pin", "for maintainers: resolve image tags to digests, check signatures, write them to the package's "
-                   "defaults/config.toml")
-    c.add_argument("images", nargs="*", metavar="IMAGE", help="vllm, litellm or postgres (default: all three)")
-    c.add_argument("--dry-run", action="store_true", help="print the digests, don't write them")
     c = cmd("bench", "benchmark the running local model: writing speed with one, two and four requests at once, and "
             "prompt reading")
     c.add_argument("kind", nargs="?", choices=["all", "decode", "prefill"], default="all")
     c = cmd("config", "print the settings this tool reads, checked")
     c.add_argument("--json", action="store_true", help="as JSON")
-    c = cmd("opencode", "OpenCode's config for the gateway, made from the model list (no key in it)")
-    c.add_argument("--key", metavar="NAME", help="only the models this client key may use (default: all)")
-    c.add_argument("--out", type=Path, metavar="FILE", help="write it there (UTF-8) instead of printing it")
     return p
 
 
@@ -178,34 +168,6 @@ def _print_local_models(settings: Settings, out: TextIO) -> None:
     for m in local:
         print(f"{'*' if m == settings.local_model else ' '} {m.name:32} {m.title} on {m.engine}, context {m.context}",
               file=out)
-
-
-def _opencode(settings: Settings, key: str | None, path: Path | None, out: TextIO) -> int:
-    models = settings.offered
-    if key is not None:
-        client = settings.litellm.client(key)
-        if client is None:
-            names = " ".join(c.name for c in settings.litellm.clients) or "none"
-            raise SettingsError([f"'{key}' is not a client key (litellm.keys has {names})"])
-        models = tuple(m for m in models if m.name in settings.key_models(client))
-    text = _models.opencode_config(models, f"http://localhost:{settings.litellm.port}/v1")
-    if path is None:
-        out.write(text)
-        return 0
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(text.encode("utf-8"))   # no byte order mark, LF
-    print(f"    ok wrote {path} ({len(models)} models); the key comes from LITELLM_API_KEY", file=out)
-    return 0
-
-
-def _print_pins(results: list[PinResult], write: bool, out: TextIO) -> None:
-    for r in results:
-        print(f"{r.image}:{r.tag} is {r.digest}" + (" (signature verified)" if r.verified else ""), file=out)
-        if r.changed:
-            print("    !! the defaults pin another digest; run without --dry-run to write this one" if not write
-                  else "    ok written to the defaults: commit it", file=out)
-        else:
-            print("    ok the defaults already pin it", file=out)
 
 
 def _interactive() -> bool:
@@ -281,16 +243,6 @@ def _ask_openrouter_key(stack: Stack, out: TextIO) -> None:
 
 
 def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], out: TextIO) -> int:
-    if args.command == "pin":
-        # Before the settings: they refuse an image that isn't pinned yet, which is what pin is for
-        defaults = _defaults(args)
-        if not defaults.is_file():
-            raise SettingsError([f"{defaults} does not exist"])
-        if not args.dry_run:
-            _config.pin_target(defaults, APP_NAME)
-        _print_pins(_pin.pin(UrllibHttp(), SubprocessRunner(), defaults, home_dir(APP_NAME, HOME_ENV_VAR), args.images,
-                             write=not args.dry_run), not args.dry_run, out)
-        return 0
     asked_key = False
     if args.command == "setup":
         settings, asked_key = _setup_settings(args, out)
@@ -302,8 +254,6 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
     if args.command == "use" and args.name is None:
         _print_local_models(settings, out)
         return 0
-    if args.command == "opencode":
-        return _opencode(settings, args.key, args.out, out)
     if args.command in SAY_SETTINGS and not args.quiet and not getattr(args, "json", False):
         _print_settings(settings, out)
     stack = stack_factory(settings)
