@@ -13,7 +13,8 @@ modelhearth sets all of that up with one command, and runs it:
   setup for the same model ([benchmarks](https://github.com/seanmccu/modelhearth/blob/main/docs/models.md#benchmarks)).
 - **Little to set up.** `modelhearth setup` checks your card, installs what is missing, and downloads an engine and a model
   with settings that were tested together.
-- **Local and cloud models at one address.** Any app that can use an OpenAI-compatible API works. Cloud models come through
+- **Local and cloud models at one address,** through [LiteLLM](https://github.com/BerriAI/litellm), the open-source gateway
+  in front of them. Any app that can use an OpenAI-compatible API works. Cloud models come from
   [OpenRouter](https://openrouter.ai), and switching to another local model changes nothing in your apps.
 - **A key for each app.** Each app, device or person gets its own, with the models it may use and a monthly budget for cloud
   models. You see who spends what.
