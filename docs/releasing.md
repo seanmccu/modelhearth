@@ -81,6 +81,9 @@ raises the minor version, and everything else the patch.
    takes the same version twice.
 4. **A check from outside:** `uv tool install --force --refresh "modelhearth==X.Y.Z"`, then `modelhearth --version`. Right
    after a release, PyPI may still give the version before to an install without a number.
+5. **A GitHub release** on the tag, after that check: `gh release create vX.Y.Z --verify-tag --title "modelhearth X.Y.Z"
+   --notes-file <file>`. The notes are the version's entry in `CHANGELOG.md`, how to install or update, and links to the
+   package on PyPI and to the changelog at that tag. It has no files of its own: the package is on PyPI.
 
 `release.yml` in `.github/workflows/` uses trusted publishing: PyPI trusts that workflow in the repo's `pypi` environment, so
 no token is stored. Each file it uploads carries a [PEP 740](https://peps.python.org/pep-0740/) attestation that says which
