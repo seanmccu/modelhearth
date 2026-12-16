@@ -68,16 +68,20 @@ def shares(runner: Runner, settings: Settings) -> list[Share]:
 
 
 def share(runner: Runner, settings: Settings, *, openwebui: bool = True) -> list[Share]:
-    """Publishes LiteLLM's /v1 over HTTP (clients bring their own key) and Open WebUI over HTTPS."""
+    """Publishes LiteLLM's /v1 over HTTP (clients bring their own key) and Open WebUI over HTTPS, unless
+    it is off."""
     exe = tailscale_exe()
     t = settings.tailnet
     commands = []
     if t.litellm_port:
         commands.append([exe, "serve", "--bg", f"--http={t.litellm_port}", "--set-path=/v1/",
                          _litellm_target(settings)])
-    if openwebui and t.openwebui_https_port:
+    if openwebui and settings.openwebui.enabled and t.openwebui_https_port:
         commands.append([exe, "serve", "--bg", f"--https={t.openwebui_https_port}", _openwebui_target(settings)])
     if not commands:
+        if t.openwebui_https_port:
+            raise ModelhearthError("nothing to share: tailnet.litellm_http_port is empty and Open WebUI is "
+                                   + ("left out" if settings.openwebui.enabled else "off (openwebui.enabled)"))
         raise ModelhearthError("nothing to share: tailnet.litellm_http_port and tailnet.openwebui_https_port are empty")
     for command in commands:
         done = runner.run(command, check=False, timeout=60)

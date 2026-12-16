@@ -13,7 +13,7 @@ import pytest
 from conftest import MINE
 from stackworld import World, cloud_only, lines, make
 
-from modelhearth import ModelhearthError, Settings, SettingsError, Stack, _use, load_settings
+from modelhearth import ModelhearthError, Settings, SettingsError, Stack, _use, _userconfig, load_settings
 from modelhearth._litellm import SecretStore
 from modelhearth._report import Report
 from modelhearth._server import ModelServer
@@ -138,9 +138,9 @@ def test_use_does_not_put_an_unread_model_list_in_use(tmp_path: Path) -> None:
     unread = tmp_path / "models.toml"
     unread.write_text("", encoding="utf-8")
     with pytest.raises(SettingsError, match="isn't in use, since there's no config.toml beside it"):
-        _use.check_list(tmp_path / "config.toml", tmp_path / "defaults" / "models.toml")
+        _userconfig.check_list(tmp_path / "config.toml", tmp_path / "defaults" / "models.toml", "modelhearth use")
     (tmp_path / "config.toml").write_text("", encoding="utf-8")
-    _use.check_list(tmp_path / "config.toml", unread)
+    _userconfig.check_list(tmp_path / "config.toml", unread, "modelhearth use")
 
 
 @pytest.mark.parametrize("written", ["org/x@sha256:1", "docker.io/org/x@sha256:1", "org/x:tag@sha256:1",
@@ -182,7 +182,7 @@ def test_use_refuses_what_it_can_not_run(tmp_path: Path) -> None:
     ('model = {port = 1}\n', None),
 ])
 def test_the_setting_goes_in_and_the_rest_stays(text: str, expected: str | None) -> None:
-    assert _use.with_use(text, B) == expected
+    assert _userconfig.with_setting(text, "model", "use", B) == expected
 
 
 def test_write_makes_the_file_and_keeps_its_line_endings(tmp_path: Path) -> None:

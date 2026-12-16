@@ -3,14 +3,19 @@
 Paths and commands below are from this project's folder, the top of its repo.
 
 Reproducible setup for running **Qwen4-35B-A3B (NVFP4)** on a **16 GB RTX 5070 Ti** under
-**Windows 11 + WSL2**, using [Basalt](https://github.com/jesdga95/basalt), fronted by
-**Open WebUI** and shared over **Tailscale**. The model and the program that runs it can be swapped: the model list
+**Windows 11 + WSL2**, using [Basalt](https://github.com/jesdga95/basalt). The model and the program that runs it can be swapped: the model list
 also has the same model on **vLLM** with the [vllm-expert-cache](https://github.com/nick-pape/vllm-expert-cache)
 extension, and takes others ([Switching](#switching)). A pinned **LiteLLM** gateway in front of it gives each
 client (Open WebUI, OpenCode, ZeroClaw, tailnet users) its own key and budget, and adds optional
 cloud models through OpenRouter. Coding agents (such as the agent platform's sandboxes) are clients of LiteLLM
-too, each with its own key. Linux runs the same stack without WSL. **A Mac can't run local models**: it runs
-LiteLLM's cloud models and Open WebUI only (see [Requirements](#requirements)).
+too, each with its own key.
+
+The local model and LiteLLM are the core. Two extras are optional: **Open WebUI**, a chat app in the browser, which is
+on unless you [turn it off](#open-webui-off), and **Tailscale**, which only `modelhearth share` needs, to reach the
+stack from your other devices.
+
+Linux runs the same stack without WSL. **A Mac can't run local models**: it runs
+LiteLLM's cloud models, and Open WebUI, only (see [Requirements](#requirements)).
 
 From a checkout, everything runs **in place**: `modelhearth` (`uv run modelhearth`) reads its defaults from
 `src/modelhearth/defaults/`, and nothing is copied to your home folder (`uv tool install .` also works, without a
@@ -22,7 +27,7 @@ Docker, on its own disk). LiteLLM's secrets and client keys, Open WebUI's secret
 server's optional API key are in `modelhearth`'s home folder on Windows (`~\.modelhearth`). `modelhearth setup` is
 idempotent: it checks each piece and only changes what's missing, so you can re-run it at any point.
 
-The local model, LiteLLM, Open WebUI and the tailnet shares are run by `modelhearth`, the Python package in this folder. From a
+The local model, LiteLLM, and the optional Open WebUI and tailnet shares are run by `modelhearth`, the Python package in this folder. From a
 checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands for that.
 
 ## What's captured
@@ -38,8 +43,8 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 | Basalt's image, built on this computer | `src/modelhearth/payload/basalt.Dockerfile`, built by `src/modelhearth/_basalt_image.py` | `[basalt]`: the release's version and sha256, the CUDA and uv images (sha256 digests), Python's version; the server's Python packages by sha256 in the Dockerfile |
 | Model | the local model's `repo` and `revision` in the model list, and for Basalt its `file` | Hugging Face revision, and the file's `sha256` |
 | The engine's launch flags | the local model's entry in the model list, made into the engine's command in `src/modelhearth/_vllm.py` or `_basalt.py` (`args`), in the compose service `model` (`_compose.py`) | |
-| Open WebUI container, web search and Native function calling defaults | `src/modelhearth/_openwebui.py`, its compose service in `_compose.py` | `openwebui.image` (from tag `openwebui.image_tag`, sha256 digest), `openwebui.function_calling` |
-| Tailscale shares (LiteLLM `/v1`; optional Open WebUI) | `modelhearth share` (`src/modelhearth/_tailnet.py`) | `[tailnet]` ports |
+| Open WebUI container (optional: `openwebui.enabled`), web search and Native function calling defaults | `src/modelhearth/_openwebui.py`, its compose service in `_compose.py` | `openwebui.image` (from tag `openwebui.image_tag`, sha256 digest), `openwebui.function_calling` |
+| Tailscale shares (optional: LiteLLM `/v1`, and Open WebUI when it's on) | `modelhearth share` (`src/modelhearth/_tailnet.py`) | `[tailnet]` ports |
 | LiteLLM gateway + Postgres | `modelhearth` (`src/modelhearth/`: `_compose.py`, `_litellm.py`, `_models.py`) | `litellm.image`, `postgres.image` (sha256 digests), `cosign.checksums_sha256` |
 | The model list (each model once, with its limits) | `src/modelhearth/defaults/models.toml`, or `models.toml` beside your `config.toml` | |
 | The defaults and pins | `src/modelhearth/defaults/config.toml` | every pin |
@@ -64,7 +69,7 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 - **Cloud models only** (no GPU, no model to download): put a `models.toml` without the local model, only cloud ones,
   beside your `config.toml`, and point the client keys' `models` at them (see [Cloud only](#cloud-only)). Then none of
   the GPU, RAM and disk needs above apply
-- [Tailscale](https://tailscale.com/download/windows), only if you share over the tailnet
+- Optional: [Tailscale](https://tailscale.com/download/windows), only if you share over the tailnet
 
 ## Fresh machine
 
@@ -85,7 +90,9 @@ uv run modelhearth setup
 
 On a first setup (no `config.toml` of yours found yet) in a terminal, `modelhearth setup` asks whether to run a local model on
 this computer's NVIDIA GPU or cloud models only. `--models local` or `--models cloud` answers it ahead, for a
-script. On a Mac it doesn't ask: a Mac can't run the local model, so it takes cloud.
+script. On a Mac it doesn't ask: a Mac can't run the local model, so it takes cloud. Then it asks whether to run
+Open WebUI too (Enter: yes); `--openwebui yes` or `--openwebui no` answers that one. No goes into your `config.toml`
+([Turning it off](#open-webui-off)).
 
 - **local:** the steps below, with the defaults (local models only).
 - **cloud:** it writes a starter `config.toml` and `models.toml` into `modelhearth`'s home folder,
@@ -97,7 +104,7 @@ script. On a Mac it doesn't ask: a Mac can't run the local model, so it takes cl
   command finds the home folder's files by itself; a file named with `--config` needs `--config` on every command,
   or `MODELHEARTH_CONFIG` set to it (`setx MODELHEARTH_CONFIG "<file>"` and a new terminal), as it says.
 
-With a local model, `modelhearth setup` checks the NVIDIA driver, RAM and Tailscale, writes `.wslconfig` (`wsl.memory`, `wsl.swap`), then
+With a local model, `modelhearth setup` checks the NVIDIA driver and RAM, says whether Tailscale is there (it's optional), writes `.wslconfig` (`wsl.memory`, `wsl.swap`), then
 in WSL installs what's missing (systemd, git, Docker Engine, the NVIDIA Container Toolkit; sudo asks for your Linux
 password), builds Basalt's image, checks the card and the GPU in containers, pulls the other pinned images, and puts the
 model into the `modelhearth` project's volumes. For a model on vLLM it pulls vLLM's image instead, runs the pinned-memory
@@ -106,7 +113,7 @@ restarts WSL itself when systemd or the docker group needs it, and stops with a 
 act: when Ubuntu isn't installed, run `wsl --install -d Ubuntu`, create your Linux user, then run it again.
 
 On first run it downloads about 36 GB (what Basalt's image is built from, and the model), or 63 GB for vLLM. `--skip-model` leaves the model out. Cloud only, it
-installs Docker in WSL and pulls the LiteLLM, Postgres and Open WebUI images.
+installs Docker in WSL and pulls the LiteLLM and Postgres images, and Open WebUI's when it's on.
 
 Then bring up the rest, in this order:
 
@@ -124,7 +131,7 @@ uv run modelhearth openrouter-key
 uv run modelhearth restart litellm
 ```
 
-Open http://localhost:3000 and create Open WebUI's admin account (the first account made is the admin). To bring
+With Open WebUI on, open http://localhost:3000 and create Open WebUI's admin account (the first account made is the admin). To bring
 your old accounts and chats instead, see [Moving to another PC](#moving-to-another-pc).
 
 The secrets and keys `modelhearth` makes go in its home folder, `~\.modelhearth` (`MODELHEARTH_HOME` moves it), which the
@@ -134,12 +141,13 @@ Then set up the clients (OpenCode, ZeroClaw, tailnet users) as
 described under [LiteLLM gateway](#litellm-gateway). The image digests are already pinned in
 `src/modelhearth/defaults/config.toml`, so a fresh machine does not need `modelhearth pin`; that is only for upgrades. From then on,
 `modelhearth start` starts the stack (see Daily use); the top README's "Running both" adds the agent sandboxes.
-To share it on your tailnet: `modelhearth share`.
+To share it on your tailnet (optional, with Tailscale installed): `modelhearth share`.
 
 ## Daily use
 
 From the checkout (`cd $HOME\git\modelhearth`), `modelhearth` starts, stops and checks the whole stack, or the parts
-`--skip` leaves in: `model` (the local model), `litellm` (with its Postgres) and `openwebui`.
+`--skip` leaves in: `model` (the local model), `litellm` (with its Postgres) and `openwebui` (optional: they leave it out
+by themselves while it's [turned off](#open-webui-off)).
 
 ```powershell
 modelhearth start                         # all three; waits for the local model, "ready" after ~1 min (on vLLM ~3, and 10+ on its very first boot)
@@ -153,7 +161,7 @@ modelhearth --quiet test                  # any command: print only the !! and F
 modelhearth use                           # the model list's local models, the one in use marked
 modelhearth use local/<name>              # switch to another one (below)
 modelhearth restart model                 # after changing the local model in the model list (or litellm, openwebui)
-modelhearth share                         # once; persists across reboots; shares LiteLLM's /v1 and Open WebUI (--no-openwebui to skip)
+modelhearth share                         # once; persists across reboots; shares LiteLLM's /v1, and Open WebUI when it's on (--no-openwebui to skip)
 modelhearth share --stop                  # stop sharing them (--status lists them)
 modelhearth bench                         # writing and reading speed; report saved in ~\.modelhearth\benchmarks
 modelhearth backup                        # Open WebUI's accounts, chats and settings as a zip in ~\openwebui-backups
@@ -200,7 +208,7 @@ Use the hostname that `modelhearth share` prints. The bare `100.x` IP returns `4
 Tailscale routes HTTP shares by hostname. If a client runs Open WebUI in Docker and can't
 resolve the name, add `--add-host <pc>.<tailnet>.ts.net:<100.x IP>` to that container.
 
-Open WebUI on your other devices (shared by `modelhearth share` unless you pass `--no-openwebui`):
+Open WebUI on your other devices (shared by `modelhearth share` unless it's turned off or you pass `--no-openwebui`):
 **`https://<pc>.<tailnet>.ts.net:8443/`** (`tailnet.openwebui_https_port`). It uses the tailnet's HTTPS
 certificate (MagicDNS and HTTPS certificates must be on in the Tailscale admin console) and publishes
 the whole site, so Open WebUI's own login is what protects it.
@@ -407,7 +415,7 @@ network. It refuses requests for any other host name.
 computer, and `modelhearth start`, `test` and `status` leave the local model out without `--skip model` (`status` shows it as
 `off`; `stop` still stops a model server left from before). A Mac leaves the local model out the same way, whatever its model list
 says. Each client key's `models` in your `config.toml` has to name
-models from your list, Open WebUI's too, since the defaults name the local one. For example, side by side:
+models from your list, Open WebUI's too unless it's off, since the defaults name the local one. For example, side by side:
 
 ```
 # models.toml
@@ -486,7 +494,7 @@ first start: it encrypts credentials stored in Postgres.
 
 ## Open WebUI
 
-Open WebUI runs as the official image (`openwebui.image`, pinned by digest) in the compose project, on
+Open WebUI is optional, and on by default. It runs as the official image (`openwebui.image`, pinned by digest) in the compose project, on
 http://localhost:3000 (`openwebui.port`). Its accounts, chats, settings and uploads are in the volume
 `modelhearth_openwebui`, and its secret key (which keeps logins valid) in `~\.modelhearth\openwebui\secret_key`.
 It is published on this PC's loopback only (the PowerShell version's uvx listened on every address); other
@@ -501,6 +509,29 @@ modelhearth logs openwebui --follow
 Both take the PowerShell version's backup zips too. A backup holds private data and the secret key: keep it out of
 git. Before an upgrade (`openwebui.image_tag`, then `modelhearth pin openwebui` and `modelhearth restart openwebui`), make a
 backup: Open WebUI migrates its database on start, and an older version can't read it afterwards.
+
+<a id="open-webui-off"></a>**Turning it off:** every other client works without it, through LiteLLM. A first
+`modelhearth setup` asks; later, this writes `enabled = false` under `[openwebui]` to your `config.toml`, then stops the
+one that runs:
+
+```powershell
+modelhearth setup --openwebui no
+modelhearth stop --skip model,litellm
+```
+
+From then on `setup` doesn't download its image, `start`, `test` and `share` leave it out, and `status` shows it as `off`
+(or as `running`, until you stop one from before). `modelhearth stop` still stops one that runs. No LiteLLM key is made
+for it; one it already has is kept, and so are its accounts and chats, in their volume (`backup` and `restore` still
+work). If you shared it on the tailnet, run `modelhearth share --stop`, then `modelhearth share` again: Tailscale keeps
+a share until it's told to stop. Without Open WebUI the defaults have no client key, so add one for each of your clients
+([LiteLLM gateway](#litellm-gateway)).
+
+**Turning it on again** brings back its accounts and chats:
+
+```powershell
+modelhearth setup --openwebui yes
+modelhearth start
+```
 
 ## Web search (Native function calling)
 
@@ -534,7 +565,7 @@ web search off should answer normally.
 2. On the new PC: clone this repo, bring your `config.toml` and `models.toml` (copy those two files from
    `%USERPROFILE%\.modelhearth`, not the rest of the folder, which the next paragraph covers; or clone the repo you keep them in and point `MODELHEARTH_CONFIG` at the file; see [Your settings](#your-settings)),
    adjust them if anything differs, and run `modelhearth setup`
-   and the steps after it under [Fresh machine](#fresh-machine), without making an account in Open WebUI.
+   (with Open WebUI on) and the steps after it under [Fresh machine](#fresh-machine), without making an account in Open WebUI.
 3. Run `modelhearth restore <path to zip>`. Open WebUI starts again with your accounts and chats.
 
 LiteLLM's secrets and keys (`~\.modelhearth\litellm`) and its Postgres data (spend history) are not in
@@ -738,7 +769,7 @@ To make CI a gate, protect the default branch with a ruleset that requires a pul
 change to the ruleset.
 
 **On this PC**, with the stack running: `modelhearth test` checks the local model's health, models and a chat, LiteLLM, and Open
-WebUI's health and its connection to LiteLLM (`--skip openwebui` leaves a part out), and exits with code 1 if one
+WebUI's health and its connection to LiteLLM when it's on (`--skip openwebui` leaves a part out), and exits with code 1 if one
 fails. The checks CI runs, from a checkout (uv installs Python and the pinned tools):
 
 ```powershell
@@ -760,7 +791,8 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   defaults/models.toml             the default model list: the local model, on Basalt and on vLLM
   _config.py, _settings.py         reading the settings: the defaults, your config.toml, MODELHEARTH_* variables; checked
   _setup.py                        modelhearth setup: .wslconfig, the distro, Docker, the GPU, the probe, images, extension, model
-  _use.py                          modelhearth use: writes [model] use to your config.toml
+  _use.py                          modelhearth use: which local model is in use
+  _userconfig.py                   writes one setting to your config.toml and keeps the rest (use, setup --openwebui)
   _starter.py                      the starter config.toml and models.toml modelhearth setup --models cloud writes
   _docker.py, _compose.py          Docker natively or in WSL ([docker] mode); the compose project modelhearth, rendered
   _engine.py, _engines.py          what an engine (the program that runs the local model) tells the rest; which one is used

@@ -132,6 +132,7 @@ class LiteLLMSettings:
 
 @dataclass(frozen=True)
 class OpenWebUISettings:
+    enabled: bool                     # False: start, test, share and setup leave it out
     image: ImageRef                   # openwebui.image_tag, openwebui.image
     port: int
     web_search_engine: str
@@ -177,6 +178,12 @@ class Settings:
         local = self.local_model
         named = (replace(local, name=DEFAULT_LOCAL, title="Local model"), local) if local else ()
         return (*named, *(m for m in self.litellm.models if m.cloud))
+
+    @property
+    def clients(self) -> tuple[ClientKey, ...]:
+        """The client keys this stack makes and checks: one per [litellm.keys.<name>] table, without Open WebUI's while
+        it is off. A key it already has stays as it is."""
+        return tuple(c for c in self.litellm.clients if c.name != Part.OPENWEBUI or self.openwebui.enabled)
 
     def key_models(self, client: ClientKey) -> tuple[str, ...]:
         """The models a client's key may call, local/* as the name of the local model in use."""
@@ -254,12 +261,14 @@ def models_file(defaults: Path, config: Path | None) -> Path:
     return defaults.parent / MODELS_NAME
 
 
-def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> LiteLLMSettings:
+def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path, openwebui: bool) -> LiteLLMSettings:
     clients = _clients(v)
     names = {m.name for m in models}
     if any(not m.cloud for m in models):
         names |= {DEFAULT_LOCAL, ANY_LOCAL}
     for client in clients:
+        if client.name == Part.OPENWEBUI and not openwebui:
+            continue   # not used while Open WebUI is off, so the defaults' local/* is fine in a cloud-only list
         for name in client.models:
             if name in (DEFAULT_LOCAL, ANY_LOCAL) and name not in names:
                 v.problem(f"{v.name(('litellm', 'keys', client.name, 'models'))} names {name}, but {path} has no "
@@ -296,6 +305,7 @@ def _use(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> str
 def _openwebui(v: _config.Values) -> OpenWebUISettings:
     calling = v.choice("openwebui.function_calling", ("native", "legacy"))
     return OpenWebUISettings(
+        enabled=v.flag("openwebui.enabled"),
         image=_image(v, "openwebui.image", "", v.match("openwebui.image_tag", r"v\d+\.\d+\.\d+",
                                                        "an exact version, like v0.14.0"),
                      "run: modelhearth pin openwebui"),
@@ -315,14 +325,15 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
     mode = v.choice("docker.mode", ("auto", "native", "wsl"), required=False, default="auto")
     path = models_file(defaults, config)
     models = read_models(path, v.problem)
+    openwebui = _openwebui(v)
     settings = Settings(
         defaults=defaults,
         config=config,
         model=ModelSettings(_use(v, models, path), v.port("model.port"),
                             VramGuard(v.integer("model.start_max_used_mib"), v.integer("model.start_wait_minutes"))),
         vllm=_vllm(v),
-        litellm=_litellm(v, models, path),
-        openwebui=_openwebui(v),
+        litellm=_litellm(v, models, path, openwebui.enabled),
+        openwebui=openwebui,
         tailnet=TailnetSettings(v.optional_port("tailnet.litellm_http_port"),
                                 v.optional_port("tailnet.openwebui_https_port")),
         docker=DockerSettings(
@@ -334,7 +345,9 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
         basalt=_basalt(v),
     )
     ports = {"model.port": settings.model.port, "litellm.port": settings.litellm.port,
-             "litellm.db_port": settings.litellm.db_port, "openwebui.port": settings.openwebui.port}
+             "litellm.db_port": settings.litellm.db_port}
+    if openwebui.enabled:
+        ports["openwebui.port"] = openwebui.port
     seen: dict[int, str] = {}
     for key, port in ports.items():
         if port and port in seen:

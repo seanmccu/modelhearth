@@ -115,6 +115,15 @@ def test_values_take_toml_types_and_text() -> None:
     assert v.problems == []
 
 
+def test_flags_are_true_or_false() -> None:
+    v = _config.Values({("a",): True, ("b",): False, ("c",): "true", ("d",): 1, ("e",): True}, "config.toml", "X",
+                       {"X_B": "True", "X_E": "off"})
+    assert (v.flag("a"), v.flag("b")) == (True, True)   # text only in a variable
+    assert [v.flag(name) for name in ("c", "d", "e", "missing")] == [False] * 4
+    assert v.problems == ["c must be true or false, not 'true'", "d must be true or false, not '1'",
+                          "X_E must be true or false, not 'off'", "config.toml has no missing"]
+
+
 def test_values_collect_every_problem() -> None:
     v = _config.Values({("p",): 70000, ("n",): "x", ("c",): "blue", ("e",): "", ("l",): [1], ("b",): True,
                         ("s",): "a b"})

@@ -17,7 +17,7 @@ from pathlib import Path
 from secrets import token_urlsafe
 from typing import Literal
 
-from . import _bench, _compose, _config, _litellm, _openwebui, _pin, _project, _setup, _tailnet, _use
+from . import _bench, _compose, _config, _litellm, _openwebui, _pin, _project, _setup, _tailnet, _use, _userconfig
 from ._docker import Compose, Docker
 from ._engine import Engine, Place
 from ._engines import engine_for
@@ -31,6 +31,7 @@ from ._settings import APP_NAME, HOME_ENV_VAR, Part, Settings
 from ._types import BenchResult, PartState, PartStatus, PinResult, Share
 
 OWUI_LIMIT = 5 * 60                         # seconds Open WebUI may take (it migrates its database on start)
+OWUI_OFF = "Open WebUI is off (openwebui.enabled), so this stack runs without it"
 
 
 def parts(names: Collection[Part | str]) -> set[Part]:
@@ -96,7 +97,7 @@ class Stack:
         """Starts the parts not skipped. The first start makes LiteLLM's secrets and the client keys.
         wait: until the local model answers, reporting its startup milestones."""
         r = Report(on_line)
-        chosen = self._without_model(self._chosen(skip, r), r)
+        chosen = self._in_use(self._chosen(skip, r), r)
         if not chosen:
             return r
         self._docker_ready(r)
@@ -146,6 +147,8 @@ class Stack:
         the local model's entry)."""
         p = parts([part]).pop()
         r = Report(on_line)
+        if p is Part.OPENWEBUI and not self._settings.openwebui.enabled:
+            raise SettingsError([f"{OWUI_OFF}: modelhearth setup --openwebui yes turns it on"])
         self._docker_ready(r)
         if p is Part.OPENWEBUI:
             self._start_openwebui(r, recreate=True)
@@ -180,7 +183,7 @@ class Stack:
             raise SettingsError([self._no_model or "a Mac can't run the local model"])
         before = self._settings.local_model
         config = self._settings.config or self._data_dir / _config.CONFIG_NAME
-        _use.check_list(config, self._settings.litellm.models_file)
+        _userconfig.check_list(config, self._settings.litellm.models_file, "modelhearth use")
         settings = replace(self._settings, model=replace(self._settings.model, use=name))
         engine = engine_for(settings)
         assert before is not None and engine is not None
@@ -224,7 +227,7 @@ class Stack:
         if booting and server.wait(r):
             self._test_model(r)
             if gateway is not None:
-                keys = {c.name: key for c in settings.litellm.clients if (key := self._secrets.key(c.name))}
+                keys = {c.name: key for c in settings.clients if (key := self._secrets.key(c.name))}
                 r.section("Through LiteLLM")
                 _litellm.local_check(settings, self._http, self.gateway_url, keys, True, r)
 
@@ -235,7 +238,7 @@ class Stack:
     def test(self, *, skip: Collection[Part | str] = (), on_line: OnLine | None = None) -> Report:
         """Each part's checks: answers, pinned images, cloud models through LiteLLM, the client keys' limits."""
         r = Report(on_line)
-        chosen = self._without_model(self._chosen(skip, r), r)
+        chosen = self._in_use(self._chosen(skip, r), r)
         if Part.MODEL in chosen:
             self._test_model(r)
         if Part.LITELLM in chosen:
@@ -307,6 +310,8 @@ class Stack:
             names = " ".join(c.name for c in self._settings.litellm.clients)
             raise SettingsError([f"'{name}' is not a client key (litellm.keys has {names})"])
         key = self._secrets.key(name)
+        if key is None and name not in {c.name for c in self._settings.clients}:
+            raise NotRunning(f"no key for {name}: {OWUI_OFF}")
         if key is None:
             raise NotRunning(f"no key for {name} yet: modelhearth start (or modelhearth sync-keys) makes it")
         return key
@@ -325,7 +330,7 @@ class Stack:
     # Tailnet
 
     def share(self, *, openwebui: bool = True) -> list[Share]:
-        """Shares LiteLLM's /v1 (and Open WebUI over HTTPS) on the tailnet."""
+        """Shares LiteLLM's /v1 (and Open WebUI over HTTPS, unless it is off) on the tailnet."""
         return _tailnet.share(self._runner, self._settings, openwebui=openwebui)
 
     def unshare(self, *, openwebui: bool = True) -> None:
@@ -470,11 +475,15 @@ class Stack:
             return "a Mac can't run the local model (it needs an NVIDIA GPU), so this stack runs without one"
         return None
 
-    def _without_model(self, chosen: set[Part], r: Report) -> set[Part]:
-        """A cloud-only stack, or one on a Mac, leaves the local model out without --skip model."""
+    def _in_use(self, chosen: set[Part], r: Report) -> set[Part]:
+        """The parts this stack uses, without --skip for the others: a cloud-only stack, or one on a Mac, leaves the
+        local model out, and one with openwebui.enabled off leaves Open WebUI out."""
         if Part.MODEL in chosen and self._no_model is not None:
             r.say(self._no_model)
-            return chosen - {Part.MODEL}
+            chosen = chosen - {Part.MODEL}
+        if Part.OPENWEBUI in chosen and not self._settings.openwebui.enabled:
+            r.say(OWUI_OFF)
+            chosen = chosen - {Part.OPENWEBUI}
         return chosen
 
     def _docker_ready(self, r: Report) -> None:
@@ -614,6 +623,15 @@ class Stack:
 
     def _openwebui_status(self) -> PartStatus:
         url = self._owui_url
+        if not self._settings.openwebui.enabled:
+            try:
+                running = self._owui_running(self._compose())
+            except (CommandFailed, NotRunning):
+                running = False
+            if running:
+                return PartStatus(Part.OPENWEBUI, "running", url, "turned off in the settings, but still running "
+                                  "(modelhearth stop --skip model,litellm)")
+            return PartStatus(Part.OPENWEBUI, "off", None, "turned off (openwebui.enabled)")
         up = self._answers(f"{url}/health")
         try:
             c = self._compose().container("openwebui")
