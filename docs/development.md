@@ -56,7 +56,7 @@ uv run mypy
 
 A change to `setup` or `payload/host-setup.sh` needs a Linux that has nothing yet. On Windows, a new WSL distro is one:
 modelhearth runs in it as on any Linux computer, with Docker on the computer itself and none of its Windows code. `Debian`
-has no `curl`, `gpg` or git, which `Ubuntu-26.04` does.
+isn't supported, but it has no `curl`, `gpg` or git, like some Ubuntu systems, so it tests that `setup` installs them.
 
 1. All distros share one network, one graphics card and one memory limit, so stop the stack you have and its Docker. This
    stops every container in that distro:

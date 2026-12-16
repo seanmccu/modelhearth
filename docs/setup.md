@@ -38,11 +38,10 @@ These are supported:
 |---|---|
 | Ubuntu 26.04 | everything from nothing, with the local model |
 | Ubuntu 24.04 | what `setup` installs, and the whole stack as the distribution in WSL on Windows |
-| Debian 13 | everything from nothing, with cloud models only |
 
 All of it ran in WSL 2 or a container, and not yet on a computer that runs only Linux.
 
-Other versions and distributions may work, but aren't tested or supported. `setup` installs packages with `apt-get`, and
+Other versions and distributions, like Debian, may work, but aren't supported. `setup` installs packages with `apt-get`, and
 where that is missing it stops and says what to install by hand.
 
 ## In a script

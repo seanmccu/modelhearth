@@ -18,10 +18,8 @@ modelhearth config
 **`modelhearth` isn't recognized.** Open a new terminal after `uv tool update-shell`.
 
 **"no NVIDIA card found".** The computer has no NVIDIA card, or its driver is missing. Check with `nvidia-smi`. On Windows,
-install the driver from NVIDIA in Windows itself, not in WSL. On Ubuntu, run `sudo ubuntu-drivers install` and restart. On
-Debian, the packaged driver can be older than 580, which the default model needs: get it from
-[NVIDIA](https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/). Without a card, run
-`modelhearth setup --models cloud`.
+install the driver from NVIDIA in Windows itself, not in WSL. On Ubuntu, run `sudo ubuntu-drivers install` and
+restart. Without a card, run `modelhearth setup --models cloud`.
 
 **"needs a Blackwell card".** The default model's engine only runs on the RTX 50 series. For another NVIDIA card, add a
 model that runs on vLLM: [models.md](models.md#another-model-or-another-card). Or use cloud models.
