@@ -148,6 +148,7 @@ class BasaltEngine(Engine):
     pin = "[basalt]"
     download_gb = 2
     disk_gb = 6
+    fits_itself = True
 
     def __init__(self, settings: Settings, model: GatewayModel) -> None:
         super().__init__(settings, model)

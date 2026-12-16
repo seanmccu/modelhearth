@@ -236,6 +236,36 @@ def test_start_status_and_test(tmp_path: Path) -> None:
     assert "the running model image doesn't match [basalt] in the defaults" in "\n".join(lines(stack.test()))
 
 
+@pytest.mark.parametrize(("vram", "said"), [
+    ([4500], "other programs use 4500 MiB of the card's memory"),       # they keep it: start with the rest
+    ([15000, 9000, 900], "VRAM in use before start: 900 MiB"),          # the model before this one letting go of it
+    ([15000, 4500, 4490], "other programs use 4500 MiB"),
+])
+def test_start_never_waits_for_other_programs(tmp_path: Path, vram: list[int], said: str) -> None:
+    """Basalt puts what fits on the card and the rest in RAM, so a desktop's browser must not stop it."""
+    world = BasaltWorld()
+    world.vllm_up, world.boot_after, world.vram = False, 2, vram
+    world.volumes.add("modelhearth_models")
+    started = make(tmp_path / "data", world, settings(tmp_path / "mine")).start("model")
+    text = "\n".join(lines(started))
+    assert started.ok and said in text and "waiting for VRAM" not in text, text
+
+
+def test_a_model_that_can_not_load_is_not_ready(tmp_path: Path) -> None:
+    """Without room on the card Basalt says what is missing and stops, after a moment in which its /health is "ok" with
+    nothing loaded. Docker then starts it again and again."""
+    world = BasaltWorld()
+    world.vllm_up, world.boot_after = False, 1
+    world.health, world.restarts = {"status": "ok", "loaded": False}, [0, 0, 0, 0, 1]
+    world.boot_log.append("2026-12-15T18:17:41Z [server] error: no VRAM is left for the expert cache")
+    world.volumes.add("modelhearth_models")
+    started = make(tmp_path / "data", world, settings(tmp_path / "mine")).start("model")
+    text = "\n".join(lines(started))
+    assert not started.ok and "error: no VRAM is left" in text and "the container stopped" in text, text
+    assert "ready on http://localhost:8000" not in text
+    assert any("stop" in call and "model" in call for call in world.calls)
+
+
 def test_a_name_moved_to_another_engine_is_noticed(tmp_path: Path) -> None:
     """The running container has the same model name, from before the model list moved it to Basalt."""
     world = BasaltWorld()

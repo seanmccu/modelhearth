@@ -35,9 +35,15 @@ class Client:
     def healthy(self) -> bool:
         """Whether it answers and has its model loaded."""
         try:
-            return self.http.request("GET", f"{self.base}/health", timeout=5).ok
+            answer = self.http.request("GET", f"{self.base}/health", timeout=5)
         except NotRunning:
             return False
+        try:
+            body = answer.json()
+        except ValueError:
+            body = None       # vLLM's is empty
+        # Basalt answers "ok" for a moment after it couldn't load its model, with loaded = false
+        return answer.ok and not (isinstance(body, dict) and body.get("loaded") is False)
 
     def models(self) -> list[str]:
         """The names it serves its model under. NotRunning or ValueError when it doesn't say."""
@@ -107,6 +113,7 @@ class Engine(ABC):
     pin: ClassVar[str]           # the setting that pins its image, like vllm.image
     download_gb: ClassVar[int]   # about what getting its image downloads
     disk_gb: ClassVar[int]       # about what its image takes on disk
+    fits_itself: ClassVar[bool] = False     # it puts what fits in the card's free memory there, and the rest in RAM
 
     def __init__(self, settings: Settings, model: GatewayModel) -> None:
         self.settings = settings

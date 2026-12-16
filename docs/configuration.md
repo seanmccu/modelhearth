@@ -44,7 +44,7 @@ The settings people change most:
 |---|---|
 | `[wsl] memory`, `swap` | on Windows, how much RAM and swap WSL may use. Without it, WSL takes half of your RAM |
 | `[model] use` | the local model that runs. `modelhearth model use` sets it |
-| `[model] start_max_used_mib`, `start_wait_minutes` | `start` waits until other programs use at most this much of the card's memory, and for how long |
+| `[model] start_max_used_mib`, `start_wait_minutes` | vLLM: `start` waits until other programs use at most this much of the card's memory, and for how long. Basalt starts with what is free, and `start` only says when they use more |
 | `[keys.NAME]` | what a key may use, and its monthly budget: [gateway.md](gateway.md#keys) |
 | `[litellm] port` | the gateway's port on this computer, 4000 |
 | `[tailnet] litellm_http_port` | its port on your tailnet, 4000 |

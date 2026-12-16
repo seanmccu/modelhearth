@@ -73,7 +73,8 @@ def switch_to_cloud(config: Path, defaults: Path) -> list[str]:
             problems = [f"{models} has {', '.join(local)}: take the local models out of it, or rename it to get a new "
                         "list with cloud models"] if local else []
         except SettingsError as e:
-            problems = str(e).replace(str(trial), str(config.parent)).splitlines()
+            text = str(e) if listed else str(e).replace(str(trial / MODELS_NAME), "the new list with cloud models")
+            problems = text.replace(str(trial), str(config.parent)).splitlines()
     if problems:
         raise SettingsError([*problems, "Nothing was written. Change that, then run modelhearth setup --models cloud "
                              "again"])

@@ -73,11 +73,11 @@ missing. At the end it offers to start everything.
 
 ```powershell
 modelhearth start                # both parts: the local model takes about a minute
-modelhearth test                 # checks that everything answers
 modelhearth key add myapp        # makes a key, and prints it with the address and the model's name
+modelhearth test                 # checks that everything answers
 ```
 
-Put those three in your app, or try them here. In PowerShell:
+Put the key, the address and the model's name in your app, or try them here. In PowerShell:
 
 ```powershell
 $body = '{"model": "local/default", "messages": [{"role": "user", "content": "Say hello in five words."}]}'
