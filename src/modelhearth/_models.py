@@ -304,6 +304,9 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
                            or not _OPENROUTER_ID.fullmatch(openrouter)):
             problem(f"{where}: a cloud model is named cloud/... and its openrouter is an id like "
                     "deepseek/deepseek-v4.1-flash")
+        if openrouter and not isinstance(entry.get("open_weights"), bool):
+            problem(f"{where}: add open_weights = true for an open-weight model (it then runs only on hosts that use "
+                    "fp8 or better), or open_weights = false for a closed one, like OpenAI's")
         title = entry.get("title", name)
         models.append(GatewayModel(name, str(title), _number(entry, "context", where, problem),
                                    _number(entry, "output", where, problem),

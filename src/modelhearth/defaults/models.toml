@@ -5,12 +5,13 @@
 # first one here. LiteLLM offers that one and the cloud models.
 #
 # Each [[model]] has:
-#   name          <local|cloud>/<model name with version>: what clients ask for, and what litellm.keys.<name>.models name
+#   name          <local|cloud>/<model name with version>: what clients ask for, and what keys.<name>.models name
 #   title         its name for people
 #   context, output   its limits in tokens; LiteLLM reports them to the keys that may use it
 #   openrouter    a cloud model's id on OpenRouter (the only cloud provider, README.md "Cloud models"); every
 #                 cloud model gets the privacy and provider filters automatically
-#   open_weights  true for an open-weight cloud model: only hosts running fp8 or better
+#   open_weights  needed for every cloud model: true for an open-weight one, which then runs only on hosts that use fp8
+#                 or better; false for a closed one, like OpenAI's
 #   engine        a local model's: "vllm" or "basalt", the program that runs it, with how it runs it:
 #     repo, revision      the model on Hugging Face and its commit there, all 40 characters (it refuses short ones)
 #     image               the engine's image for this model only, as repo/name@sha256:<digest> (default: the one

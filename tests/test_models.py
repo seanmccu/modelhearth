@@ -66,7 +66,7 @@ def test_the_least_a_local_model_needs(tmp_path: Path) -> None:
     assert found[0].vllm.expert_cache == ExpertCache(8, 16, 256)
 
 
-def test_several_local_models_and_the_one_in_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_several_local_models_and_the_one_in_use(tmp_path: Path) -> None:
     image = f"registry.example/vllm@sha256:{'a' * 64}"
     (tmp_path / "models.toml").write_text(LOCAL + f'image = "{image}"\n' + LOCAL_X + CLOUD, encoding="utf-8")
     mine = tmp_path / "config.toml"
@@ -86,8 +86,8 @@ def test_several_local_models_and_the_one_in_use(tmp_path: Path, monkeypatch: py
     assert engine is not None and engine.served_name == "x"
     assert (engine.image, engine.image_setting) == (other.vllm.image.pinned, "vllm.image")
 
-    monkeypatch.setenv("MODELHEARTH_MODEL_USE", "cloud/glm-5.3")
-    with pytest.raises(SettingsError, match="MODELHEARTH_MODEL_USE is cloud/glm-5.3, which isn't a local model in"):
+    mine.write_text('[model]\nuse = "cloud/glm-5.3"\n', encoding="utf-8")
+    with pytest.raises(SettingsError, match="model.use is cloud/glm-5.3, which isn't a local model in"):
         load_settings(mine)
 
 
@@ -105,21 +105,16 @@ def test_a_config_without_one_keeps_the_default(tmp_path: Path) -> None:
     assert load_settings(tmp_path / "config.toml").litellm.models_file == DEFAULTS.parent / "models.toml"
 
 
-def test_a_key_may_only_name_models_in_the_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_key_may_only_name_models_in_the_list(tmp_path: Path) -> None:
     mine = tmp_path / "config.toml"
-    mine.write_text('[litellm.keys.chat]\nbudget = 1\nmodels = ["local/qwen4-35b-a3b", "cloud/glm-5.3"]\n',
+    mine.write_text('[keys.chat]\nbudget = 1\nmodels = ["local/qwen4-35b-a3b", "cloud/glm-5.3"]\n',
                     encoding="utf-8")
     with pytest.raises(SettingsError) as e:
         load_settings(mine)
-    assert e.value.problems == [f"litellm.keys.chat.models names cloud/glm-5.3, which "
+    assert e.value.problems == [f"keys.chat.models names cloud/glm-5.3, which "
                                 f"{DEFAULTS.parent / 'models.toml'} doesn't define"]
-    # Named by its environment variable when that set it
-    monkeypatch.setenv("MODELHEARTH_LITELLM_KEYS_CHAT_MODELS", "cloud/glm-5.3")
-    with pytest.raises(SettingsError) as e:
-        load_settings(mine)
-    assert e.value.problems[0].startswith("MODELHEARTH_LITELLM_KEYS_CHAT_MODELS names cloud/glm-5.3, which")
     (tmp_path / "models.toml").write_text(LOCAL + CLOUD, encoding="utf-8")
-    assert load_settings(mine).litellm.client("chat") is not None
+    assert load_settings(mine).key("chat") is not None
 
 
 def test_every_cloud_model_gets_the_privacy_filters() -> None:
@@ -144,10 +139,19 @@ def test_every_cloud_model_gets_the_privacy_filters() -> None:
 
 def test_a_closed_model_gets_no_quantization_filter(tmp_path: Path) -> None:
     found, problems = models(tmp_path, '[[model]]\nname = "cloud/gpt-6"\nopenrouter = "openai/gpt-6"\n'
-                                       'context = 400000\noutput = 128000\n')
+                                       'context = 400000\noutput = 128000\nopen_weights = false\n')
     assert problems == []
     provider = json.loads(litellm_config(found))["model_list"][0]["litellm_params"]["extra_body"]["provider"]
     assert provider == {"data_collection": "deny", "ignore": list(CHINA_PROVIDERS)}
+
+
+@pytest.mark.parametrize("value", ["", 'open_weights = "yes"\n'])
+def test_a_cloud_model_must_say_whether_its_weights_are_open(tmp_path: Path, value: str) -> None:
+    """Left out, an open-weight model would run on hosts with any quantization, without a word."""
+    _, problems = models(tmp_path, '[[model]]\nname = "cloud/glm-5.3"\nopenrouter = "z-ai/glm-5.3"\n'
+                                   'context = 1\noutput = 1\n' + value)
+    assert len(problems) == 1
+    assert problems[0].startswith("models.toml, model 1 (cloud/glm-5.3): add open_weights = true for an open-weight")
 
 
 def test_a_list_without_the_local_model_is_cloud_only(tmp_path: Path) -> None:

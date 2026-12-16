@@ -46,7 +46,7 @@ CHINA_PROVIDERS = {"baidu", "alibaba", "deepseek", "z-ai", "streamlake", "stepfu
                    "moonshotai", "minimax", "tencent", "xiaomi", "novita", "nex-agi"}
 MODEL_NAME = re.compile(r"^(local|cloud)/[a-z0-9][a-z0-9.-]*$")
 # The defaults' settings that name models: each client key's
-MODEL_SETTING = re.compile(r"litellm\.keys\.[^.]+\.models")
+MODEL_SETTING = re.compile(r"keys\.[^.]+\.models")
 # .\x.ps1 or .\folder\x.ps1 in a doc: a script the project doesn't have
 SCRIPT_RE = re.compile(r"\.\\((?:[\w-]+\\)*)([A-Za-z][\w-]*)\.ps1")
 # A path a doc names, from the project's folder (the top of its repo). One that starts with the folder's name
@@ -184,8 +184,8 @@ def open_weight_problems(models: list[dict[str, object]]) -> list[str]:
     for model in models:
         openrouter = str(model.get("openrouter", ""))
         if openrouter.startswith(CLOSED_VENDORS) and model.get("open_weights"):
-            problems.append(f"{MODELS_FILE}: {model.get('name')} is a closed model: no open_weights "
-                            "(it matches no host)")
+            problems.append(f"{MODELS_FILE}: {model.get('name')} is a closed model: set open_weights = false "
+                            "(true matches no host)")
         elif openrouter and not openrouter.startswith(CLOSED_VENDORS) and not model.get("open_weights"):
             problems.append(f"{MODELS_FILE}: {model.get('name')} is open-weight: set open_weights = true "
                             "(fp8 or better)")

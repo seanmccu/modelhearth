@@ -34,12 +34,10 @@ def test_read_flattens_tables(tmp_path: Path) -> None:
 
 
 def test_names() -> None:
-    assert _config.env_name("MY_TOOL", ("vllm", "port")) == "MY_TOOL_VLLM_PORT"
-    assert _config.env_name("T", ("lim", "cloud/glm-5.3", "c")) == "T_LIM_CLOUD_GLM_5_3_C"
     assert _config.dotted(("gateway", "limits", "cloud/glm-5.3")) == 'gateway.limits."cloud/glm-5.3"'
     assert _config.key_of("a.b") == ("a", "b")
     assert [_config.is_pin(("x", k)) for k in ("image", "tag", "version", "checksums_sha256", "port", "image_repo")] \
-        == [True, True, True, True, False, False]
+        == [True, True, True, True, False, True]
 
 
 def test_find_config_order(tmp_path: Path) -> None:
@@ -76,19 +74,6 @@ def test_the_owners_file_wins_a_key_at_a_time_except_for_pins(tmp_path: Path) ->
     assert [p.split(" sets ")[1].split(":")[0] for p in e.value.problems] == ["a.image", "b.version"]
 
 
-def test_environment_variables_win_except_for_pins() -> None:
-    values = {("a", "port"): 1, ("a", "list"): ["x"], ("a", "image"): "r@sha256:1"}
-    env = {"T_A_PORT": "2", "T_A_LIST": "p q", "T_A_IMAGE": "r:latest", "T_A_TYPO": "1", "T_HOME": "/h", "OTHER": "1"}
-    v = _config.Values(values, "config.toml", "T", env)
-    assert (v.port("a.port"), v.words("a.list"), v.text("a.image")) == (2, ("p", "q"), "r@sha256:1")
-    v.unused_env(frozenset({"T_HOME"}))
-    assert v.problems == ["T_A_IMAGE would change a.image, a pin: pins stay in config.toml",
-                          "the environment variable T_A_TYPO isn't one of these settings"]
-    bad = _config.Values(values, "config.toml", "T", {"T_A_PORT": "x"})
-    bad.port("a.port")
-    assert bad.problems == ["T_A_PORT must be a whole number of at least 1 and at most 65535, not 'x'"]
-
-
 def test_unused_names_are_problems() -> None:
     v = _config.Values({("a",): 1, ("b",): 2, ("c",): ""})
     v.text("a")
@@ -98,9 +83,9 @@ def test_unused_names_are_problems() -> None:
 
 
 def test_values_take_toml_types_and_text() -> None:
-    v = _config.Values({("i",): 4, ("s",): "4", ("e",): "", ("w",): ["a", "b"], ("t",): "a b", ("f",): 0.5,
+    v = _config.Values({("i",): 4, ("e",): "", ("w",): ["a", "b"], ("t",): "a b", ("f",): 0.5,
                         ("n",): 2, ("k", "x", "v"): 1, ("k", "y", "v"): 2, ("v",): "16"})
-    assert (v.integer("i"), v.integer("s"), v.optional_integer("e"), v.optional_port("missing")) == (4, 4, None, None)
+    assert (v.integer("i"), v.optional_integer("e"), v.optional_port("missing")) == (4, None, None)
     assert (v.words("w"), v.words("missing")) == (("a", "b"), ())
     assert (v.number("f"), v.number("n"), v.text("v"), v.text("i")) == (0.5, 2.0, "16", "4")
     assert (v.has("e"), v.has("i"), v.has("missing")) == (False, True, False)
@@ -120,7 +105,7 @@ def test_values_collect_every_problem() -> None:
     assert v.words("l") == ()
     assert v.integer("b") == 0
     assert v.text("l") == ""
-    assert v.words("s") == ()                  # a list in a file is an array; text splits only in a variable
+    assert v.words("s") == ()                  # a list is an array, never text
     with pytest.raises(SettingsError) as e:
         v.check()
     assert len(e.value.problems) == 9

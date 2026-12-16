@@ -41,7 +41,6 @@ def booted(tmp_path: Path, **state: object) -> tuple[World, Stack]:
     world = World()
     world.vllm_up, world.boot_after = False, 3
     stack = make(tmp_path / "data", world, two_models(tmp_path / "mine"))
-    stack._environ = {}
     assert stack.start().ok
     world.calls.clear()
     for name, value in state.items():
@@ -90,7 +89,7 @@ def test_restart_litellm_gives_the_keys_the_model_in_use(tmp_path: Path) -> None
 
 def test_a_key_names_the_model_in_use_once(tmp_path: Path) -> None:
     s = two_models(tmp_path / "mine")
-    client = s.litellm.clients[0]
+    client = s.keys[0]
     assert s.key_models(client) == (A,)
     assert s.key_models(replace(client, models=("local/default", "local/*", A, "cloud/x"))) == \
         ("local/default", A, "cloud/x")
@@ -166,9 +165,6 @@ def test_use_refuses_what_it_can_not_run(tmp_path: Path) -> None:
         stack.use("local/nope")
     with pytest.raises(SettingsError, match="cloud/glm-5.3 isn't a local model"):
         stack.use("cloud/glm-5.3")
-    stack._environ = {"MODELHEARTH_MODEL_USE": A}
-    with pytest.raises(SettingsError, match=f"MODELHEARTH_MODEL_USE is {A}, which wins over"):
-        stack.use(B)
     with pytest.raises(SettingsError, match="it has none"):
         make(tmp_path / "cloud", World(), cloud_only()).use(B)
 
@@ -211,7 +207,7 @@ def test_use_without_a_name_lists_them(tmp_path: Path) -> None:
 def test_local_default_needs_a_local_model(tmp_path: Path) -> None:
     (tmp_path / "models.toml").write_text('[[model]]\nname = "cloud/x"\nopenrouter = "a/b"\ncontext = 1\n'
                                           "output = 1\n", encoding="utf-8")
-    (tmp_path / "config.toml").write_text('[litellm.keys.chat]\nbudget = 1\nmodels = ["local/*"]\n',
+    (tmp_path / "config.toml").write_text('[keys.chat]\nbudget = 1\nmodels = ["local/*"]\n',
                                           encoding="utf-8")
     with pytest.raises(SettingsError, match=r"names local/\*, but .* has no local model"):
         load_settings(tmp_path / "config.toml", environ={})
@@ -222,6 +218,6 @@ def test_the_secret_store_is_untouched(tmp_path: Path) -> None:
     _, stack = booted(tmp_path)
     store = SecretStore(tmp_path / "data")
     store.ensure(Report())
-    before = {c.name: store.key(c.name) for c in stack.settings.litellm.clients}
+    before = {c.name: store.key(c.name) for c in stack.settings.keys}
     assert stack.use(B).ok
-    assert {c.name: store.key(c.name) for c in stack.settings.litellm.clients} == before and all(before.values())
+    assert {c.name: store.key(c.name) for c in stack.settings.keys} == before and all(before.values())

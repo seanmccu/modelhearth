@@ -5,10 +5,9 @@ Internal, like the rest of the Python API: the commands are the public interface
 
 from __future__ import annotations
 
-import os
 import shutil
 import time
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -55,7 +54,6 @@ class Stack:
         self._secrets = _litellm.SecretStore(self._data_dir)
         self._sleep: Callable[[float], None] = time.sleep
         self._clock: Callable[[], float] = time.monotonic
-        self._environ: Mapping[str, str] = os.environ
         # What setup looks at on this computer (tests replace them)
         self._home = Path.home()
         self._which: Callable[[str], str | None] = shutil.which
@@ -132,7 +130,7 @@ class Stack:
         """Switches to another local model in the model list: downloads it if it isn't here (the running one goes on
         meanwhile), writes [model] use to the user's config.toml, then stops the old one, starts the new one, points
         LiteLLM at it and checks it with a chat."""
-        _use.check(self._settings, name, self._environ)
+        _use.check(self._settings, name)
         if self._docker.platform == "darwin":
             raise SettingsError([self._no_model or "a Mac can't run the local model"])
         before = self._settings.local_model
@@ -219,7 +217,7 @@ class Stack:
         self._gateway.set_openrouter_key(key)
 
     def client_key(self, name: str) -> str:
-        """The LiteLLM key of one client (a [litellm.keys.<name>] table). NotRunning before the first start."""
+        """The LiteLLM key of one client (a [keys.<name>] table). NotRunning before the first start."""
         return self._gateway.client_key(name)
 
     def ensure_keys(self, *, on_line: OnLine | None = None) -> Report:

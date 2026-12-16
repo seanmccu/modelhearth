@@ -120,7 +120,7 @@ class Gateway:
     def test_local_model(self, r: Report) -> None:
         """A chat and a tool call through to the local model, which answers."""
         r.section("Through LiteLLM")
-        keys = {c.name: key for c in self._settings.litellm.clients if (key := self._secrets.key(c.name))}
+        keys = {c.name: key for c in self._settings.keys if (key := self._secrets.key(c.name))}
         _litellm.local_check(self._settings, self._http, self.url, keys, True, r)
 
     # Keys
@@ -138,10 +138,10 @@ class Gateway:
         self._apply_keys(secrets, r)
 
     def client_key(self, name: str) -> str:
-        """One client's key (a [litellm.keys.<name>] table). NotRunning before the first start."""
-        if self._settings.litellm.client(name) is None:
-            names = " ".join(c.name for c in self._settings.litellm.clients) or "none"
-            raise SettingsError([f"'{name}' is not a client key (litellm.keys has {names})"])
+        """One client's key (a [keys.<name>] table). NotRunning before the first start."""
+        if self._settings.key(name) is None:
+            names = " ".join(c.name for c in self._settings.keys) or "none"
+            raise SettingsError([f"'{name}' is not a client key (keys has {names})"])
         key = self._secrets.key(name)
         if key is None:
             raise NotRunning(f"no key for {name} yet: modelhearth start (or modelhearth sync-keys) makes it")

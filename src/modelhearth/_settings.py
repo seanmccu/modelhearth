@@ -1,6 +1,5 @@
-"""The local AI stack's settings: the package's defaults/config.toml, the user's config.toml on top
-and MODELHEARTH_* environment variables over both (_config.py says how), for the local model, LiteLLM, the tailnet
-and Docker, typed and checked.
+"""The local AI stack's settings: the package's defaults/config.toml and the user's config.toml on top (_config.py says
+how), for the local model, LiteLLM, the client keys, the tailnet and Docker, typed and checked.
 
 Every problem is reported at once, as one SettingsError.
 """
@@ -9,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -27,8 +27,6 @@ DEFAULTS = Path(__file__).resolve().parent / "defaults" / _config.CONFIG_NAME
 CONFIG_ENV_VAR = "MODELHEARTH_CONFIG"
 # Moves the home folder
 HOME_ENV_VAR = "MODELHEARTH_HOME"
-# MODELHEARTH_<TABLE>_<KEY> sets one setting, like MODELHEARTH_MODEL_PORT
-ENV_PREFIX = "MODELHEARTH"
 _DIGEST = r"sha256:[0-9a-f]{64}"
 _VERSION = r"\d+(\.\d+)*[0-9A-Za-z.+-]*"
 _NAME = r"[a-z0-9][a-z0-9_-]*"
@@ -111,12 +109,8 @@ class LiteLLMSettings:
     postgres_image: ImageRef
     port: int
     db_port: int
-    clients: tuple[ClientKey, ...]
-    models: tuple[GatewayModel, ...] = ()   # the model list, from models_file
-    models_file: Path | None = None          # models.toml beside the user's config.toml, else the defaults'
-
-    def client(self, name: str) -> ClientKey | None:
-        return next((c for c in self.clients if c.name == name), None)
+    models_file: Path                 # the model list: models.toml beside the user's config.toml, else the defaults'
+    models: tuple[GatewayModel, ...]  # what is in it
 
     def model(self, name: str) -> GatewayModel | None:
         return next((m for m in self.models if m.name == name), None)
@@ -141,10 +135,14 @@ class Settings:
     model: ModelSettings              # which local model runs, its port and its start-up guard
     vllm: VllmSettings                # vLLM's pins
     litellm: LiteLLMSettings
+    keys: tuple[ClientKey, ...]       # a [keys.<name>] table each
     tailnet: TailnetSettings
     docker: DockerSettings
     basalt: BasaltSettings            # what Basalt's image is built from
     config: Path | None = None        # the user's config.toml read on top of the defaults, if any
+
+    def key(self, name: str) -> ClientKey | None:
+        return next((k for k in self.keys if k.name == name), None)
 
     @property
     def local_model(self) -> GatewayModel | None:
@@ -192,20 +190,28 @@ def _basalt(v: _config.Values) -> BasaltSettings:
     )
 
 
-def _clients(v: _config.Values) -> tuple[ClientKey, ...]:
-    """One key per [litellm.keys.<name>] table: the defaults' first, then the user's."""
-    clients = []
-    for name in v.children("litellm.keys"):
+def _keys(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> tuple[ClientKey, ...]:
+    """One key per [keys.<name>] table. path: the model list its models must be in."""
+    known = {m.name for m in models}
+    if any(not m.cloud for m in models):
+        known |= {DEFAULT_LOCAL, ANY_LOCAL}
+    found = []
+    for name in v.children("keys"):
         if not re.fullmatch(_NAME, name):
-            v.problem(f"litellm.keys: '{name}' can't be a key name (a-z, 0-9, _ and -)")
+            v.problem(f"keys: '{name}' can't be a key name (a-z, 0-9, _ and -)")
             continue
-        key = ("litellm", "keys", name)
+        key = ("keys", name)
         missing = [field for field in ("budget", "models") if not v.has((*key, field))]
         if missing:
-            v.problem(f"[litellm.keys.{name}] needs {' and '.join(missing)}")
+            v.problem(f"[keys.{name}] needs {' and '.join(missing)}")
             continue
-        clients.append(ClientKey(name, v.number((*key, "budget")), v.words((*key, "models"), required=True)))
-    return tuple(clients)
+        found.append(ClientKey(name, v.number((*key, "budget")), v.words((*key, "models"), required=True)))
+        for model in found[-1].models:
+            if model in (DEFAULT_LOCAL, ANY_LOCAL) and model not in known:
+                v.problem(f"keys.{name}.models names {model}, but {path} has no local model")
+            elif model not in known:
+                v.problem(f"keys.{name}.models names {model}, which {path} doesn't define")
+    return tuple(found)
 
 
 def models_file(defaults: Path, config: Path | None) -> Path:
@@ -216,18 +222,6 @@ def models_file(defaults: Path, config: Path | None) -> Path:
 
 
 def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> LiteLLMSettings:
-    clients = _clients(v)
-    names = {m.name for m in models}
-    if any(not m.cloud for m in models):
-        names |= {DEFAULT_LOCAL, ANY_LOCAL}
-    for client in clients:
-        for name in client.models:
-            if name in (DEFAULT_LOCAL, ANY_LOCAL) and name not in names:
-                v.problem(f"{v.name(('litellm', 'keys', client.name, 'models'))} names {name}, but {path} has no "
-                          "local model")
-            elif name not in names:
-                v.problem(f"{v.name(('litellm', 'keys', client.name, 'models'))} names {name}, which {path} "
-                          "doesn't define")
     return LiteLLMSettings(
         image=_image(v, "litellm.image", v.text("litellm.image_repo"), v.match("litellm.version", _VERSION,
                      "an exact version"), "see README, Updates"),
@@ -235,9 +229,8 @@ def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) ->
                               v.match("postgres.version", r"\d+", "a major version"), "see README, Updates"),
         port=v.port("litellm.port"),
         db_port=v.port("litellm.db_port"),
-        clients=clients,
-        models=models,
         models_file=path,
+        models=models,
     )
 
 
@@ -246,18 +239,17 @@ def _use(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> str
     use = v.text("model.use", required=False)
     local = [m.name for m in models if not m.cloud]
     if use and use not in local:
-        v.problem(f"{v.name('model.use')} is {use}, which isn't a local model in {path} "
+        v.problem(f"model.use is {use}, which isn't a local model in {path} "
                   f"({'it has ' + ', '.join(local) if local else 'it has none'})")
     return use
 
 
 def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, config: Path | None = None,
-                         personal: frozenset[_config.Key] = frozenset(),
-                         environ: Mapping[str, str] | None = None) -> Settings:
+                         personal: frozenset[_config.Key] = frozenset()) -> Settings:
     """Settings from already-read values (what load_settings does after reading the files). defaults: the defaults
     file they came from; config: the user's config.toml, if any, whose settings are personal: each must be one these
-    settings read. environ: the MODELHEARTH_* environment variables that win over both (None: none)."""
-    v = _config.Values(values, defaults, ENV_PREFIX, environ)
+    settings read."""
+    v = _config.Values(values, defaults)
     mode = v.choice("docker.mode", ("auto", "native", "wsl"), required=False, default="auto")
     path = models_file(defaults, config)
     models = read_models(path, v.problem)
@@ -268,6 +260,7 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
                             VramGuard(v.integer("model.start_max_used_mib"), v.integer("model.start_wait_minutes"))),
         vllm=_vllm(v),
         litellm=_litellm(v, models, path),
+        keys=_keys(v, models, path),
         tailnet=TailnetSettings(v.optional_port("tailnet.litellm_http_port")),
         docker=DockerSettings(
             mode="native" if mode == "native" else "wsl" if mode == "wsl" else "auto",
@@ -282,11 +275,10 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
     seen: dict[int, str] = {}
     for key, port in ports.items():
         if port and port in seen:
-            v.problem(f"{v.name(key)} and {v.name(seen[port])} are both {port}")
+            v.problem(f"{key} and {seen[port]} are both {port}")
         seen.setdefault(port, key)
     if config is not None:
         v.unused(personal, config)
-    v.unused_env(frozenset({CONFIG_ENV_VAR, HOME_ENV_VAR}))
     v.check()
     return settings
 
@@ -299,12 +291,22 @@ def load_settings(config: Path | str | None = None, *, defaults: Path = DEFAULTS
     config.toml in the home folder when there is one, else none (the defaults alone).
     defaults: the defaults and pins (the package's own; another for tests and maintainers).
     home: the home folder (default: the one MODELHEARTH_HOME names, else ~/.modelhearth).
-    environ: the environment, for MODELHEARTH_CONFIG, MODELHEARTH_HOME and the MODELHEARTH_* settings
-        (default: os.environ).
+    environ: the environment, for MODELHEARTH_CONFIG and MODELHEARTH_HOME (default: os.environ).
     Raises SettingsError listing every problem.
     """
     env = os.environ if environ is None else environ
     folder = home if home is not None else home_dir(APP_NAME, HOME_ENV_VAR, env)
     found = _config.find_config(Path(config) if config else None, CONFIG_ENV_VAR, folder, env)
     loaded = _config.load(defaults, found)
-    return settings_from_values(loaded.values, loaded.defaults, loaded.config, loaded.personal, env)
+    return settings_from_values(loaded.values, loaded.defaults, loaded.config, loaded.personal)
+
+
+def as_tables(settings: Settings) -> dict[str, Any]:
+    """What modelhearth config prints: the files read, config.toml's tables with the defaults and the user's values,
+    under the same names, and the model list's entries. model.use is always the name of the model in use ("" for a
+    cloud-only stack)."""
+    tables = _config.nested(_config.load(settings.defaults, settings.config).values)
+    tables["model"]["use"] = settings.local_model.name if settings.local_model else ""
+    entries = tomllib.loads(settings.litellm.models_file.read_text(encoding="utf-8")).get("model", [])
+    return {"defaults": str(settings.defaults), "config": str(settings.config) if settings.config else None,
+            "models_file": str(settings.litellm.models_file), **tables, "models": entries}
