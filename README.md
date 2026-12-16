@@ -22,7 +22,7 @@ checkout: see [Python package](#python-package)). `src/modelhearth/defaults/conf
 the pins; your own values go in your `config.toml` (`%USERPROFILE%\.modelhearth\config.toml`), read on top (see
 [Your settings](#your-settings)). The model, the expert-cache extension, vLLM's compile
 cache, Basalt's home folder and LiteLLM's database are Docker volumes of the compose project `modelhearth` (in WSL's
-Docker, on its own disk). LiteLLM's secrets and client keys, benchmark reports and the model
+Docker, on its own disk). LiteLLM's secrets and keys, benchmark reports and the model
 server's optional API key are in `modelhearth`'s home folder on Windows (`~\.modelhearth`). `modelhearth setup` is
 idempotent: it checks each piece and only changes what's missing, so you can re-run it at any point.
 
@@ -64,7 +64,7 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
   `test` and `status` leave the local model out by themselves. Local models on a Mac are
   [issue #15](https://github.com/seanmccu/modelhearth/issues/15)
 - **Cloud models only** (no GPU, no model to download): put a `models.toml` without the local model, only cloud ones,
-  beside your `config.toml`, and point the client keys' `models` at them (see [Cloud only](#cloud-only)). Then none of
+  beside your `config.toml`, and point your keys' `models` at them (see [Cloud only](#cloud-only)). Then none of
   the GPU, RAM and disk needs above apply
 - Optional: [Tailscale](https://tailscale.com/download/windows), only if you share over the tailnet
 
@@ -92,8 +92,8 @@ script. On a Mac it doesn't ask: a Mac can't run the local model, so it takes cl
 - **local:** the steps below, with the defaults (local models only).
 - **cloud:** it writes a starter `config.toml` and `models.toml` into `modelhearth`'s home folder,
   `%USERPROFILE%\.modelhearth` (or the `config.toml` that `--config` or `MODELHEARTH_CONFIG` names, with `models.toml`
-  beside it): a model list of two OpenRouter models (DeepSeek V4.1 Flash, GLM 5.3), and an
-  example of a client key that may use them, to fill in. It then asks for your OpenRouter API key without showing it
+  beside it): a model list of two OpenRouter models (DeepSeek V4.1 Flash, GLM 5.3), and a
+  `config.toml` for your own settings. It then asks for your OpenRouter API key without showing it
   (Enter skips it; `modelhearth openrouter-key` adds it later), and sets up without the GPU, WSL's NVIDIA tools, the
   engine's image or the model ([Cloud only](#cloud-only)). It never replaces a file that's already there. Every
   command finds the home folder's files by itself; a file named with `--config` needs `--config` on every command,
@@ -114,7 +114,7 @@ Then bring up the rest, in this order:
 
 ```powershell
 uv run modelhearth start            # the local model (~1 min, with its milestones), LiteLLM + Postgres,
-                                                 # secrets, client keys
+                                                 # secrets, keys
 uv run modelhearth test
 ```
 
@@ -129,8 +129,8 @@ uv run modelhearth restart litellm
 The secrets and keys `modelhearth` makes go in its home folder, `~\.modelhearth` (`MODELHEARTH_HOME` moves it), which the
 Claude desktop app sees the same as a real terminal, so `modelhearth` works from either.
 
-The defaults make no client key, so add one for each app that should use the models, as
-described under [LiteLLM gateway](#litellm-gateway). The image digests are already pinned in
+The defaults make no key, so make one for each app that should use the models: `modelhearth key add <name>`
+([LiteLLM gateway](#litellm-gateway)). The image digests are already pinned in
 `src/modelhearth/defaults/config.toml`. From then on,
 `modelhearth start` starts the stack (see Daily use); the top README's "Running both" adds the agent sandboxes.
 To share it on your tailnet (optional, with Tailscale installed): `modelhearth share start`.
@@ -191,7 +191,7 @@ model` (or `litellm`). A new model (`repo`, `revision`, `folder`, `file`) or `vl
 first, which downloads it. `modelhearth start` leaves a model server that is already running alone.
 
 Clients on the tailnet use **`http://<pc>.<tailnet>.ts.net:4000/v1`** (LiteLLM, model `local/qwen4-35b-a3b`, their
-own key from `modelhearth key <name>`). The model server's port 8000 is not published on the tailnet, so
+own key from `modelhearth key add <name>`). The model server's port 8000 is not published on the tailnet, so
 nothing there can skip LiteLLM's keys and budgets.
 Use the address that `modelhearth share start` prints. The bare `100.x` IP returns `404 page not found`, because
 Tailscale routes HTTP shares by hostname. If a client runs in Docker and can't
@@ -250,8 +250,8 @@ reaches both on the project's network) and serves the
 local model as `local/qwen4-35b-a3b` at `http://localhost:4000/v1` (the model server itself calls it `qwen4`), and as
 `local/default`, the local model in use, whichever that is.
 Model names follow `<local|cloud>/<model name with version>`.
-Each client gets its own key, limited to the `models` in its `[keys.<name>]` table, with a 30-day `budget`, so
-nothing shares the master key. The model server still listens on `127.0.0.1:8000` for tools on this PC (the live
+Each app, device or person that uses the models gets its own key, limited to the `models` in its `[keys.<name>]` table,
+with a monthly `budget`, so nothing shares the master key. The model server still listens on `127.0.0.1:8000` for tools on this PC (the live
 monitor, benchmarks), but only LiteLLM is published on the tailnet.
 
 LiteLLM shipped malware twice in 2026 (1.82.7/1.82.8 in March, 1.107.0 in October), so both images
@@ -263,12 +263,14 @@ days and pinning its digest.
 **Commands:**
 
 ```powershell
-modelhearth start litellm                 # first run: secrets, both containers, client keys; later: re-applies key model access
+modelhearth start litellm                 # first run: secrets, both containers; later: applies your keys' models and budgets
 modelhearth test litellm                  # auth, key limits, pinned digest, local chat, local tool call, cloud chat, refused models
-modelhearth key opencode                  # print one client key (a [keys.<name>] table)
-modelhearth key sandbox review plan       # several names: one name=key line each (piped to sandcrew gateway-key --role all)
-modelhearth sync-keys                     # make missing keys and apply each key's models, LiteLLM running
-modelhearth openrouter-key                # store OpenRouter's API key (asked without showing it, or piped in)
+modelhearth key add myapp                 # make a key, save its table in your config.toml, print it with the address
+modelhearth key list                      # every key: models, budget, what it spent this month (never the key itself)
+modelhearth key show myapp                # print a key; several names: one name=key line each
+modelhearth key rotate myapp              # revoke a key, make and print a new one
+modelhearth key remove myapp              # revoke a key and take its table out of your config.toml
+modelhearth openrouter-key                # store your OpenRouter API key (asked without showing it, or piped in)
 modelhearth restart litellm               # after changing the model list (models.toml) or litellm.env
 modelhearth logs litellm                  # its log (--follow to keep watching)
 modelhearth stop litellm                  # stops both containers; the database volume stays
@@ -280,18 +282,23 @@ names no host paths (named volumes, LiteLLM's config inline) and goes to Docker 
 are never written next to it. LiteLLM reaches the local model (`http://model:8000/v1`) and Postgres (`db:5432`) by
 service name on the compose project's network.
 
-**Clients** (keys never go in the repo or in your `config.toml`). Each one gets a table in your `config.toml`
-(see [Your settings](#your-settings)), then `modelhearth sync-keys` (or the next `modelhearth start`) makes its key and
-`modelhearth key <name>` prints it:
+**Keys.** With LiteLLM running, `modelhearth key add <name>` makes a key and prints it with the address and model name an
+app needs. The key may use the local model (`local/default`), or every cloud model on a stack without one; `--models`
+names others, and `--budget` sets another limit than $10 a month. What the key may use goes in your `config.toml`:
 
 ```toml
-[keys.zeroclaw]     # the client's name: a-z, 0-9, _ and -
-budget = 5                  # USD per 30 days; applies when the key is made (change it later in the admin UI)
-models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]   # applied to the key on every start and sync-keys
+[keys.zeroclaw]     # a name of your choice: a-z, 0-9, _ and -
+budget = 5          # USD a month, for cloud models (local ones are free); LiteLLM starts it again on the 1st
+models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]
 ```
 
-- OpenCode, after adding a `[keys.opencode]` table:
-  `setx LITELLM_API_KEY (uv run modelhearth key opencode)`, put a provider in
+That table never holds the key itself. Change it by hand when you like: `modelhearth start litellm` applies the models and
+the budget to the key, and makes a key for a table that's new. A budget or a list of models changed in LiteLLM's admin
+UI is set back to your `config.toml`'s on the next start. A key whose table you delete by hand works until
+`modelhearth key remove <name>` revokes it (`modelhearth key list` shows it).
+
+- OpenCode: `modelhearth key add opencode --models <the models it should use>`, then
+  `setx LITELLM_API_KEY (uv run modelhearth key show opencode)`, put a provider in
   `%USERPROFILE%\.config\opencode\opencode.json`, with an entry under `models` for each model the key may use and that
   model's limits from the model list, and restart OpenCode:
 
@@ -308,17 +315,17 @@ models = ["local/qwen4-35b-a3b", "cloud/deepseek-v4.1-flash"]   # applied to the
     }}
   }
   ```
-- Your other clients (the maintainer's ZeroClaw, say): a `[keys.<name>]` table each, as above; keep their own
+- Your other apps (the maintainer's ZeroClaw, say): a key each, as above; keep their own
   provider entries with your settings too.
 - An app in a container on the same Docker, like Open WebUI: `localhost` there is the container itself. Join it to the
   compose project's network, `modelhearth_default`, and use `http://litellm:4000/v1`. For one that lists the models to
   pick from, put `local/*` in its key's `models` ([Switching](#switching)).
-- Agent sandboxes (`sandcrew`): a key each, added like the other clients. `modelhearth key` with several names
+- Agent sandboxes (`sandcrew`): a key each, like any app. `modelhearth key show` with several names
   prints a `name=key` line for each, which `sandcrew gateway-key --role all` reads, so the keys never land on a
-  command line: `uv run modelhearth key sandbox review plan | sandcrew gateway-key --role all`.
+  command line: `uv run modelhearth key show sandbox review plan | sandcrew gateway-key --role all`.
 - Tailnet clients: `modelhearth share start` publishes the gateway on
-  `tailnet.litellm_http_port`; give them their own key (a `[keys.<name>]` table, then
-  `modelhearth sync-keys` and `modelhearth key <name>`).
+  `tailnet.litellm_http_port`; give each its own key
+  (`modelhearth key add <name>`).
 
 **Daily use:** nothing extra. Both containers restart with Docker, so they come up whenever WSL
 does, for example when `modelhearth start` runs. `modelhearth status`, `modelhearth restart litellm` (after changing
@@ -349,7 +356,7 @@ gives a cloud-only stack (below). A local model's entry also says which engine r
 **Several local models:** the list can have more than one, each with its `engine` and settings, and, when it needs
 another version than the pinned one, its own engine `image` (with its digest). The card runs one at a time: the one
 `[model] use` names in your `config.toml`, or the list's first. `modelhearth setup` downloads that one, LiteLLM offers
-it and the cloud models, and a client key may name the others too, for when they run.
+it and the cloud models, and a key may name the others too, for when they run.
 
 <a id="switching"></a>**Switching between them:** `modelhearth use local/<name>` downloads the model if it isn't here
 (the running one goes on meanwhile), writes `[model] use` to your `config.toml` (making the file if there is none),
@@ -398,7 +405,7 @@ network. It refuses requests for any other host name.
 `modelhearth setup --models cloud` writes such a list for you (above). `modelhearth setup` then skips the GPU check, the NVIDIA tools, the engine's image and the model download, on any
 computer, and `modelhearth start`, `test` and `status` leave the local model out by themselves (`status` shows it as
 `off`; `stop` still stops a model server left from before). A Mac leaves the local model out the same way, whatever its model list
-says. Each client key's `models` in your `config.toml` has to name
+says. Each key's `models` in your `config.toml` has to name
 models from your list. For example, side by side:
 
 ```
@@ -428,8 +435,8 @@ The provider filters apply to every cloud model all the same. Add OpenRouter's k
 | `cloud/glm-5.3` | reviewer (a different model family) | about $0.60 / $2.50 |
 
 Clients use them only when you pick them by name. Which keys may call which models is set by each key's
-`models` (`[keys.<name>]` in your `config.toml`) and re-applied on every
-`modelhearth start` and `modelhearth sync-keys`. Every cloud model sends the same OpenRouter provider filters, which
+`models` (`[keys.<name>]` in your `config.toml`) and applied on every
+`modelhearth start`. Every cloud model sends the same OpenRouter provider filters, which
 `modelhearth` adds to each one itself (`src/modelhearth/_models.py`; `ci/check_repo.py` enforces them):
 
 - `data_collection: deny`: only hosts that don't keep or train on prompts.
@@ -442,7 +449,7 @@ Clients use them only when you pick them by name. Which keys may call which mode
   gets through until it's added. The models themselves are Chinese open-weight models, run by
   hosts outside China.
 
-`modelhearth test` calls each cloud model a client key may use (once OpenRouter's key is stored), so a filter that
+`modelhearth test` calls each cloud model a key may use (once OpenRouter's key is stored), so a filter that
 leaves a model with no host fails there.
 
 **Always, when adding a cloud model or provider:** never send prompts to a host that keeps or
@@ -450,7 +457,7 @@ trains on them, or to a China-based provider.
 
 - A new OpenRouter model: add a `[[model]]` to your `models.toml` with its `openrouter` id and limits
   (with `open_weights = true`, or `false` for a closed model: one of them is required), name it
-  `cloud/<model name with version>`, add it to the `models` of the client keys that should use it, then `modelhearth restart litellm`, `modelhearth sync-keys` and
+  `cloud/<model name with version>`, add it to the `models` of the keys that should use it, then `modelhearth restart litellm` and
   `modelhearth test`. The agent sandboxes take it from their keys on their next `sandcrew configure`.
 - A China-based provider new to OpenRouter: add its slug to `CHINA_PROVIDERS` in
   `src/modelhearth/_models.py` and in `ci/check_repo.py`. OpenRouter's
@@ -494,7 +501,7 @@ adjust them if anything differs, and run `modelhearth setup` and the steps after
 [Fresh machine](#fresh-machine).
 
 LiteLLM's secrets and keys (`~\.modelhearth\litellm`) and its Postgres data (spend history) stay
-behind. The new PC generates new keys, so give each client its new one (`modelhearth key <name>`, piped to
+behind. The new PC makes new keys on its first start, so give each app its new one (`modelhearth key show <name>`, piped to
 `sandcrew gateway-key` for the agent sandboxes): OpenCode's
 `LITELLM_API_KEY`, ZeroClaw's api_key, your other apps and your tailnet users. Store OpenRouter's key
 again with `modelhearth openrouter-key`. To keep the old keys instead, move LiteLLM's database too (the volume
@@ -503,7 +510,7 @@ so the folder alone leaves keys the new one doesn't know.
 
 ## Not captured here (by design)
 
-- **Your own settings** (your client keys, budgets and models, WSL's memory): your `config.toml` and the
+- **Your own settings** (your keys' budgets and models, WSL's memory): your `config.toml` and the
   `models.toml` beside it, in `%USERPROFILE%\.modelhearth` or wherever `MODELHEARTH_CONFIG` points, ideally in a private
   git repo of their own (see [Your settings](#your-settings)). This repo holds only the defaults.
 
@@ -721,7 +728,8 @@ src/modelhearth/                   its code: cli.py is the command line, Stack i
   _project.py                      the compose project's names: its services, volumes and the model's address
   _basalt.py                       the Basalt engine: its flags, setup, startup milestones, activity view
   _basalt_image.py                 builds the image Basalt runs in, from payload/basalt.Dockerfile and the [basalt] pins
-  _gateway.py                      LiteLLM's containers: start, recreate, status, test, and the client keys in it
+  _gateway.py                      LiteLLM's containers: start, recreate, status, test, and the keys in it
+  _keys.py                         the key commands
   _litellm.py, _tailnet.py         LiteLLM's secrets, keys and smoke test; the tailnet share
   _models.py                       the model list (models.toml): LiteLLM's config, with every cloud model's provider
                                    filters

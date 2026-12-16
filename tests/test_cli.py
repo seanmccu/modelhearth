@@ -17,7 +17,7 @@ from modelhearth._stack import Stack
 from modelhearth._types import PartStatus, Share
 from modelhearth.cli import build_parser, main, safe_stream
 
-COMMANDS = ["setup", "start", "stop", "status", "test", "logs", "restart", "key", "sync-keys", "openrouter-key",
+COMMANDS = ["setup", "start", "stop", "status", "test", "logs", "restart", "key", "openrouter-key",
             "share", "bench", "config"]
 
 
@@ -107,25 +107,25 @@ def test_another_defaults_file(tmp_path: Path) -> None:
 
 
 def test_unknown_key_fails() -> None:
-    code, _, err = run("key", "nobody")
+    code, _, err = run("key", "show", "nobody")
     assert code == 1
-    assert "'nobody' is not a client key (keys has none)" in err
+    assert "there is no key named 'nobody' (you have none): modelhearth key add nobody makes one" in err
 
 
 def test_several_keys_print_as_name_key_lines(monkeypatch: pytest.MonkeyPatch) -> None:
     """One pipe hands the agent sandboxes their keys; one name still prints the key alone."""
     monkeypatch.setattr(Stack, "client_key", lambda self, name: f"sk-made-{name}")
-    code, out, _ = run("--config", str(MINE), "key", "sandbox", "review", "plan")
+    code, out, _ = run("--config", str(MINE), "key", "show", "sandbox", "review", "plan")
     assert (code, out) == (0, "sandbox=sk-made-sandbox\nreview=sk-made-review\nplan=sk-made-plan\n")
-    code, out, _ = run("--config", str(MINE), "key", "sandbox")
+    code, out, _ = run("--config", str(MINE), "key", "show", "sandbox")
     assert (code, out) == (0, "sk-made-sandbox\n")
 
 
 def test_an_unknown_name_among_several_prints_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Stack, "client_key", lambda self, name: f"sk-made-{name}")
-    code, out, err = run("--config", str(MINE), "key", "opencode", "nobody")
+    code, out, err = run("--config", str(MINE), "key", "show", "opencode", "nobody")
     assert code == 1 and out == ""
-    assert "'nobody' is not a client key" in err
+    assert "there is no key named 'nobody'" in err
 
 
 def test_status_json(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,9 +164,30 @@ def test_openrouter_key_from_a_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
         def isatty(self) -> bool:
             return False
     monkeypatch.setattr("sys.stdin", Pipe())
+    for up in (True, False):
+        Pipe.buffer.seek(0)
+        monkeypatch.setattr(Stack, "litellm_running", lambda self, up=up: up)
+        code, out, _ = run("openrouter-key")
+        assert (code, stored.pop()) == (0, "sk-or-v1-abcdef")
+        assert "stored OpenRouter's key" in out and "sk-or" not in out
+        assert ("modelhearth restart litellm" in out) == up   # nobody to ask, so it only says
+
+
+@pytest.mark.parametrize(("reply", "restarts"), [("yes", 1), ("n", 0)])
+def test_openrouter_key_offers_to_restart_litellm(reply: str, restarts: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    restarted: list[str] = []
+
+    def restart(self: Stack, part: str, *, on_line: OnLine) -> Report:
+        restarted.append(part)
+        return Report(on_line)
+    monkeypatch.setattr("modelhearth.cli._interactive", lambda: True)
+    monkeypatch.setattr("getpass.getpass", lambda prompt: "sk-or-v1-abcdef")
+    monkeypatch.setattr("builtins.input", lambda prompt: reply)
+    monkeypatch.setattr(Stack, "set_openrouter_key", lambda self, key: None)
+    monkeypatch.setattr(Stack, "restart", restart)
     code, out, _ = run("openrouter-key")
-    assert (code, stored) == (0, ["sk-or-v1-abcdef"])
-    assert "stored OpenRouter's key" in out and "sk-or" not in out
+    assert code == 0 and restarted == ["litellm"] * restarts
+    assert ("modelhearth restart litellm" in out) == (not restarts)
 
 
 def test_share_start_stop_and_list(monkeypatch: pytest.MonkeyPatch) -> None:

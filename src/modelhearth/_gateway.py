@@ -1,4 +1,4 @@
-"""Runs LiteLLM and its Postgres in Docker, and makes the client keys in it. Its secrets, its API and the checks are in
+"""Runs LiteLLM and its Postgres in Docker, and makes the keys in it. Its secrets, its API and the checks are in
 _litellm.py."""
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ class Gateway:
     # Start and recreate
 
     def start(self, r: Report) -> None:
-        """Starts Postgres and LiteLLM. The first start makes the secrets, and every one the missing client keys."""
+        """Starts Postgres and LiteLLM. The first start makes the secrets, and every one the missing keys."""
         r.section(f"Secrets ({self._secrets.dir})")
         secrets = self._secrets.ensure(r)
         r.section("Starting Postgres and LiteLLM")
@@ -38,7 +38,7 @@ class Gateway:
         compose.up(["db", "litellm"])
         if not self._wait(compose, r):
             return
-        r.section("Client keys")
+        r.section("Keys")
         self._apply_keys(secrets, r)
         if secrets.has_cloud_key:
             r.good("OpenRouter key present (cloud/* models)")
@@ -47,7 +47,8 @@ class Gateway:
                    "it (then modelhearth restart litellm)")
         r.say(f"Endpoint: {self.url}/v1 (on this computer)   Admin UI: {self.url}/ui "
               "(log in with LITELLM_MASTER_KEY from litellm.env)")
-        r.say("A client's key: modelhearth key <name>")
+        if self._settings.keys:
+            r.say("To print a key: modelhearth key show NAME")
 
     def recreate(self, title: str, r: Report) -> None:
         """Recreates LiteLLM with the current settings, and applies the keys' models: local/* in them is another name
@@ -129,23 +130,13 @@ class Gateway:
         _litellm.ensure_keys(self._settings, self._secrets,
                              _litellm.LiteLLMAdmin(self._http, self.url, secrets.master_key), r)
 
-    def ensure_keys(self, r: Report) -> None:
-        """Makes the missing client keys and applies each key's models. Budgets apply only when a key is made."""
-        r.section("Client keys")
+    def admin(self) -> _litellm.LiteLLMAdmin:
+        """LiteLLM's key API. NotRunning when it doesn't answer."""
         secrets = self._secrets.load()
         if secrets is None or not answers(self._http, f"{self.url}/health/readiness"):
-            raise NotRunning("LiteLLM isn't running: modelhearth start makes the keys")
-        self._apply_keys(secrets, r)
-
-    def client_key(self, name: str) -> str:
-        """One client's key (a [keys.<name>] table). NotRunning before the first start."""
-        if self._settings.key(name) is None:
-            names = " ".join(c.name for c in self._settings.keys) or "none"
-            raise SettingsError([f"'{name}' is not a client key (keys has {names})"])
-        key = self._secrets.key(name)
-        if key is None:
-            raise NotRunning(f"no key for {name} yet: modelhearth start (or modelhearth sync-keys) makes it")
-        return key
+            raise NotRunning("LiteLLM isn't running, and it keeps the keys: run modelhearth start litellm, then try "
+                             "again")
+        return _litellm.LiteLLMAdmin(self._http, self.url, secrets.master_key)
 
     def set_openrouter_key(self, key: str) -> None:
         """Stores OpenRouter's API key in LiteLLM's secrets (litellm.env), for the cloud models. LiteLLM reads it

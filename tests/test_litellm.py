@@ -77,7 +77,7 @@ def test_first_start_makes_secrets_and_keys(tmp_path: Path) -> None:
     world.made = 0
     again = stack.start("litellm")
     assert again.ok and world.made == 0
-    assert any("key for opencode exists" in line for line in lines(again))
+    assert any("ok opencode: $10 a month" in line for line in lines(again))
 
 
 def test_without_a_client_start_says_how_to_add_one(tmp_path: Path) -> None:
@@ -85,10 +85,10 @@ def test_without_a_client_start_says_how_to_add_one(tmp_path: Path) -> None:
     world = World()
     stack = make(tmp_path, world, replace(SETTINGS, keys=()))
     report = stack.start("litellm")
-    assert report.ok and any("none to make: add a [keys.<name>] table" in line for line in lines(report))
+    assert report.ok and any("modelhearth key add NAME" in line for line in lines(report))
     tested = stack.test("litellm")
     assert tested.ok and world.keys == {}
-    assert any("no client key may call a local model" in line for line in lines(tested))
+    assert any("no key may use a local model" in line for line in lines(tested))
 
 
 def test_start_leaves_no_part_to_the_scripts(tmp_path: Path) -> None:

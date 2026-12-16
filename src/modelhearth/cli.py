@@ -16,14 +16,17 @@ from typing import Any, TextIO
 
 from . import _config, _starter
 from ._errors import ModelhearthError, NoTailscale, SettingsError
+from ._keys import DEFAULT_BUDGET
+from ._keys import unknown as unknown_key
 from ._paths import home_dir
 from ._report import Level, Line, Report
 from ._settings import APP_NAME, CONFIG_ENV_VAR, DEFAULTS, HOME_ENV_VAR, Part, Settings, as_tables, load_settings
 from ._stack import Stack
-from ._types import Share
+from ._types import KeyStatus, NewKey, Share
 
 PROG = "modelhearth"
 PARTS = [p.value for p in Part]
+YES_NO = {"yes": "yes", "y": "yes", "no": "no", "n": "no"}
 
 
 def _version() -> str:
@@ -37,6 +40,16 @@ def _version() -> str:
 def _parts(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("parts", nargs="*", choices=PARTS, metavar="part",
                         help=f"{' or '.join(PARTS)} (default: both)")
+
+
+def _dollars(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not 0 < value < float("inf"):
+        raise argparse.ArgumentTypeError(f"'{text}' is not an amount above 0, like 10 or 2.5")
+    return value
 
 
 def _everywhere(parser: argparse.ArgumentParser, default: Any) -> None:
@@ -77,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     _parts(cmd("stop", "stop the parts (their data stays)"))
     c = cmd("status", "one line per part, and the tailnet shares")
     c.add_argument("--json", action="store_true", help="as JSON")
-    _parts(cmd("test", "check each part, the cloud models and the client keys"))
+    _parts(cmd("test", "check each part, the cloud models and the keys"))
     c = cmd("logs", "a part's log")
     c.add_argument("part", choices=PARTS)
     c.add_argument("--follow", action="store_true", help="keep printing new lines")
@@ -88,10 +101,25 @@ def build_parser() -> argparse.ArgumentParser:
     c = cmd("use", "switch to another local model in the model list (no name: list them)")
     c.add_argument("name", nargs="?", metavar="MODEL", help="its name in the model list, like local/qwen4-35b-a3b; "
                    "downloads it if needed, sets [model] use in your config.toml, restarts the local model and LiteLLM")
-    c = cmd("key", "print a client's LiteLLM key (several names: one name=key line each)")
-    c.add_argument("names", nargs="+", metavar="name", help="a client, as in [keys.<name>]")
-    cmd("sync-keys", "make the missing client keys and apply each key's models (start does it too)")
-    cmd("openrouter-key", "store OpenRouter's API key for the cloud models (piped in, or typed without showing it)")
+    key = cmd("key", "keys for the apps, devices and people that use the models, each with its own models and budget")
+    group = key.add_subparsers(dest="action", metavar="<action>", required=True)
+    cmd("list", "every key with its models, its budget and what it spent this month", group)
+    c = cmd("add", "make a key, save it in your config.toml and print it with the address an app needs", group)
+    c.add_argument("name", metavar="NAME", help="a name of your choice, like the app's (a-z, 0-9, _ and -)")
+    c.add_argument("--models", nargs="+", default=[], metavar="MODEL",
+                   help="what it may use, by name in the model list (default: the local model, local/default, or every "
+                        "cloud model on a stack without one)")
+    c.add_argument("--budget", type=_dollars, default=DEFAULT_BUDGET, metavar="USD",
+                   help=f"what it may spend on cloud models in a month (default: {DEFAULT_BUDGET:g}). Local models are "
+                        "free")
+    c = cmd("show", "print a key (several names: one name=key line each)", group)
+    c.add_argument("names", nargs="+", metavar="NAME")
+    c = cmd("rotate", "revoke a key, then make and print a new one", group)
+    c.add_argument("name", metavar="NAME")
+    c = cmd("remove", "revoke a key and take it out of your config.toml", group)
+    c.add_argument("name", metavar="NAME")
+    cmd("openrouter-key", "store your own OpenRouter API key, which pays for the cloud models (piped in, or typed "
+                          "without showing it)")
     share = cmd("share", "let your other devices reach the models through Tailscale (optional)")
     group = share.add_subparsers(dest="action", metavar="<action>", required=True)
     cmd("start", "share LiteLLM's /v1 on your tailnet, until you stop it", group)
@@ -173,6 +201,27 @@ def _print_local_models(settings: Settings, out: TextIO) -> None:
     for m in local:
         print(f"{'*' if m == settings.local_model else ' '} {m.name:32} {m.title} on {m.engine}, context {m.context}",
               file=out)
+
+
+def _key_line(key: KeyStatus) -> str:
+    if key.budget is None:
+        return f"not in config.toml any more, but it still works (to revoke it: modelhearth key remove {key.name})"
+    spent = "" if key.spent is None else f" (${key.spent:.2f} spent)"
+    return f"${key.budget:g} a month{spent}  {', '.join(key.models)}" \
+           + ("" if key.made else "  (no key yet: modelhearth start makes it)")
+
+
+def _print_new_key(new: NewKey, quiet: bool, out: TextIO) -> None:
+    """What an app needs. quiet: the key alone, for a script."""
+    if quiet:
+        print(new.key, file=out)
+        return
+    label = "Models: " if len(new.models) > 1 else "Model:  "
+    print(f"    Address: {new.url}   (some apps call it the base URL or the OpenAI-compatible endpoint)\n"
+          f"    Key:     {new.key}\n"
+          f"    {label} {', '.join(new.models)}\n"
+          f"To print the key again: modelhearth key show {new.name}. For an app on another device, modelhearth share "
+          "start gives the address.", file=out)
 
 
 def _share(share: Share) -> str:
@@ -275,9 +324,14 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
             report = stack.setup(skip_model=args.skip_model, on_line=show)
         case "openrouter-key":
             stack.set_openrouter_key(_read_secret("OpenRouter API key"))
-            print("    ok stored OpenRouter's key in LiteLLM's secrets; if LiteLLM is running: "
-                  "modelhearth restart litellm", file=out)
-            return 0
+            print("    ok stored OpenRouter's key in LiteLLM's secrets", file=out)
+            if stack.litellm_running():
+                if _interactive() and _ask("LiteLLM is running, and reads the key when it starts. Restart it now? The "
+                                           "models don't answer for about half a minute.", "yes or no: ", YES_NO,
+                                           out) == "yes":
+                    report = stack.restart(Part.LITELLM, on_line=show)
+                else:
+                    print("    LiteLLM uses it after: modelhearth restart litellm", file=out)
         case "start":
             report = stack.start(*args.parts, on_line=show)
         case "stop":
@@ -312,21 +366,35 @@ def run(args: argparse.Namespace, stack_factory: Callable[[Settings], Stack], ou
             report = stack.use(args.name, on_line=show)
         case "restart":
             report = stack.restart(args.part, on_line=show)
+        case "key" if args.action == "list":
+            found = stack.keys()
+            for key in found:
+                print(f"{key.name:14} {_key_line(key)}", file=out)
+            if not found:
+                print("no keys yet: modelhearth key add NAME makes one", file=out)
+            return 0
+        case "key" if args.action == "add":
+            _print_new_key(stack.add_key(args.name, models=args.models, budget=args.budget, on_line=show), args.quiet,
+                           out)
+            return 0
+        case "key" if args.action == "rotate":
+            _print_new_key(stack.rotate_key(args.name, on_line=show), args.quiet, out)
+            return 0
+        case "key" if args.action == "remove":
+            stack.remove_key(args.name, on_line=show)
+            return 0
         case "key":
             # Every name checked, then every key read, before anything is printed: a mistake prints no key
             unknown = [name for name in args.names if settings.key(name) is None]
             if unknown:
-                names = " ".join(c.name for c in settings.keys) or "none"
-                raise SettingsError([f"'{name}' is not a client key (keys has {names})" for name in unknown])
+                raise SettingsError([unknown_key(settings, name) for name in unknown])
             keys = [(name, stack.client_key(name)) for name in args.names]
             if len(keys) == 1:
                 print(keys[0][1], file=out)
             else:
-                for name, key in keys:
-                    print(f"{name}={key}", file=out)
+                for name, text in keys:
+                    print(f"{name}={text}", file=out)
             return 0
-        case "sync-keys":
-            report = stack.ensure_keys(on_line=show)
         case "share" if args.action == "start":
             report = stack.share(on_line=show)
         case "share" if args.action == "stop":

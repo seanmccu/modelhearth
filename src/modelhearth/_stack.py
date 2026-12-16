@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import shutil
 import time
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,12 +18,13 @@ from ._engines import engine_for
 from ._errors import ModelhearthError, NotRunning, SettingsError
 from ._gateway import Gateway
 from ._http import Http, UrllibHttp, answers
+from ._keys import DEFAULT_BUDGET, Keys
 from ._paths import home_dir
 from ._report import OnLine, Report
 from ._runner import Runner, SubprocessRunner
 from ._server import ModelServer
 from ._settings import APP_NAME, HOME_ENV_VAR, Part, Settings
-from ._types import BenchResult, PartStatus, Share
+from ._types import BenchResult, KeyStatus, NewKey, PartStatus, Share
 
 
 def parts(names: Collection[Part | str]) -> set[Part]:
@@ -70,7 +71,7 @@ class Stack:
     # Lifecycle
 
     def start(self, *names: Part | str, wait: bool = True, on_line: OnLine | None = None) -> Report:
-        """Starts the parts named, or every one. The first start makes LiteLLM's secrets and the client keys.
+        """Starts the parts named, or every one. The first start makes LiteLLM's secrets and the missing keys.
         wait: until the local model answers, reporting its startup milestones."""
         r = Report(on_line)
         chosen = self._chosen(names, r)
@@ -130,7 +131,7 @@ class Stack:
         if self._docker.platform == "darwin":
             raise SettingsError([self._no_model or "a Mac can't run the local model"])
         before = self._settings.local_model
-        config = self._settings.config or self._data_dir / _config.CONFIG_NAME
+        config = self._config_file
         _userconfig.check_list(config, self._settings.litellm.models_file, "modelhearth use")
         settings = replace(self._settings, model=replace(self._settings.model, use=name))
         engine = engine_for(settings)
@@ -176,7 +177,7 @@ class Stack:
 
     def test(self, *names: Part | str, on_line: OnLine | None = None) -> Report:
         """The checks of the parts named, or of every one: it answers, runs the pinned image, the cloud models work
-        through LiteLLM, and the client keys have their limits."""
+        through LiteLLM, and the keys have their limits."""
         r = Report(on_line)
         chosen = self._chosen(names, r)
         if Part.MODEL in chosen:
@@ -207,21 +208,45 @@ class Stack:
         lines = self._compose().logs(p.value, tail=tail, follow=follow)
         return iter(lines if isinstance(lines, list) else [])
 
-    # Clients
+    # Keys
 
     def set_openrouter_key(self, key: str) -> None:
         """Stores OpenRouter's API key for the cloud models. A running LiteLLM needs restart("litellm")."""
         self._gateway.set_openrouter_key(key)
 
-    def client_key(self, name: str) -> str:
-        """The LiteLLM key of one client (a [keys.<name>] table). NotRunning before the first start."""
-        return self._gateway.client_key(name)
+    def litellm_running(self) -> bool:
+        """Whether LiteLLM answers."""
+        return answers(self._http, f"{self._gateway.url}/health/liveliness")
 
-    def ensure_keys(self, *, on_line: OnLine | None = None) -> Report:
-        """Makes the missing client keys and applies each key's models. Budgets apply only when a key is made."""
-        r = Report(on_line)
-        self._gateway.ensure_keys(r)
-        return r
+    def client_key(self, name: str) -> str:
+        """The key of a [keys.<name>] table. NotRunning before the first start."""
+        return self._keys.show(name)
+
+    def keys(self) -> list[KeyStatus]:
+        """Every key, without the keys themselves."""
+        return self._keys.status()
+
+    def add_key(self, name: str, *, models: Sequence[str] = (), budget: float = DEFAULT_BUDGET,
+                on_line: OnLine | None = None) -> NewKey:
+        """Makes a key and saves its table in the user's config.toml. models: the local model, else every cloud one."""
+        return self._keys.add(name, models, budget, Report(on_line))
+
+    def rotate_key(self, name: str, *, on_line: OnLine | None = None) -> NewKey:
+        """Revokes a key and makes a new one in its place."""
+        return self._keys.rotate(name, Report(on_line))
+
+    def remove_key(self, name: str, *, on_line: OnLine | None = None) -> None:
+        """Revokes a key and takes its table out of config.toml."""
+        self._keys.remove(name, Report(on_line))
+
+    @property
+    def _keys(self) -> Keys:
+        return Keys(self._settings, self._config_file, self._secrets, self._gateway, local=self._no_model is None)
+
+    @property
+    def _config_file(self) -> Path:
+        """The user's config.toml, which may not be there yet."""
+        return self._settings.config or self._data_dir / _config.CONFIG_NAME
 
     # Tailnet
 
@@ -229,7 +254,7 @@ class Stack:
         """Shares LiteLLM's /v1 on the tailnet. LiteLLM doesn't have to run for it."""
         r = Report(on_line)
         _tailnet.share(self._runner, self._settings, r)
-        if r.ok and not answers(self._http, f"{self._gateway.url}/health/liveliness"):
+        if r.ok and not self.litellm_running():
             r.warn("LiteLLM isn't running, so nothing answers there yet: modelhearth start")
         return r
 

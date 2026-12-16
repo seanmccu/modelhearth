@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -27,12 +26,7 @@ def test_the_starter_is_a_cloud_only_stack(tmp_path: Path) -> None:
     lite = settings.litellm
     assert settings.local_model is None
     assert [m.name for m in lite.models] == ["cloud/deepseek-v4.1-flash", "cloud/glm-5.3"]
-    # The key it shows as an example works once its # are off
-    assert settings.keys == ()
-    text = config.read_text()
-    config.write_text(re.sub(r"(?m)^# (\[keys|budget|models)", r"\1", text))
-    example = load_settings(config).key("myapp")
-    assert example is not None and set(example.models) == {m.name for m in lite.models}
+    assert settings.keys == ()   # modelhearth key add makes the first one
     # The privacy and provider filters go on in code, so the starter list doesn't need to carry them
     for model, entry in zip(lite.models, json.loads(litellm_config(lite.models))["model_list"], strict=True):
         assert model.open_weights
