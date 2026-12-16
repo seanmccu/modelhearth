@@ -3,6 +3,21 @@
 One local model runs at a time. The default is Qwen4 35B-A3B on Basalt. The default list also has the same model on vLLM,
 and you can [add others](#another-model-or-another-card).
 
+## Which cards
+
+The defaults are made for an RTX 5070 Ti with 16 GB, the one card modelhearth was tested on. The default model should work
+on any RTX 50 series card, because Basalt fits it to the memory that is free: what doesn't fit on the card stays in RAM.
+
+- **A smaller card** is slower, since more of the model is in RAM. With other programs using 10.4 GB of the 16 GB, the
+  default model still answered correctly. With 13 GB in use, it didn't start, and said why.
+- **A larger card** holds more of the model, and is faster.
+- **Other people's results** with this model on Basalt, on cards from 8 to 32 GB, are in
+  [Basalt's list of runs](https://github.com/jesdga95/basalt/tree/main/docs/community/runs/qwen4-35b-a3b). Their settings
+  differ from modelhearth's, so your speed will too.
+
+The same model on vLLM is tuned for a 16 GB card and doesn't fit itself to another one ([below](#a-model-on-vllm)). Tell us
+how your card does: [CONTRIBUTING.md](../CONTRIBUTING.md#what-is-welcome).
+
 ## Download, switch, delete
 
 ```powershell
