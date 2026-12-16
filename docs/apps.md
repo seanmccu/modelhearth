@@ -57,33 +57,12 @@ search. It runs in a container next to modelhearth's.
    modelhearth key add openwebui --models "local/*"
    ```
 
-2. Where Docker runs (on Windows, in a WSL terminal), make a folder with this `compose.yaml`:
+2. Where Docker runs (on Windows, in a WSL terminal), make a folder for it, and save
+   [compose.yaml](../examples/open-webui/compose.yaml) there.
+3. In that folder, make a file `.env` with the key and a random text. Keep it to yourself:
 
-   ```yaml
-   services:
-     open-webui:
-       image: ghcr.io/open-webui/open-webui:v0.14.0@sha256:91698f9fdb11b70a07db780f95a1d4dd06ffdfa36a0830424bb0ff4312e12c10
-       restart: unless-stopped
-       ports: ["127.0.0.1:3000:8080"]
-       environment:
-         OPENAI_API_BASE_URL: http://litellm:4000/v1
-         OPENAI_API_KEY: ${OPENAI_API_KEY}
-         WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY}
-         ENABLE_OLLAMA_API: "False"
-       volumes: ["data:/app/backend/data"]
-       networks: [modelhearth_default]
-   volumes:
-     data:
-   networks:
-     modelhearth_default:
-       external: true
-   ```
-
-3. Beside it, make a file `.env` with the key and a long random text of your own, and keep it to yourself:
-
-   ```
-   OPENAI_API_KEY=sk-...
-   WEBUI_SECRET_KEY=...
+   ```sh
+   (umask 077; printf 'OPENAI_API_KEY=%s\nWEBUI_SECRET_KEY=%s\n' "sk-your-key" "$(openssl rand -hex 32)" > .env)
    ```
 
 4. Run `docker compose up -d`, wait a minute, and open `http://localhost:3000`.
@@ -98,7 +77,7 @@ Connections.
 tailscale serve --bg --https=8443 http://127.0.0.1:3000
 ```
 
-Its chats are in the volume `data`, which modelhearth doesn't know about: back it up yourself.
+Its chats are in the volume `open-webui_data`, which modelhearth doesn't know about: back it up yourself.
 
 ## OpenCode
 

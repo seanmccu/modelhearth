@@ -39,6 +39,9 @@ def parts(names: Collection[Part | str]) -> set[Part]:
             raise SettingsError([f"'{name}' is not a part: use {', '.join(p.value for p in Part)}"]) from None
     return found
 
+# How to connect an app, for someone who has none yet
+APPS_PAGE = "https://github.com/seanmccu/modelhearth/blob/main/docs/apps.md"
+
 
 class Stack:
     """The local AI stack on this computer: the local model (with an NVIDIA GPU), LiteLLM with its Postgres.
@@ -94,6 +97,8 @@ class Stack:
             r.section("Ready")
             r.good(f"address for the apps on this computer: {self._gateway.url}/v1")
             r.say("each app needs a key of its own: modelhearth key add NAME makes one, and prints what the app needs")
+            if not self._settings.keys:
+                r.say(f"for a chat in your browser, or another app: {APPS_PAGE}")
 
     def stop(self, *names: Part | str, on_line: OnLine | None = None) -> Report:
         """Stops the parts named, or every one. Their data stays."""

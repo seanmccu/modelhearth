@@ -94,6 +94,8 @@ def use_it(user: User, model: str) -> None:
     assert code == 0 and model in said and "http://localhost:4000/v1" in said, said
     code, said = user.run("test")
     assert code == 0 and "FAIL" not in said, said
+    code, said = user.run("start", "litellm")
+    assert code == 0 and "docs/apps.md" not in said, said      # someone with a key knows how
     code, said = user.run("status")
     assert code == 0 and "stopped" not in said and "missing" not in said, said
 
@@ -108,7 +110,7 @@ def test_a_local_model(platform: str, home: Path, monkeypatch: pytest.MonkeyPatc
     assert "Download Basalt (about 2 GB, 6 GB on disk)?" in said and f"Download {LOCAL.title} (34 GB)?" in said
     assert len(world.sudo) == 1 and len(world.downloads) == 1 and world.running == {"model", "litellm", "db"}
     assert "no OpenRouter key" not in said     # nothing cloud to warn about
-    assert "no keys yet" in said and "modelhearth key add NAME" in said
+    assert "no keys yet" in said and "modelhearth key add NAME" in said and "docs/apps.md" in said
     use_it(user, "local/default")
     assert [key.name for key in load_settings(home / "config.toml").keys] == ["myapp"]     # all it had to write
 

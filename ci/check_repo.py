@@ -49,7 +49,7 @@ MODEL_SETTING = re.compile(r"keys\.[^.]+\.models")
 # .\x.ps1 or .\folder\x.ps1 in a doc: a script the project doesn't have
 SCRIPT_RE = re.compile(r"\.\\((?:[\w-]+\\)*)([A-Za-z][\w-]*)\.ps1")
 # A path a doc names, from the top of the repo
-DOC_PATH_RE = re.compile(r"(?<![\w./-])((?:src|tests|ci|tools|docs)/[\w./-]+\.(?:ps1|sh|py|ya?ml|json|md|toml)"
+DOC_PATH_RE = re.compile(r"(?<![\w./-])((?:src|tests|ci|tools|docs|examples)/[\w./-]+\.(?:ps1|sh|py|ya?ml|json|md|toml)"
                          r"|\.github/[\w./-]+\.ya?ml)")
 # A Markdown link to a file here, a heading, or both
 LINK_RE = re.compile(r"\]\((?!https?:|mailto:)([^)#\s]*)(?:#([^)\s]+))?\)")
