@@ -77,10 +77,30 @@ def test_links_between_the_docs_must_work(tmp_path: Path) -> None:
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "a.md").write_text("# A\n## What it's doing\n```sh\n# not a heading\n```\n", encoding="utf-8")
     good = "[a](docs/a.md), [b](docs/a.md#what-its-doing), [c](#here), [d](https://example.com/#x)\n# Here\n"
+    (tmp_path / "AGENTS.md").write_text(good, encoding="utf-8")
+    assert check.link_problems(tmp_path, "AGENTS.md", good) == []
+    found = check.link_problems(tmp_path, "AGENTS.md", "[a](docs/b.md)\n[b](docs/a.md#not-a-heading)\n")
+    assert len(found) == 2 and "AGENTS.md:1: links to docs/b.md" in found[0] and "#not-a-heading" in found[1]
+
+
+def test_the_readme_links_by_full_address_and_those_links_must_work_too(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("# A\n", encoding="utf-8")
+    good = f"[a]({check.GITHUB}docs/a.md#a), [b](#here)\n# Here\n"
     (tmp_path / "README.md").write_text(good, encoding="utf-8")
     assert check.link_problems(tmp_path, "README.md", good) == []
-    found = check.link_problems(tmp_path, "README.md", "[a](docs/b.md)\n[b](docs/a.md#not-a-heading)\n")
-    assert len(found) == 2 and "README.md:1: links to docs/b.md" in found[0] and "#not-a-heading" in found[1]
+    found = check.link_problems(tmp_path, "README.md",
+                                f"[a]({check.GITHUB}docs/b.md)\n[b]({check.GITHUB}docs/a.md#no)\n[c](docs/a.md)\n")
+    assert len(found) == 3
+    assert "docs/b.md, which doesn't exist" in found[0] and "#no" in found[1] and "broken on PyPI" in found[2]
+
+
+def test_every_page_in_docs_is_linked(tmp_path: Path) -> None:
+    (tmp_path / "README.md").write_text(f"[a]({check.GITHUB}docs/a.md)\n", encoding="utf-8")
+    (tmp_path / "CONTRIBUTING.md").write_text("[b](docs/b.md)\n", encoding="utf-8")
+    assert check.unlinked_pages(tmp_path, ["docs/a.md", "docs/b.md"]) == []
+    found = check.unlinked_pages(tmp_path, ["docs/c.md"])
+    assert found == ["docs/c.md: neither README.md nor CONTRIBUTING.md links to it"]
 
 
 def test_the_privacy_filters_must_all_be_there() -> None:

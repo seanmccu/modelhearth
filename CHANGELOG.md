@@ -1,0 +1,13 @@
+# Changelog
+
+What changed for users in each release, and what to run to apply it.
+
+## Unreleased
+
+The first release. modelhearth sets up and runs, with one command each:
+
+- a local model on an NVIDIA RTX 50 series card, on Windows 11 and Ubuntu: Qwen4 35B-A3B on Basalt, or a model of your
+  choice on Basalt or vLLM;
+- a LiteLLM gateway with a key, a list of models and a monthly budget for each app, for the local model and for cloud
+  models through OpenRouter. Cloud models alone also run on a Mac;
+- a share of the gateway on your tailnet, if you want it.
