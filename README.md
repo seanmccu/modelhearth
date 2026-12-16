@@ -17,7 +17,8 @@ It's for you if you want to use the same models from several apps or devices, kn
 rebuild the whole setup with one command. Every image, package and model is pinned to an exact version, and cloud models
 only go to providers that don't keep your prompts or train on them.
 
-It is not a chat app. You connect the apps you already use: [docs/apps.md](docs/apps.md).
+It is not a chat app. You connect the apps you already use, or a chat page in your browser with a file that is ready for
+it: [docs/apps.md](docs/apps.md).
 
 ## What you need
 

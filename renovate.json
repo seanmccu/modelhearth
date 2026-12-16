@@ -72,7 +72,7 @@
       "matchPackageNames": ["docker.io/library/postgres"],
       "allowedVersions": "/^16$/",
       "prBodyNotes": [
-        "**Apply:** `uv run modelhearth start --skip model` (recreates Postgres on the new digest), then `uv run modelhearth test`."
+        "**Apply:** `uv run modelhearth start litellm` (recreates Postgres on the new digest), then `uv run modelhearth test`."
       ]
     },
     {
@@ -82,7 +82,7 @@
       "dependencyDashboardApproval": true,
       "minimumReleaseAge": null,
       "prBodyNotes": [
-        "**Apply:** with a model on vLLM in use (`uv run modelhearth use local/qwen4-35b-a3b-vllm`), `uv run modelhearth setup` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume), then `uv run modelhearth restart model`, `uv run modelhearth test` and `uv run modelhearth bench`. Check Nick's guide for changed flags first."
+        "**Apply:** `uv run modelhearth model download local/qwen4-35b-a3b-vllm` (pulls `[vllm] image`, puts `[vllm.extension] commit` in the extension's volume) and `uv run modelhearth model use local/qwen4-35b-a3b-vllm`, then `uv run modelhearth restart model`, `uv run modelhearth test` and `uv run modelhearth model bench`. Check Nick's guide for changed flags first."
       ]
     },
     {

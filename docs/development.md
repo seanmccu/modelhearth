@@ -88,6 +88,7 @@ ci/render_compose.py               renders the compose file from the defaults fo
 ci/check_repo.py                   checks the project's rules (AGENTS.md): pins, Renovate comments, the provider filters, ...
 tools/pin.py                       for maintainers: pins the images by digest and checks LiteLLM's signature
 docs/                              what the README links to
+examples/open-webui/compose.yaml   Open WebUI next to modelhearth, for docs/apps.md
 renovate.json                      Renovate's rules for this project
 .gitleaks.toml                     the secret scan's settings for this folder
 .gitattributes, .gitignore         line endings, and what git leaves out (secrets, logs, uv's caches)
@@ -115,6 +116,8 @@ release. `renovate.json` holds the rules, and a `# renovate:` comment above a li
   Dependency Dashboard (above).
 - **Basalt's base images** (`[basalt.base]` CUDA, `[basalt.uv]`): monthly, and CUDA stays on 13, which Basalt is
   built for.
+- **The Open WebUI example** (`examples/open-webui/compose.yaml`): its version, like any other. Try it as `docs/apps.md`
+  says before merging.
 - **Not tracked:** the local model's `revision` (`src/modelhearth/defaults/models.toml`), cosign (`COSIGN_VERSION` and
   its checksum in `tools/pin.py`), Basalt's release, Python and Python packages (below), and the tool versions in CI's
   `env:` block. Bump those by hand.

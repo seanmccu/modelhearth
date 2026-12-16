@@ -280,4 +280,8 @@ def test_the_docs_commands_exist() -> None:
                 except SystemExit:
                     pytest.fail(f"{path.name}: modelhearth {args}")
                 found += 1
+    # The notes Renovate puts in its pull requests
+    for args in re.findall(r"`uv run modelhearth ([^`]*)`", (root / "renovate.json").read_text(encoding="utf-8")):
+        build_parser().parse_args(shlex.split(args))
+        found += 1
     assert found > 50
