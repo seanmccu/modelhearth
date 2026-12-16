@@ -87,16 +87,17 @@ Then search the README and the commands' `--help` for the old name or value befo
 ## Checking your work
 
 CI (the README, "Testing and CI") runs on every pull request, whatever branch it goes into, and on every push to
-`main` and `feature/*`: the project's rules, shellcheck, the compose file as `modelhearth` renders it, ruff, mypy and
-pytest on Linux, Windows and macOS (with coverage on Linux), a run of the tool installed from its wheel, and a
-gitleaks scan. Every path in the workflow starts at its `PROJECT` folder. A change isn't done until CI passes. Run
-what you can before pushing, and say plainly what you couldn't run:
+`main` and `feature/*`: the project's rules, shellcheck, actionlint, the compose file as `modelhearth` renders it, ruff, mypy and pytest on
+Linux, Windows and macOS (on Linux with coverage, and again on the newest Python), a run of the tool installed from its
+wheel, and a gitleaks scan. A change isn't done until CI passes. Run what you can before pushing, and say plainly what
+you couldn't run:
 
 | Changed | Check |
 |---|---|
 | anything | `python3 ci/check_repo.py` (the rules in this file that a script can check) |
 | code, tests, payload, `ci/`, `tools/` | `uv run pytest`, `uv run ruff check`, `uv run mypy` (CI runs them on Linux, Windows and macOS, and `pytest --cov` on Linux against the coverage floor in `pyproject.toml`) |
 | `*.sh` | `bash -n` and `shellcheck -S warning` |
+| `.github/workflows/` | `actionlint` |
 | the running stack | `modelhearth test` on the maintainer's PC (GPU and WSL aren't in CI); put the result in the PR |
 
 New logic goes through the `Runner` and `Http` the package is given, so the tests can pass fakes. CI tool versions

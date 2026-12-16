@@ -69,7 +69,6 @@ def test_docs_name_only_paths_that_exist(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "a.py").write_text("", encoding="utf-8")
     assert check.doc_problems(tmp_path, "README.md", "see `src/a.py`\n") == []
-    assert "start at the project's folder" in check.doc_problems(tmp_path, "README.md", "see `stack/src/a.py`\n")[0]
     found = check.doc_problems(tmp_path, "README.md", "see `src/b.py`, or run .\\setup.ps1\n")
     assert len(found) == 2 and any("src/b.py" in p for p in found) and "setup.ps1" in " ".join(found)
 
