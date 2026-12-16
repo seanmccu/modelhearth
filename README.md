@@ -62,17 +62,16 @@ modelhearth sets all of that up with one command, and runs it:
 
 **Then:**
 
-1. **Install [uv](https://docs.astral.sh/uv/) and git.** On Windows, in PowerShell:
+1. **Install [uv](https://docs.astral.sh/uv/).** On Windows, in PowerShell:
 
    ```powershell
    winget install --id=astral-sh.uv -e
-   winget install --id=Git.Git -e
    ```
 
    On Ubuntu:
 
    ```sh
-   sudo apt update && sudo apt install -y curl git
+   sudo apt update && sudo apt install -y curl
    curl -LsSf https://astral.sh/uv/install.sh | sh
    ```
 
@@ -81,7 +80,7 @@ modelhearth sets all of that up with one command, and runs it:
 2. **Install modelhearth,** in a new terminal:
 
    ```powershell
-   uv tool install git+https://github.com/seanmccu/modelhearth
+   uv tool install modelhearth
    uv tool update-shell
    ```
 

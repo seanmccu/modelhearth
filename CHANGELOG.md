@@ -2,9 +2,9 @@
 
 What changed for users in each release, and what to run to apply it.
 
-## Unreleased
+## 0.1.0 - 2026-12-16
 
-The first release. modelhearth sets up and runs, with one command each:
+The first release. Install it with `uv tool install modelhearth`. modelhearth sets up and runs, with one command each:
 
 - a local model on an NVIDIA RTX 50 series card, on Windows 11 and Ubuntu: Qwen4 35B-A3B on Basalt, or a model of your
   choice on Basalt or vLLM;
