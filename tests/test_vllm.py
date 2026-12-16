@@ -17,6 +17,7 @@ from modelhearth import _vllm
 from modelhearth._compose import render
 from modelhearth._errors import ModelhearthError, NotRunning
 from modelhearth._server import split_log
+from modelhearth._settings import load_settings
 
 PROM = """# HELP x
 vllm:num_requests_running{{model="qwen4"}} {running}
@@ -101,6 +102,16 @@ def test_the_whole_command() -> None:
     """Every flag of the vLLM entry in the tests' model list."""
     assert _vllm.expert_cache(SETTINGS)
     assert flag_values(_vllm.args(SETTINGS, None)) == flag_values(COMMAND)
+
+
+def test_the_default_entry_s_command(tmp_path: Path) -> None:
+    """The entry in src/modelhearth/defaults/models.toml runs with the same flags, from its own folder and under one
+    name."""
+    (tmp_path / "config.toml").write_text('[model]\nuse = "local/qwen4-35b-a3b-vllm"\n', encoding="utf-8")
+    settings = load_settings(tmp_path / "config.toml")
+    assert _vllm.expert_cache(settings)
+    assert flag_values(_vllm.args(settings, None)) == flag_values(
+        ["/models/nvidia-Qwen4-35B-A3B-NVFP4", *COMMAND[1:3], *COMMAND[4:]])
 
 
 def test_without_the_expert_cache_vllm_runs_plain() -> None:

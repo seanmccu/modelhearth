@@ -37,12 +37,12 @@ def models(tmp_path: Path, text: str) -> tuple[tuple[GatewayModel, ...], list[st
     return read_models(path, problems.append), problems
 
 
-def test_the_default_list_has_one_model() -> None:
-    """One entry describes a local model, how its engine serves it included."""
+def test_the_default_list_has_one_model_on_either_engine() -> None:
+    """One entry describes a local model, how its engine serves it included. Basalt's comes first: the default."""
     s = load_settings()
     assert s.litellm.models_file == DEFAULTS.parent / "models.toml"
     assert [(m.name, m.engine, m.context, m.output) for m in s.litellm.models] == [
-        ("local/qwen4-35b-a3b", "basalt", 131072, 32768)]
+        ("local/qwen4-35b-a3b", "basalt", 131072, 32768), ("local/qwen4-35b-a3b-vllm", "vllm", 131072, 32768)]
     assert s.local_model == s.litellm.models[0]
     b = s.litellm.models[0].basalt
     assert b is not None

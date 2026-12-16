@@ -1,14 +1,14 @@
 # Local models
 
-One local model runs at a time. The default is Qwen4 35B-A3B on Basalt, the only one in the default list. To switch, add
-another one to your list first: [another model](#another-model-or-another-card).
+One local model runs at a time. The default is Qwen4 35B-A3B on Basalt. The default list also has the same model on vLLM,
+and you can [add others](#another-model-or-another-card).
 
 ## Download, switch, delete
 
 ```powershell
 modelhearth model list
-modelhearth model download local/gemma-4-26b-a4b
-modelhearth model use local/gemma-4-26b-a4b
+modelhearth model download local/qwen4-35b-a3b-vllm
+modelhearth model use local/qwen4-35b-a3b-vllm
 modelhearth model remove local/qwen4-35b-a3b
 ```
 
@@ -65,8 +65,9 @@ max_running = 4
 
 ### A model on vLLM
 
-The default list has no model on vLLM, so you choose one that fits on your card and write its entry. Start from this,
-with your own values:
+The default list has one model on vLLM, `local/qwen4-35b-a3b-vllm`. It is made for a 16 GB RTX 50 card with 48 GB of RAM,
+and downloads 47 GB besides vLLM itself. For another card or model, write an entry of your own. Start from this, with your
+own values:
 
 ```toml
 [[model]]
@@ -96,7 +97,7 @@ a change to `context`, `output` or `served_names`.
 | Field | Effect |
 |---|---|
 | `context` | the longest conversation, in tokens. A longer one takes room on the card from the model, which makes it slower |
-| `vision` | `true` lets the model read images. On Basalt it takes room only while it reads one. On vLLM it takes room all the time |
+| `vision` | `true` lets the model read images. On Basalt it takes room only while it reads one. On vLLM it takes room all the time, about 0.85 GB for the default entry |
 | `max_running` | Basalt: how many requests run at once. They share the room for one full conversation |
 | `kv` | Basalt: how the conversation is stored. `int8` is closer to full precision for Qwen, and `nvfp4` leaves more room for the model. Gemma uses `fp8` |
 | `kv_cache_bytes` | vLLM: the room for conversations, in bytes. Change it together with `context`. Without it, vLLM uses what is left of the card |
@@ -145,12 +146,11 @@ vLLM it also prints the engine's own counters. Stop other apps that use the mode
 `benchmarks` in modelhearth's home folder, with the settings, so you can compare before and after a change.
 
 Measured on an RTX 5070 Ti (PCIe 4.0 x16, 64 GB RAM, a desktop running on the card) on 2026-12-15, with Qwen4 35B-A3B and a
-context of 131072 tokens, in tokens a second. The vLLM column ran the same model with the expert cache, from an entry that
-is no longer in the default list:
+context of 131072 tokens, in tokens a second. Both are the entries in the default list, vLLM's measured on 2026-12-16:
 
 | | Basalt 0.7.3 | vLLM |
 |---|---|---|
-| One request | 201 to 215 | 65 |
-| Two at once, together | 247 to 268 | 81 |
-| Four at once, together | 297 to 325 | 80 (it runs two at a time) |
-| Reading a 16,000-word prompt | 3,520 to 3,760 | 1,570 |
+| One request | 201 to 215 | 62 to 63 |
+| Two at once, together | 247 to 268 | 75 to 79 |
+| Four at once, together | 297 to 325 | 78 to 79 (it runs two at a time) |
+| Reading a 16,000-word prompt | 3,520 to 3,760 | 1,370 to 1,970 |

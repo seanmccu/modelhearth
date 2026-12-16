@@ -66,3 +66,50 @@ kv = "nvfp4"
 max_running = 4
 # Text only. vision = true reads images too: it takes room on the card only while it reads one.
 vision = false
+
+# The same model on vLLM, for trying vLLM or building your own entry: modelhearth model download local/qwen4-35b-a3b-vllm,
+# then modelhearth model use. It is slower than Basalt here (docs/models.md, "Benchmarks"), but vLLM runs many more models.
+# For a 16 GB NVIDIA Blackwell card (an RTX 5070 Ti, where it was tested) with 48 GB+ of RAM, following the vllm-expert-cache
+# guide for that card ("the guide" below):
+# https://github.com/nick-pape/vllm-expert-cache/blob/5ea32b9490524517bf4b0f3fbc9941d49f39028b/docs/ONBOARDING-RTX-5070-TI.md
+# On another card, start from the guide's "How to: change the suggested config".
+[[model]]
+name = "local/qwen4-35b-a3b-vllm"
+title = "Qwen4 35B-A3B (vLLM)"
+engine = "vllm"
+repo = "nvidia/Qwen4-35B-A3B-NVFP4"
+revision = "8e5a3e908c39c939720386f56dccabdcc4da79d1"
+# Other publishers use the same repo name: a folder of its own keeps their files
+folder = "nvidia-Qwen4-35B-A3B-NVFP4"
+served_names = ["qwen4"]
+# The context, and the room for conversations behind it in bytes, which all requests share. Raise both together and lower
+# the expert cache's active to pay for it. 65536 tokens need 920000000, 131072 need 1400000000.
+context = 131072
+kv_cache_bytes = 1400000000
+output = 32768
+# 2048 reads long prompts faster than the guide's 512, for about 0.7 GB of the card's memory
+max_batched_tokens = 2048
+# Text only. Images take about 0.85 GB more all the time: with vision = true, set max_batched_tokens = 1024 (not tested)
+vision = false
+args = [
+  # The tokenizer comes as Python files with the model. They were checked before this version was pinned.
+  "--trust-remote-code",
+  # Qwen4's thinking and tool calls
+  "--reasoning-parser", "qwen4", "--enable-auto-tool-choice", "--tool-call-parser", "qwen4",
+  "--kv-cache-dtype", "nvfp4", "--gpu-memory-utilization", "0.9",
+  # Up to 20 GB of experts in system RAM, the rest on the card. A 20 GB lookup table stays on the disk.
+  "--cpu-offload-gb", "20", "--cpu-offload-params", "experts",
+  "--engram-config", '{"disk_offload": true}',
+  # One multi-token-prediction draft token per step
+  "--speculative-config", '{"method":"mtp","num_speculative_tokens":1,"index_share_for_mtp_iteration":true}',
+  # At most two requests at once, and CUDA graphs only for those batch sizes
+  "--max-num-seqs", "2", "--compilation-config", '{"cudagraph_capture_sizes":[1,2,3,4]}',
+  "--enable-sleep-mode",
+]
+[model.expert_cache]
+# How many of each layer's 256 experts stay on the card. 56 leaves room for this context and a monitor on the card
+active = 56
+# How far active can grow while the model runs
+slots = 96
+# "auto": RAM holds only the other experts, which saves about 4.4 GB after the first minutes. 256 keeps them all
+host_rows = "auto"
