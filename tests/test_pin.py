@@ -33,6 +33,9 @@ def _load() -> ModuleType:
 
 tool = _load()
 SETTINGS = load_settings(environ={})
+# The defaults' [litellm] version. Change it here by hand, once tools/pin.py litellm has written that version's digest:
+# until then these tests fail, which stops a pull request that changed the version but still runs the old image.
+LITELLM_VERSION = "1.108.23"
 BINARY = b"cosign binary"
 ASSET = "cosign-linux-amd64"
 
@@ -45,7 +48,7 @@ class Registry:
     """ghcr.io and Docker Hub (anonymous tokens), and cosign's GitHub release."""
 
     def __init__(self) -> None:
-        self.manifests = {("ghcr.io", "berriai/litellm", "v1.108.15"): b'{"litellm": 1}',
+        self.manifests = {("ghcr.io", "berriai/litellm", f"v{LITELLM_VERSION}"): b'{"litellm": 1}',
                           ("registry-1.docker.io", "library/postgres", "16"): b'{"postgres": 16}',
                           ("registry-1.docker.io", "vllm/vllm-openai", "qwen4"): b'{"vllm": 1}'}
         self.sums = checksums()
@@ -120,7 +123,7 @@ def test_pin_writes_every_image_and_keeps_the_rest(tmp_path: Path, monkeypatch: 
     results = tool.pin(reg, runner, config, tmp_path / "data", write=True)
     vllm, litellm, postgres = results
     assert not vllm.verified and (vllm.image, vllm.tag) == ("vllm/vllm-openai", "qwen4")
-    assert litellm.verified and litellm.tag == "v1.108.15" and litellm.digest == digest(b'{"litellm": 1}')
+    assert litellm.verified and litellm.tag == f"v{LITELLM_VERSION}" and litellm.digest == digest(b'{"litellm": 1}')
     assert not postgres.verified and postgres.image == "docker.io/library/postgres"
     after = config.read_bytes().decode()
     for name, ref in (("litellm", litellm), ("postgres", postgres), ("vllm", vllm)):
@@ -148,7 +151,7 @@ def test_pin_refuses_what_it_must(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         tool.pin(Registry(), Cosign(), config, tmp_path, ["litellm"], write=False)
     with pytest.raises(SettingsError, match="'ollama' is not an image"):
         tool.pin(Registry(), Cosign(), config, tmp_path, ["ollama"])
-    bad = config.read_bytes().decode().replace('version = "1.108.15"', 'version = "1.107.0"')
+    bad = config.read_bytes().decode().replace(f'version = "{LITELLM_VERSION}"', 'version = "1.107.0"')
     config.write_bytes(bad.encode())
     with pytest.raises(ModelhearthError, match="known-malicious"):
         tool.pin(Registry(), Cosign(), config, tmp_path, ["litellm"])

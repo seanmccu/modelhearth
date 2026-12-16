@@ -99,11 +99,11 @@ litellm_http_port = 4000
 # A release on the 1.108 LTS line at least 14 days old when chosen. Bump it in a reviewed commit, then run
 # uv run python tools/pin.py litellm to resolve, cosign-verify and record the new digest in image.
 # renovate: datasource=pypi depName=litellm
-version = "1.108.15"
+version = "1.108.23"
 # The main image: LiteLLM's docs list ghcr.io/berriai/litellm as the signed image (one Dockerfile
 # builds proxy, UI and migrations). The older -non_root variant isn't covered there.
 image_repo = "ghcr.io/berriai/litellm"
-image = "ghcr.io/berriai/litellm@sha256:431c1cc770b6b324cc7458ca842fd0c02c28ba86838ac3e2d013c6cf421696cf"
+image = "ghcr.io/berriai/litellm@sha256:d770eb46b377f417c8de10b8ae33c82a86fe193fa639f3b7010588f4c37d068b"
 # LiteLLM's port on loopback. After changing it: modelhearth restart litellm, modelhearth share start, and
 # the address in your apps.
 port = 4000
