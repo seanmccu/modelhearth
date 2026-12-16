@@ -26,8 +26,8 @@ start_wait_minutes = 15
 # ---- vLLM (pinned for reproducibility; used by the local models whose engine is "vllm") --------
 [vllm]
 # Docker Hub tag image was pinned from. Renovate proposes its new digests together with [vllm.extension] commit, on
-# approval only. To apply: modelhearth setup (pulls the image, updates the extension's volume), then
-# modelhearth restart model.
+# approval only. To apply: with a model on vLLM in use (modelhearth use), modelhearth setup (pulls the image, updates
+# the extension's volume), then modelhearth restart model.
 # renovate: datasource=docker
 image_tag = "qwen4"
 image = "vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286"

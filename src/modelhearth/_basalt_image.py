@@ -40,6 +40,10 @@ def ensure_image(settings: Settings, docker: Docker, r: Report) -> bool:
     if docker.inspect("image", image) is not None:
         r.good(f"{image} is here")
         return True
+    if not docker.run(["buildx", "version"], check=False, timeout=60).ok:
+        r.bad("Docker has no buildx here, which builds the image: install it (the package docker-buildx-plugin, or "
+              "docker-buildx with a distro's own Docker), then run this again")
+        return False
     r.say(f"building {image} (downloads ~2 GB the first time)")
     code = docker.build(image, dockerfile(), build_args(settings))
     if code != 0:

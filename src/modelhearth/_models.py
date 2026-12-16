@@ -319,6 +319,13 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
     names = [m.name for m in models]
     for name in sorted({n for n in names if names.count(n) > 1}):
         problem(f"{path.name} defines {name} twice")
+    folders: dict[str, tuple[str, str, str]] = {}
+    for m in models:
+        if m.vllm is not None and m.vllm.folder:
+            first, *model = folders.setdefault(m.vllm.folder, (m.name, m.vllm.repo, m.vllm.revision))
+            if model != [m.vllm.repo, m.vllm.revision]:
+                problem(f"{path.name}: {first} and {m.name} are different models in the same folder, {m.vllm.folder}: "
+                        "give one another folder")
     return tuple(models)
 
 

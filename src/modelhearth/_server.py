@@ -57,7 +57,6 @@ class ModelServer:
         title = self._engine.title
         r.section(title)
         compose = self._compose()
-        remove_old_container(self._docker, compose, r)
         c = compose.container(MODEL_SERVICE)
         if c is not None and c.state == "running" and not recreate:
             running = self._other_model(c.id)
@@ -70,6 +69,8 @@ class ModelServer:
                 return False
             r.good("already starting")
             return True
+        self.check_files()      # before anything is stopped or removed
+        remove_old_container(self._docker, compose, r)
         port = self._settings.model.port
         other = self._other_on_port(port)
         if other is not None:
@@ -81,12 +82,15 @@ class ModelServer:
         if self.client.healthy():
             r.bad(f"something else answers on {self.client.base} (another model server?): not starting a second one")
             return False
-        self._engine.check_files(self._docker)
         if not self._wait_for_vram(r):
             return False
         compose.up([MODEL_SERVICE], recreate=recreate)
         r.good(self._engine.launched(self._key))
         return True
+
+    def check_files(self) -> None:
+        """ModelhearthError unless setup has put here everything the engine needs to start."""
+        self._engine.check_files(self._docker)
 
     def _other_model(self, container: str) -> str:
         """What this stack's container runs when that isn't the model in use on its engine; "" when it is (or the

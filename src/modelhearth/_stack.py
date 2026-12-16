@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping
@@ -41,6 +42,15 @@ def parts(names: Collection[Part | str]) -> set[Part]:
         except ValueError:
             raise SettingsError([f"'{name}' is not a part: use {', '.join(p.value for p in Part)}"]) from None
     return found
+
+
+def _repo_digest(image: str) -> str:
+    """An image by digest as Docker lists it: without a tag and without Docker Hub's own name. One by tag stays."""
+    name, at, digest = image.partition("@")
+    if not at:
+        return image
+    name = name.removeprefix("docker.io/").removeprefix("library/")
+    return f"{re.sub(r':[^/:]*$', '', name)}@{digest}"
 
 
 class Stack:
@@ -90,13 +100,17 @@ class Stack:
         if not chosen:
             return r
         self._docker_ready(r)
+        server = self._model_server() if Part.MODEL in chosen else None
+        if server is not None and self._old_container():
+            server.check_files()      # before LiteLLM is pointed at a model that can't start
+        if Part.MODEL not in chosen and Part.LITELLM in chosen:
+            self._warn_old_container(r)
         # LiteLLM and Open WebUI first: they don't need the GPU, so a model that has to wait for VRAM or can't
         # start (its port taken) doesn't keep the gateway down
         if Part.LITELLM in chosen:
             self._start_litellm(r)
         if Part.OPENWEBUI in chosen:
             self._start_openwebui(r)   # after LiteLLM, which makes its key
-        server = self._model_server() if Part.MODEL in chosen else None
         if server is not None and server.launch(r) and wait:
             server.wait(r)
         return r
@@ -141,11 +155,13 @@ class Stack:
             if self._no_model is not None or server is None:
                 raise SettingsError([self._no_model or "there is no local model"])
             r.section("Recreating the local model")
+            server.check_files()
             self._compose().stop([_project.MODEL_SERVICE])
             if server.launch(r, recreate=True):
                 server.wait(r)
             return r
         r.section("Recreating LiteLLM")
+        self._warn_old_container(r)
         compose = self._litellm_compose()
         compose.up(["litellm"], recreate=True)
         self._after_up(compose, r)
@@ -159,6 +175,8 @@ class Stack:
         if self._docker.platform == "darwin":
             raise SettingsError([self._no_model or "a Mac can't run the local model"])
         before = self._settings.local_model
+        config = self._settings.config or self._data_dir / _config.CONFIG_NAME
+        _use.check_list(config, self._settings.litellm.models_file)
         settings = replace(self._settings, model=replace(self._settings.model, use=name))
         engine = engine_for(settings)
         assert before is not None and engine is not None
@@ -171,12 +189,21 @@ class Stack:
         if not r.ok:
             r.say(f"nothing changed: {before.name} stays in use")
             return r
-        config = self._settings.config or self._data_dir / _config.CONFIG_NAME
         r.section(f"Switching to {name}")
         _use.write(config, name)
         r.good(f'use = "{name}" under [model] in {config}')
         self._settings = settings
-        server = self._model_server()
+        try:
+            self._switch(r)
+        except ModelhearthError as e:
+            r.bad(str(e))
+        if not r.ok and before.name != name:
+            r.say(f"to go back: modelhearth use {before.name}")
+        return r
+
+    def _switch(self, r: Report) -> None:
+        """Starts the model now in use in place of the one that runs, and points LiteLLM at it."""
+        settings, server = self._settings, self._model_server()
         assert server is not None
         compose = self._compose()
         remove_old_container(self._docker, compose, r)
@@ -196,9 +223,6 @@ class Stack:
                 keys = {c.name: key for c in settings.litellm.clients if (key := self._secrets.key(c.name))}
                 r.section("Through LiteLLM")
                 _litellm.local_check(settings, self._http, self.gateway_url, keys, True, r)
-        if not r.ok and before.name != name:
-            r.say(f"to go back: modelhearth use {before.name}")
-        return r
 
     def status(self) -> list[PartStatus]:
         """One status per part."""
@@ -517,6 +541,16 @@ class Stack:
               "(log in with LITELLM_MASTER_KEY from litellm.env)")
         r.say("A client's key: modelhearth key <name>")
 
+    def _old_container(self) -> bool:
+        """Whether the model server still runs in the container of an earlier modelhearth's name for it."""
+        c = self._compose().container(_project.OLD_MODEL_SERVICE)
+        return c is not None and c.state == "running"
+
+    def _warn_old_container(self, r: Report) -> None:
+        if self._model_server() is not None and self._old_container():
+            r.warn(f"the local model still runs in the container of its old name, {_project.OLD_MODEL_SERVICE}, where "
+                   "LiteLLM won't find it: modelhearth setup, then modelhearth restart model")
+
     def _after_up(self, compose: Compose, r: Report) -> bool:
         def running() -> bool:
             c = compose.container("litellm")
@@ -538,7 +572,8 @@ class Stack:
         image = self._docker.inspect("image", str(container.get("Image", ""))) if container else None
         if image is None:
             r.bad(f"no {service} container")
-        elif pinned in [*(image.get("RepoDigests") or []), *(image.get("RepoTags") or [])]:
+        elif _repo_digest(pinned) in {_repo_digest(name) for name in (*(image.get("RepoDigests") or []),
+                                                                      *(image.get("RepoTags") or []))}:
             r.good(f"running the pinned image {pinned.rpartition('@')[2]}")
         else:
             r.bad(f"the running {service} image doesn't match {setting} in the defaults "

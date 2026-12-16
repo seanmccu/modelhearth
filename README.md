@@ -47,7 +47,7 @@ checkout it runs as `uv run modelhearth <command>`; below, `modelhearth` stands 
 
 ## Requirements
 
-- Windows 11, NVIDIA driver with WSL support, an RTX 5070 Ti (or another 16 GB Blackwell card)
+- An x86-64 PC with Windows 11, NVIDIA driver with WSL support, an RTX 5070 Ti (or another 16 GB Blackwell card)
 - 48 GB+ RAM recommended (the experts that don't fit on the card are pinned in RAM, ~17 GiB; Windows caps pinned memory near 50% of RAM)
 - ~60 GB free disk on an SSD (Basalt's image ~6 GB, its model ~34 GB, plus headroom). To run the model on vLLM too, ~110 GB
   more (its image ~20 GB, its model ~43 GB, plus headroom)
@@ -87,7 +87,7 @@ On a first setup (no `config.toml` of yours found yet) in a terminal, `modelhear
 this computer's NVIDIA GPU or cloud models only. `--models local` or `--models cloud` answers it ahead, for a
 script. On a Mac it doesn't ask: a Mac can't run the local model, so it takes cloud.
 
-- **local:** the steps below, with the defaults (the local model only).
+- **local:** the steps below, with the defaults (local models only).
 - **cloud:** it writes a starter `config.toml` and `models.toml` into `modelhearth`'s home folder,
   `%USERPROFILE%\.modelhearth` (or the `config.toml` that `--config` or `MODELHEARTH_CONFIG` names, with `models.toml`
   beside it): a model list of two OpenRouter models (DeepSeek V4.1 Flash, GLM 5.3), and Open WebUI's key
@@ -347,11 +347,11 @@ git.
 `modelhearth pin litellm`, then `modelhearth restart litellm` and `modelhearth test`, and commit `src/modelhearth/defaults/config.toml`.
 
 **The model list:** `modelhearth` makes LiteLLM's config from `models.toml`: the one beside your `config.toml`, else
-`src/modelhearth/defaults/models.toml`, which has only the local model (no cloud models by default). Each model is there once, with
+`src/modelhearth/defaults/models.toml`, which has the same local model on each engine (no cloud models by default). Each model is there once, with
 its context and output limits; LiteLLM reports those to every key that may use the model
 (`GET /v1/model/info`), which is where the agent platform takes them from. A model list without the local model
 gives a cloud-only stack (below). A local model's entry also says which engine runs it and how
-([Tuning](#tuning-the-local-models-entry-in-the-model-list-then-modelhearth-restart-model)). `src/modelhearth/defaults/models.toml` describes each field. `modelhearth opencode` prints OpenCode's
+([Tuning](#tuning-the-local-models-entry-in-the-model-list-then-modelhearth-restart-model-and-modelhearth-restart-litellm)). `src/modelhearth/defaults/models.toml` describes each field. `modelhearth opencode` prints OpenCode's
 provider entries for it (`--key <name>`: only that key's models; `--out <file>`: write them there).
 
 **Several local models:** the list can have more than one, each with its `engine` and settings, and, when it needs
@@ -396,7 +396,8 @@ Some need a larger card than 16 GB: each model's page there says what it takes. 
 
 `modelhearth setup` (or `use`) builds Basalt's image, reads the start of the model's file over the network and stops if
 this Basalt can't run the model, before it downloads the rest. A download that stopped goes on where it was, and the
-whole file's sha256 is checked. Keep the model on an SSD: Basalt reads part of it while it answers. Its API is like
+whole file's sha256 is checked. Each file has a folder of its own in the models volume, `basalt/<the first 12 digits of its
+sha256>`, so a newer version never replaces the one in use; delete the folders you no longer need. Keep the model on an SSD: Basalt reads part of it while it answers. Its API is like
 vLLM's, reached the same way and no further: on this PC's loopback, and by LiteLLM and Open WebUI on the project's
 network. It refuses requests for any other host name.
 
@@ -607,7 +608,7 @@ You can resize vLLM's bank live: `curl -s -X POST localhost:8000/collective_rpc 
 ## Benchmarks
 
 ```powershell
-modelhearth bench                 # writing speed x2 (cold, warm), prompt reading, the engine's counters, VRAM
+modelhearth bench                 # writing speed x2 (cold, warm), prompt reading, vLLM's counters, VRAM
 modelhearth bench decode          # writing only; or prefill, reading only
 ```
 
@@ -682,7 +683,7 @@ Each PR's description says how to apply it:
 | `[litellm] version` | `uv run modelhearth pin litellm` (resolves and cosign-verifies the digest), commit `src/modelhearth/defaults/config.toml` to the branch, `uv run modelhearth restart litellm` |
 | `[postgres] image` | `uv run modelhearth start --skip model,openwebui` (recreates Postgres) |
 | `[openwebui] image_tag`, `image` | `uv run modelhearth backup` first, then `uv run modelhearth restart openwebui` |
-| `[vllm] image`, `[vllm.extension] commit` | `uv run modelhearth setup` (pulls the image, puts the extension in its volume), then `uv run modelhearth restart model` |
+| `[vllm] image`, `[vllm.extension] commit` | with a model on vLLM in use (`uv run modelhearth use local/qwen4-35b-a3b-vllm`): `uv run modelhearth setup` (pulls the image, puts the extension in its volume), then `uv run modelhearth restart model` |
 | the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |
 | `[basalt.base]`, `[basalt.uv]` | with a model on Basalt in use: `uv run modelhearth setup` (builds the new image), then `uv run modelhearth restart model` |
 | CI actions | nothing: CI on the PR is the test |
@@ -755,7 +756,7 @@ Paths from this project's folder, the top of its repo.
 pyproject.toml, uv.lock            the Python package modelhearth and its pinned tools
 src/modelhearth/                   its code: cli.py is the command line, Stack its one entry point (internal)
   defaults/config.toml             the stack's settings: defaults that work for anyone, and the pins
-  defaults/models.toml             the default model list: the local model only
+  defaults/models.toml             the default model list: the local model, on Basalt and on vLLM
   _config.py, _settings.py         reading the settings: the defaults, your config.toml, MODELHEARTH_* variables; checked
   _setup.py                        modelhearth setup: .wslconfig, the distro, Docker, the GPU, the probe, images, extension, model
   _use.py                          modelhearth use: writes [model] use to your config.toml
