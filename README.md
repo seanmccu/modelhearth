@@ -33,7 +33,8 @@ It is not a chat app. You connect the apps you already use: [docs/apps.md](docs/
 
 - **On Windows** it runs in WSL 2. When you don't have that yet, run `wsl --install -d Ubuntu`, restart, and create your
   Linux user when it asks.
-- **On Linux,** Ubuntu and Debian are supported. Others aren't tested: [docs/setup.md](docs/setup.md#linux-distributions).
+- **On Linux,** Ubuntu 24.04 and 26.04 and Debian 13 are supported. What was tested:
+  [docs/setup.md](docs/setup.md#linux-distributions).
 - **On a Mac,** install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first. A Mac has no NVIDIA card,
   so it runs cloud models only ([#15](https://github.com/seanmccu/modelhearth/issues/15)).
 - **For cloud models** you need an [OpenRouter](https://openrouter.ai) account with some credit, and an API key from it.

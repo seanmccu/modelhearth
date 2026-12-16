@@ -32,11 +32,18 @@ After a no to a download, `setup` finishes the rest. `modelhearth model download
 
 ## Linux distributions
 
-Ubuntu and Debian are supported. modelhearth was tested from nothing on Ubuntu 26.04 with the local model, and on Debian 13
-with cloud models only. Both ran in WSL 2, and not yet on a computer of their own.
+These are supported:
 
-Other distributions aren't tested or supported. `setup` installs packages with `apt-get`, and where that is missing it
-stops and says what to install by hand.
+| | What was tested |
+|---|---|
+| Ubuntu 26.04 | everything from nothing, with the local model |
+| Ubuntu 24.04 | what `setup` installs, and the whole stack as the distribution in WSL on Windows |
+| Debian 13 | everything from nothing, with cloud models only |
+
+All of it ran in WSL 2 or a container, and not yet on a computer that runs only Linux.
+
+Other versions and distributions may work, but aren't tested or supported. `setup` installs packages with `apt-get`, and
+where that is missing it stops and says what to install by hand.
 
 ## In a script
 
