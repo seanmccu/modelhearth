@@ -1,25 +1,13 @@
-# Releases to PyPI through trusted publishing: PyPI trusts this workflow, run in the pypi environment, for this
-# project's name, so no token is stored anywhere. Each file it uploads carries an attestation of where it was built.
-# Two ways to run it:
-# - push a tag vX.Y.Z, X.Y.Z being the version in pyproject.toml: builds the package and publishes it;
-# - run it by hand (Actions, release, Run workflow) with placeholder on: publishes a 0.0.0 that only holds the name
-#   on PyPI, built here from the name and description in pyproject.toml, nothing else of the project. Refused once
-#   the name has any release.
-# The pypi environment only runs from main and from v* tags. Actions are pinned by commit, uv by exact version.
+# Publishes a release to PyPI through Trusted Publishing: PyPI trusts this file, in this repo, in the pypi environment, so
+# no token exists anywhere (keep the file's name: the trust is tied to it). It runs only when started by hand on a version
+# tag (Actions, release, Run workflow, "Use workflow from" the tag), never on a push: PyPI never takes a version back, so
+# publishing is a step of its own (docs/releasing.md). Actions are pinned by commit, uv by exact version.
 name: release
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      placeholder:
-        description: "Publish the 0.0.0 placeholder that only holds the name (the only thing a run by hand does)"
-        type: boolean
-        default: false
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: release
@@ -32,8 +20,9 @@ jobs:
   publish:
     name: Build and publish
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: pypi
-    # id-token: the short-lived OIDC token PyPI exchanges for an upload token (trusted publishing)
+    # id-token: the short-lived identity PyPI exchanges for an upload token
     permissions:
       contents: read
       id-token: write
@@ -45,48 +34,15 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
-      - name: Build the package (a tag)
-        if: github.event_name == 'push'
+      - name: The tag is the package's version
         run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::the tag $GITHUB_REF_NAME doesn't match the version in pyproject.toml ($version)"
+          version=$(uv version --short)
+          if [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+            echo "::error::Run this on the tag v$version (pyproject.toml's version), not $GITHUB_REF"
             exit 1
           fi
-          uv build --out-dir dist
-      - name: Build the placeholder (by hand)
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          PLACEHOLDER: ${{ inputs.placeholder }}
-        run: |
-          if [ "$PLACEHOLDER" != "true" ]; then
-            echo "::error::run by hand only for the placeholder; a release is a pushed vX.Y.Z tag"
-            exit 1
-          fi
-          name=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["name"])')
-          code=$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/$name/json")
-          if [ "$code" != "404" ]; then
-            echo "::error::$name already has a release on PyPI (or PyPI answered $code): no placeholder"
-            exit 1
-          fi
-          python3 - "$RUNNER_TEMP/placeholder" <<'EOF'
-          import json, sys, tomllib
-          from pathlib import Path
-          project = tomllib.load(open("pyproject.toml", "rb"))
-          name, about = project["project"]["name"], project["project"]["description"]
-          out = Path(sys.argv[1])
-          (out / "src" / name.replace("-", "_")).mkdir(parents=True)
-          (out / "src" / name.replace("-", "_") / "__init__.py").write_text(f'"""{name}: this release only holds the name."""\n')
-          (out / "README.md").write_text(f"# {name}\n\n{about}\n\nThis release only holds the name. The first real release follows "
-                                         "when the project is published.\n")
-          (out / "pyproject.toml").write_text(
-              f'[project]\nname = {json.dumps(name)}\nversion = "0.0.0"\ndescription = {json.dumps(about)}\n'
-              f'readme = "README.md"\nrequires-python = {json.dumps(project["project"]["requires-python"])}\n'
-              'classifiers = ["Development Status :: 1 - Planning"]\n\n'
-              f'[build-system]\nrequires = {json.dumps(project["build-system"]["requires"])}\n'
-              f'build-backend = {json.dumps(project["build-system"]["build-backend"])}\n')
-          EOF
-          (cd "$RUNNER_TEMP/placeholder" && uv build --out-dir "$GITHUB_WORKSPACE/dist")
+      - name: Build
+        run: uv build --no-sources --out-dir dist
       - name: What will be published
         run: ls -l dist
       # Uploads dist/ through trusted publishing, with a PEP 740 attestation for each file: its provenance (this repo,

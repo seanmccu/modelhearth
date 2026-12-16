@@ -7,6 +7,8 @@
 - git's index stores text files with LF (.gitattributes decides the checkout line endings)
 - no PowerShell files (*.ps1, *.psm1, *.psd1)
 - the docs (README.md, AGENTS.md, docs/) name only paths that exist and no PowerShell scripts, and their links work
+- the README, which PyPI shows too, links to files by their full address; it or CONTRIBUTING.md links to every page
+  in docs/
 - the code that makes LiteLLM's config gives every OpenRouter model data_collection deny, the China-based providers
   to ignore, and (open-weight ones) fp8 or better; the default model list marks only open-weight models as open-weight
 - model names are <local|cloud>/<name>, and every model a client key in the defaults names is in the default model list
@@ -53,6 +55,9 @@ DOC_PATH_RE = re.compile(r"(?<![\w./-])((?:src|tests|ci|tools|docs|examples)/[\w
                          r"|\.github/[\w./-]+\.ya?ml)")
 # A Markdown link to a file here, a heading, or both
 LINK_RE = re.compile(r"\]\((?!https?:|mailto:)([^)#\s]*)(?:#([^)\s]+))?\)")
+# The same by its address on GitHub, as the README links
+GITHUB = "https://github.com/seanmccu/modelhearth/blob/main/"
+GITHUB_LINK_RE = re.compile(r"\]\(" + re.escape(GITHUB) + r"([^)#\s]+)(?:#([^)\s]+))?\)")
 MIN_AGE = re.compile(r'(?m)^exclude-newer\s*=\s*"(\d+) days"')
 
 
@@ -159,13 +164,26 @@ def link_problems(root: Path, name: str, content: str) -> list[str]:
     """Links between the docs: the file is there, and the heading is in it."""
     problems = []
     for lineno, line in enumerate(content.splitlines(), 1):
-        for m in LINK_RE.finditer(line):
-            path = (root / name).parent / m.group(1) if m.group(1) else root / name
+        for m in (*LINK_RE.finditer(line), *GITHUB_LINK_RE.finditer(line)):
+            if m.re is GITHUB_LINK_RE:
+                path = root / m.group(1)
+            else:
+                path = (root / name).parent / m.group(1) if m.group(1) else root / name
+                if name == "README.md" and m.group(1):
+                    problems.append(f"{name}:{lineno}: links to {m.group(1)}, which is broken on PyPI: use "
+                                    f"{GITHUB}{m.group(1)}")
             if not path.exists():
                 problems.append(f"{name}:{lineno}: links to {m.group(1)}, which doesn't exist")
             elif m.group(2) and path.suffix == ".md" and m.group(2) not in headings(text(path)):
                 problems.append(f"{name}:{lineno}: links to #{m.group(2)}, which {path.name} has no heading for")
     return problems
+
+
+def unlinked_pages(root: Path, pages: list[str]) -> list[str]:
+    """Pages in docs/ that neither the README nor CONTRIBUTING.md links to: nobody would find them."""
+    linked = {m.group(1) for name in ("README.md", "CONTRIBUTING.md")
+              for pattern in (LINK_RE, GITHUB_LINK_RE) for m in pattern.finditer(text(root / name))}
+    return [f"{page}: neither README.md nor CONTRIBUTING.md links to it" for page in pages if page not in linked]
 
 
 def code_constant(content: str, name: str) -> set[str] | None:
@@ -248,6 +266,7 @@ def problems(root: Path = ROOT) -> list[str]:
               for path in git_files(root, "*.ps1", "*.psm1", "*.psd1")]
     for name in git_files(root, "*.md"):
         found += doc_problems(root, name, text(root / name)) + link_problems(root, name, text(root / name))
+    found += unlinked_pages(root, git_files(root, "docs/*.md"))
     found += privacy_filter_problems(text(root / MODELS_CODE))
     found += open_weight_problems(models)
     found += model_name_problems(cfg, models)
