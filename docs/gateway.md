@@ -79,6 +79,9 @@ With [Tailscale](https://tailscale.com/download) on this computer, your other de
 modelhearth share start
 ```
 
+On Linux, Tailscale lets only root change what is shared, until you allow your own user once:
+`sudo tailscale set --operator=$USER`.
+
 It prints the address, like `http://<computer>.<tailnet>.ts.net:4000/v1`. The share stays on after a restart, until
 `modelhearth share stop`. It publishes only the gateway's `/v1`, so every request needs a key. The admin UI and the local
 model's own port stay on this computer.

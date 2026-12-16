@@ -17,6 +17,20 @@ from ._types import Share
 _WINDOWS = Path(r"C:\Program Files\Tailscale\tailscale.exe")
 
 
+def _up() -> str:
+    """The command that signs in or connects. On Linux only root may."""
+    return "sudo tailscale up" if sys.platform.startswith("linux") else "tailscale up"
+
+
+def _said(text: str) -> str:
+    """What Tailscale said when it refused a change. On Linux it lets only root change what is shared, until it is told
+    to let a user: its own advice is to run its command with sudo, which modelhearth share stop then couldn't undo."""
+    if "Access denied" in text:
+        return ("you may not change what this computer shares. Allow it once with: sudo tailscale set "
+                "--operator=$USER, then try again")
+    return text.strip()[:300]
+
+
 def _ready(runner: Runner, settings: Settings) -> str:
     """The Tailscale program, when Tailscale is on. NoTailscale says what is missing and what to do."""
     found = shutil.which("tailscale")
@@ -33,12 +47,12 @@ def _ready(runner: Runner, settings: Settings) -> str:
     except (ValueError, AttributeError):
         state = ""
     if state in ("NeedsLogin", "NeedsMachineAuth"):
-        raise NoTailscale("Tailscale isn't signed in", "Open Tailscale and sign in (or run: tailscale up), then try "
-                          "again")
+        raise NoTailscale("Tailscale isn't signed in", f"Open Tailscale and sign in (or run: {_up()}), then "
+                          "try again")
     if not done.ok or state not in ("", "Running"):
         said = done.stderr.strip()[:200]
-        raise NoTailscale("Tailscale isn't running", "Start Tailscale and connect (or run: tailscale up), then try "
-                          "again" + (f" (it said: {said})" if said else ""))
+        raise NoTailscale("Tailscale isn't running", f"Start Tailscale and connect (or run: {_up()}), then "
+                          "try again" + (f" (it said: {said})" if said else ""))
     return found
 
 
@@ -89,7 +103,7 @@ def share(runner: Runner, settings: Settings, r: Report) -> None:
     done = runner.run([exe, "serve", "--bg", f"--http={port}", "--set-path=/v1/", _litellm_target(settings)],
                       check=False, timeout=60)
     if not done.ok:
-        raise ModelhearthError(f"tailscale serve failed: {(done.stderr.strip() or done.stdout.strip())[:300]}")
+        raise ModelhearthError(f"tailscale serve failed: {_said(done.stderr.strip() or done.stdout)}")
     ours = [s for s in shares(runner, settings) if s.ours]
     if not ours:
         r.bad("Tailscale took the share, but doesn't list it (tailscale serve status)")
@@ -111,6 +125,6 @@ def unshare(runner: Runner, settings: Settings, r: Report) -> None:
     left = [s for s in shares(runner, settings) if s.ours]
     for s in left:
         r.bad(f"still shared: {s.url.rstrip('/')}" + (f" (Tailscale said: {said})"
-                                                     if (said := done.stderr.strip()[:300]) else ""))
+                                                     if (said := _said(done.stderr)) else ""))
     if not left:
         r.good(f"stopped sharing {before[0].url.rstrip('/')}")
