@@ -1,10 +1,8 @@
-"""The stack's one compose project, rendered from the settings (it replaced the PowerShell version's compose.yaml and
-start-vllm.sh's `docker run`).
+"""The stack's one compose project, rendered from the settings.
 
-No host paths: the data (Postgres, the models, the expert-cache extension, vLLM's compile cache) is in
-named volumes and LiteLLM's config goes in inline (compose `configs:` with `content:`), so
-the same file works on every Docker engine. Secrets go in as environment values; the file is sent on stdin and never
-written to disk.
+No host paths: the data (Postgres, the models, the expert-cache extension, vLLM's compile cache) is in named volumes and
+LiteLLM's config goes in inline (compose `configs:` with `content:`), so the same file works on every Docker engine.
+Secrets go in as environment values; the file is sent on stdin and never written to disk.
 
 The local model's service, `model`, is in the `gpu` profile: a plain `up` leaves it out, and naming it starts it. Its
 engine says what runs in it (_engine.py). LiteLLM reaches it and Postgres on the project's network by service name.
@@ -25,7 +23,6 @@ from ._project import (
     MODEL_PORT,
     MODEL_SERVICE,
     MODEL_URL,
-    OLD_MODEL_SERVICE,
     PROJECT,
     VOLUMES,
 )
@@ -99,8 +96,6 @@ def render(settings: Settings, litellm_env: Mapping[str, str], db_password: str,
                 # Loopback only, for tools on this computer (benchmarks, the activity view); the tailnet reaches
                 # the model through LiteLLM and its keys, never here
                 "ports": loopback(settings.model.port, MODEL_PORT),
-                # Its old name still works on the network, for a container that still names it
-                "networks": {"default": {"aliases": [OLD_MODEL_SERVICE]}},
                 # Which model it runs, for modelhearth status: the settings may name another by now
                 "labels": {_project.MODEL_LABEL: engine.runs if engine else ""},
                 **runs,

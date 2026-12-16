@@ -1,4 +1,4 @@
-"""LiteLLM's /v1 on the tailnet (tailscale serve; it replaced tailscale.ps1). Tailscale keeps shares across
+"""LiteLLM's /v1 on the tailnet (tailscale serve). Tailscale keeps shares across
 reboots. Shares other projects made on this computer are listed and left alone."""
 
 from __future__ import annotations

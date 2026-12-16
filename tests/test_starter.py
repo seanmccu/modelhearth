@@ -12,8 +12,11 @@ from pathlib import Path
 import pytest
 from conftest import FakeHttp, FakeRunner
 
-from modelhearth import SettingsError, Stack, _starter, cli, load_settings
+from modelhearth import _starter, cli
+from modelhearth._errors import SettingsError
 from modelhearth._models import litellm_config, provider_filters
+from modelhearth._settings import load_settings
+from modelhearth._stack import Stack
 
 
 def test_the_starter_is_a_cloud_only_stack(tmp_path: Path) -> None:

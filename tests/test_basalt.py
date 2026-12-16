@@ -22,12 +22,15 @@ import pytest
 from conftest import MINE
 from stackworld import World, lines, make
 
-from modelhearth import Completed, ModelhearthError, Report, Settings, load_settings
 from modelhearth._basalt import ARCHITECTURES, PACK_VERSION, BasaltEngine, BasaltMilestones, activity
 from modelhearth._basalt_image import image_name
 from modelhearth._engine import Place
 from modelhearth._engines import engine_for
+from modelhearth._errors import ModelhearthError
 from modelhearth._models import BasaltModel, read_models
+from modelhearth._report import Report
+from modelhearth._runner import Completed
+from modelhearth._settings import Settings, load_settings
 
 NAME = "local/basalt"
 SHA = "b" * 64
@@ -145,7 +148,7 @@ def test_its_service(tmp_path: Path) -> None:
     given = dict(zip(command, command[1:], strict=False))
     assert (given["--port"], given["--max-context"], given["--max-running"]) == ("8000", "131072", "4")
     assert (given["--kv"], given["--vision"], given["--health-loading"]) == ("int8", "dynamic", "503")
-    assert [command[i + 1] for i, a in enumerate(command) if a == "--allowed-host"] == ["model", "vllm"]
+    assert [command[i + 1] for i, a in enumerate(command) if a == "--allowed-host"] == ["model"]
     assert command[-4:] == ["--spec", "8", "--api-key", "secret"]
     plain = engine(settings(tmp_path / "plain", "")).service(None)["command"]
     assert not {"--kv", "--vision", "--api-key"} & set(plain)
@@ -436,24 +439,6 @@ def test_setup_says_when_docker_can_not_build(tmp_path: Path) -> None:
     r = Report()
     assert not engine(s).setup_image(place(tmp_path, world, s), r)
     assert "Docker has no buildx here" in "\n".join(lines(r)) and not any("build" in c for c in world.calls)
-
-
-def test_an_upgrade_without_setup_leaves_the_running_model(tmp_path: Path) -> None:
-    """An earlier modelhearth's container, of the service's old name, runs vLLM; the new default isn't here yet."""
-    world = BasaltWorld()
-    world.volumes.add("modelhearth_models")
-    world.image_here = False
-    stack = make(tmp_path / "data", world, settings(tmp_path / "mine"))
-    world.running.add("vllm")
-    world.created.add("vllm")
-    with pytest.raises(ModelhearthError, match="modelhearth setup makes it"):
-        stack.start()
-    assert "vllm" in world.running and "litellm" not in world.running
-    report = stack.start(skip={"model"})
-    assert "still runs in the container of its old name, vllm" in "\n".join(lines(report))
-    world.image_here, world.boot_after = True, 0
-    stack.start()
-    assert "vllm" not in world.running and "model" in world.running
 
 
 @pytest.mark.parametrize(("data", "said"), [

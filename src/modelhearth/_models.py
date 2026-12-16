@@ -55,8 +55,6 @@ _LOCAL_KEYS = ("engine", "image", "repo", "revision", "served_names", "vision", 
 _CLOUD_KEYS = ("openrouter", "open_weights")
 _KEYS = {"name", "title", "context", "output", *_LOCAL_KEYS, *_CLOUD_KEYS,
          *(key for keys in ENGINES.values() for key in keys)}
-# Keys an older model list has: what to write now
-_OLD_KEYS = {"vllm": 'engine = "vllm" replaces vllm = true', "vllm_args": "vllm_args is called args now"}
 _EXPERT_CACHE_KEYS = {"active", "slots", "host_rows"}
 
 
@@ -275,9 +273,7 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
     for i, entry in enumerate(entries, 1):
         name = entry.get("name")
         where = f"{path.name}, model {i}" + (f" ({name})" if isinstance(name, str) else "")
-        for key in sorted(set(entry) & set(_OLD_KEYS)):
-            problem(f"{where}: {_OLD_KEYS[key]}")
-        others = sorted(set(entry) - _KEYS - set(_OLD_KEYS))
+        others = sorted(set(entry) - _KEYS)
         if others:
             problem(f"{where}: unknown {', '.join(others)} (known: {', '.join(sorted(_KEYS))})")
         if not isinstance(name, str) or not _NAME.fullmatch(name):
@@ -288,8 +284,6 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
                     "of its own")
             continue
         engine, openrouter = entry.get("engine"), entry.get("openrouter", "")
-        if set(entry) & set(_OLD_KEYS):
-            continue   # its problem is above
         if (engine is None) != bool(openrouter):
             problem(f"{where}: set either {_engines()} (a local model) or openrouter = \"<its id>\"")
             continue

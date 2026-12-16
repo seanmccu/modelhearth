@@ -1,5 +1,5 @@
 """vLLM as an engine: its command line, startup milestones, live activity view and expert cache, and what setup puts
-in its volumes (they replaced the PowerShell version's start-vllm.sh, monitor.py, bench.sh and vllm.ps1).
+in its volumes.
 
 Everything here reads text (log lines, /metrics), calls vLLM's HTTP API through the Http it is given, or runs Docker
 through setup's Place.
@@ -21,8 +21,8 @@ from ._docker import Docker
 from ._engine import Client, Engine, Milestones, Place, Watch, gpu_in_container
 from ._errors import CommandFailed, ModelhearthError, NotRunning, SettingsError
 from ._http import Http
-from ._litellm import write_private
 from ._models import ExpertCache, GatewayModel, VllmModel
+from ._paths import write_private
 from ._report import Report
 from ._settings import Settings
 
@@ -463,8 +463,7 @@ class VllmEngine(Engine):
             r.good(f"GO with driver {driver} (an earlier run)")
             return True
         names = docker.run(["ps", "--format", "{{.Names}}"], check=False, timeout=60).stdout.split()
-        ours = tuple(f"{_project.PROJECT}-{s}" for s in (_project.MODEL_SERVICE, _project.OLD_MODEL_SERVICE))
-        if any(n == "vllm" or n.startswith(ours) for n in names):
+        if any(n.startswith(f"{_project.PROJECT}-{_project.MODEL_SERVICE}") for n in names):
             r.good("skipped: the local model is running (the probe's 20 GiB would go on top of its pinned experts)")
             return True
         done = docker.on_host(["python3", "-"], input=_project.payload("ec_probe.py"), check=False, timeout=900)
@@ -539,11 +538,8 @@ class VllmEngine(Engine):
             r.good("skipped (--skip-model)")
             return
         done_file = place.data_dir / "vllm" / "revisions" / m.folder
-        # Where it was when there was one model: a revision is a commit, so it can only be this model's
-        before = place.data_dir / "vllm" / "model-revision"
         _, have = volume_state(place.docker, self.settings, self.image)
-        if have and any(f.is_file() and f.read_text(encoding="utf-8").strip() == m.revision
-                        for f in (done_file, before)):
+        if have and done_file.is_file() and done_file.read_text(encoding="utf-8").strip() == m.revision:
             r.good(f"in the volume {_project.volume(_project.MODEL_VOLUME)}")
             return
         volume = place.docker.create_volume(_project.PROJECT, _project.MODEL_VOLUME)

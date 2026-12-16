@@ -10,11 +10,12 @@ from pathlib import Path
 import pytest
 from stackworld import PINNED, SETTINGS, World, lines, make
 
-from modelhearth import ModelhearthError, NotRunning, Stack
 from modelhearth._compose import render
 from modelhearth._docker import Docker, parse_ps
+from modelhearth._errors import ModelhearthError, NotRunning
 from modelhearth._litellm import parse_env
 from modelhearth._settings import DockerSettings
+from modelhearth._stack import Stack
 
 
 def test_compose_file_has_no_host_paths_and_escapes_dollars() -> None:

@@ -9,9 +9,9 @@ from typing import Any
 import pytest
 from conftest import DEFAULTS, MINE, SETTINGS
 
-from modelhearth import Part, SettingsError, load_settings
 from modelhearth._config import Key
-from modelhearth._settings import settings_from_values
+from modelhearth._errors import SettingsError
+from modelhearth._settings import Part, load_settings, settings_from_values
 
 
 def write(path: Path, text: str) -> Path:
@@ -91,18 +91,6 @@ def test_an_environment_variable_wins(tmp_path: Path, monkeypatch: pytest.Monkey
     assert (s.model.port, s.docker.wsl_memory, s.tailnet.litellm_port) == (8002, "32GB", None)
 
 
-def test_a_setting_with_another_name_now_says_which(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    mine = write(tmp_path / "config.toml", "[vllm]\nport = 8001\nstart_wait_minutes = 5\n")
-    monkeypatch.setenv("MODELHEARTH_VLLM_START_MAX_USED_MIB", "1900")
-    with pytest.raises(SettingsError) as e:
-        load_settings(mine)
-    assert e.value.problems == [
-        f"{mine} sets vllm.port, which is called model.port now",
-        f"{mine} sets vllm.start_wait_minutes, which is called model.start_wait_minutes now",
-        "the environment variable MODELHEARTH_VLLM_START_MAX_USED_MIB is called "
-        "MODELHEARTH_MODEL_START_MAX_USED_MIB now"]
-
-
 def test_an_environment_variable_sets_a_client_key_s_models(monkeypatch: pytest.MonkeyPatch) -> None:
     """A list's items are separated by spaces."""
     monkeypatch.setenv("MODELHEARTH_LITELLM_KEYS_OPENCODE_MODELS", "local/qwen4-35b-a3b cloud/glm-5.3")
@@ -178,8 +166,8 @@ def test_parts() -> None:
 
 def test_what_the_stack_makes_goes_in_its_home_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Secrets, keys and reports go in ~/.modelhearth, or the folder MODELHEARTH_HOME names."""
-    from modelhearth import Stack
     from modelhearth._paths import home_dir
+    from modelhearth._stack import Stack
     monkeypatch.setenv("MODELHEARTH_HOME", str(tmp_path / "mine"))
     assert Stack(load_settings(MINE)).data_dir == tmp_path / "mine"
     assert home_dir("modelhearth", "MODELHEARTH_HOME", {}) == Path.home() / ".modelhearth"

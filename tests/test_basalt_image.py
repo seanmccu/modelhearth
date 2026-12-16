@@ -10,11 +10,11 @@ from dataclasses import replace
 import pytest
 from conftest import FakeRunner
 
-from modelhearth import Completed, Settings, _basalt_image, load_settings
+from modelhearth import _basalt_image
 from modelhearth._docker import Docker
 from modelhearth._report import Report
-from modelhearth._runner import SubprocessRunner
-from modelhearth._settings import DockerSettings
+from modelhearth._runner import Completed, SubprocessRunner
+from modelhearth._settings import DockerSettings, Settings, load_settings
 
 WSL = ("wsl.exe", "-d", "Ubuntu", "--exec")
 

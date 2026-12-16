@@ -67,10 +67,9 @@ Then search the README and the commands' `--help` for the old name or value befo
   Markdown: `text` (git stores LF, a Windows checkout has CRLF); keep a file's line endings as they are.
 - The Python package (`src/modelhearth/`): Python 3.12+, typed (mypy strict), standard library unless a dependency is
   agreed. The commands are the public interface: a change to a command, a switch or `--json` output is called out in
-  the PR and the README. The Python API that `__init__.py` exports is internal. Only `cli.py` prints, reads the
+  the PR and the README. The package exports no Python API. Only `cli.py` prints, reads the
   terminal or exits. Programs and HTTP go through the `Runner` and `Http` a class is given, so tests pass fakes.
-  `_config.py`, `_http.py`, `_paths.py`, `_report.py` and `_runner.py` are copies of modules another project keeps
-  too; keep a change to one small and self-contained. `src/modelhearth/payload/` holds the scripts that run outside the
+  `src/modelhearth/payload/` holds the scripts that run outside the
   package (as root in WSL, in a container), which it copies in, never imports. Dependencies come through `uv add`,
   which pins them in `uv.lock`; `exclude-newer` keeps them at least 14 days old.
 - New files that render or hold config with secrets go under a git-ignored folder (`.build/` is the pattern).

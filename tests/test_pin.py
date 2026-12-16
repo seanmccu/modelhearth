@@ -14,8 +14,11 @@ from typing import Any
 import pytest
 from conftest import DEFAULTS, FakeRunner
 
-from modelhearth import Completed, ModelhearthError, Response, SettingsError, load_settings
 from modelhearth._config import read
+from modelhearth._errors import ModelhearthError, SettingsError
+from modelhearth._http import Response
+from modelhearth._runner import Completed
+from modelhearth._settings import load_settings
 
 
 def _load() -> ModuleType:

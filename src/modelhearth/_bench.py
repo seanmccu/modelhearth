@@ -1,5 +1,4 @@
-"""The benchmarks: decode and prompt-reading speed over the engine's HTTP API, whatever engine it is (they replaced
-the PowerShell version's ec_bench.py and ec_prefill.py)."""
+"""The benchmarks: decode and prompt-reading speed over the engine's HTTP API, whatever engine it is."""
 
 from __future__ import annotations
 

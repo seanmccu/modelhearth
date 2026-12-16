@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 from stackworld import World, lines, make
 
-from modelhearth import DockerSettings, SettingsError, Stack
 from modelhearth._docker import Docker
+from modelhearth._errors import SettingsError
+from modelhearth._settings import DockerSettings
+from modelhearth._stack import Stack
 
 MAC = "a Mac can't run the local model (it needs an NVIDIA GPU), so this stack runs without one"
 

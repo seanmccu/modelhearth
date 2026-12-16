@@ -24,7 +24,7 @@ from ._http import Http, UrllibHttp
 from ._paths import home_dir
 from ._report import OnLine, Report
 from ._runner import Runner, SubprocessRunner
-from ._server import ModelServer, remove_old_container
+from ._server import ModelServer
 from ._settings import APP_NAME, HOME_ENV_VAR, Part, Settings
 from ._types import BenchResult, PartState, PartStatus, Share
 
@@ -96,10 +96,6 @@ class Stack:
             return r
         self._docker_ready(r)
         server = self._model_server() if Part.MODEL in chosen else None
-        if server is not None and self._old_container():
-            server.check_files()      # before LiteLLM is pointed at a model that can't start
-        if Part.MODEL not in chosen and Part.LITELLM in chosen:
-            self._warn_old_container(r)
         # LiteLLM first: it doesn't need the GPU, so a model that has to wait for VRAM or can't start (its port
         # taken) doesn't keep the gateway down
         if Part.LITELLM in chosen:
@@ -122,7 +118,6 @@ class Stack:
             r.good("stopped (the database volume stays)")
         if Part.MODEL in chosen:
             r.section(self._engine.title if self._engine else "The local model")
-            remove_old_container(self._docker, compose, r)
             compose.stop([_project.MODEL_SERVICE])
             r.good("stopped (the model stays in its volume)")
         if set(Part) <= chosen and self._docker.mode == "wsl":
@@ -147,7 +142,6 @@ class Stack:
                 server.wait(r)
             return r
         r.section("Recreating LiteLLM")
-        self._warn_old_container(r)
         compose = self._litellm_compose()
         compose.up(["litellm"], recreate=True)
         secrets = self._secrets.load()
@@ -196,7 +190,6 @@ class Stack:
         settings, server = self._settings, self._model_server()
         assert server is not None
         compose = self._compose()
-        remove_old_container(self._docker, compose, r)
         compose.stop([_project.MODEL_SERVICE])
         booting = server.launch(r, recreate=True)
         litellm = compose.container("litellm")
@@ -422,14 +415,12 @@ class Stack:
             r.good("Docker on this computer")
 
     def _model_key(self) -> str | None:
-        """The model server's API key, when you made one (<data>/model/api_key, or where it was before,
-        <data>/vllm/api_key): the server then wants it, and LiteLLM sends it."""
-        for folder in (_project.MODEL_SERVICE, _project.OLD_MODEL_SERVICE):
-            try:
-                return "".join((self._data_dir / folder / "api_key").read_text(encoding="utf-8").split()) or None
-            except FileNotFoundError:
-                continue
-        return None
+        """The model server's API key, when you made one (<data>/model/api_key): the server then wants it, and
+        LiteLLM sends it."""
+        try:
+            return "".join((self._data_dir / "model" / "api_key").read_text(encoding="utf-8").split()) or None
+        except FileNotFoundError:
+            return None
 
     def _model_server(self) -> ModelServer | None:
         engine = self._engine
@@ -476,16 +467,6 @@ class Stack:
         r.say(f"Endpoint: {self.gateway_url}/v1 (on this computer)   Admin UI: {self.gateway_url}/ui "
               "(log in with LITELLM_MASTER_KEY from litellm.env)")
         r.say("A client's key: modelhearth key <name>")
-
-    def _old_container(self) -> bool:
-        """Whether the model server still runs in the container of an earlier modelhearth's name for it."""
-        c = self._compose().container(_project.OLD_MODEL_SERVICE)
-        return c is not None and c.state == "running"
-
-    def _warn_old_container(self, r: Report) -> None:
-        if self._model_server() is not None and self._old_container():
-            r.warn(f"the local model still runs in the container of its old name, {_project.OLD_MODEL_SERVICE}, where "
-                   "LiteLLM won't find it: modelhearth setup, then modelhearth restart model")
 
     def _after_up(self, compose: Compose, r: Report) -> bool:
         def running() -> bool:

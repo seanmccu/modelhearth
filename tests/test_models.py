@@ -8,14 +8,18 @@ from pathlib import Path
 import pytest
 from conftest import DEFAULTS, MINE, SETTINGS
 
-from modelhearth import ExpertCache, GatewayModel, SettingsError, VllmModel, load_settings
 from modelhearth._engines import engine_for
+from modelhearth._errors import SettingsError
 from modelhearth._models import (
     CHINA_PROVIDERS,
     FP8_OR_BETTER,
+    ExpertCache,
+    GatewayModel,
+    VllmModel,
     litellm_config,
     read_models,
 )
+from modelhearth._settings import load_settings
 
 REVISION = "0" * 40
 # The least a local model needs
@@ -171,8 +175,6 @@ def test_a_list_without_the_local_model_is_cloud_only(tmp_path: Path) -> None:
     (LOCAL_X + 'vision = "off"\n', "vision is true or false"),
     (LOCAL_X + 'args = "--x"\n', "args must list"),
     (LOCAL_X + "args = [1]\n", "args must list"),
-    (LOCAL_X + 'vllm_args = ["--x"]\n', "vllm_args is called args now"),
-    (LOCAL_X.replace('engine = "vllm"', "vllm = true"), 'engine = "vllm" replaces vllm = true'),
     (LOCAL_X.replace('"vllm"', '"llama.cpp"'), "engine = \"basalt\", not 'llama.cpp'"),
     (LOCAL_X + 'image = "vllm/vllm-openai:latest"\n', "image must be the engine's image with its digest"),
     (LOCAL_X + "expert_cache = true\n", "expert_cache must be a table with active, slots and host_rows"),
