@@ -4,6 +4,7 @@ Docker engine and a fake LiteLLM."""
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -13,7 +14,8 @@ from stackworld import PINNED, SETTINGS, World, lines, make
 from modelhearth._compose import render
 from modelhearth._docker import Docker, parse_ps
 from modelhearth._errors import ModelhearthError, NotRunning
-from modelhearth._litellm import parse_env
+from modelhearth._litellm import SecretStore, parse_env
+from modelhearth._report import Report
 from modelhearth._settings import DockerSettings
 from modelhearth._stack import Stack
 
@@ -78,6 +80,16 @@ def test_first_start_makes_secrets_and_keys(tmp_path: Path) -> None:
     again = stack.start("litellm")
     assert again.ok and world.made == 0
     assert any("ok opencode: $10 a month" in line for line in lines(again))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no modes: the user's folder protects it")
+def test_only_the_user_can_read_the_home_folder(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir(mode=0o755)
+    SecretStore(home).ensure(Report())
+    modes = {str(p.relative_to(tmp_path)): p.stat().st_mode & 0o777 for p in (home, *home.rglob("*"))}
+    assert modes == {"home": 0o700, "home/litellm": 0o700, "home/litellm/keys": 0o700, "home/litellm/db.env": 0o600,
+                     "home/litellm/litellm.env": 0o600}
 
 
 def test_without_a_client_start_says_how_to_add_one(tmp_path: Path) -> None:

@@ -73,6 +73,7 @@ class SecretStore:
 
     def ensure(self, report: Report) -> Secrets:
         """Makes the missing secrets (a fresh computer's first start) and returns them."""
+        private_dir(self.dir.parent)      # the home folder itself, also one an earlier version made
         private_dir(self.keys_dir)
         db_file, env_file = self.dir / "db.env", self.dir / "litellm.env"
         if not db_file.exists():
