@@ -6,7 +6,7 @@ from importlib.resources import files
 
 PROJECT = "modelhearth"
 # The compose service that runs the local model, whatever engine runs it, and the port every engine listens on inside
-# its container. LiteLLM and Open WebUI reach it as http://model:8000; model.port is where this computer does.
+# its container. LiteLLM reaches it as http://model:8000; model.port is where this computer does.
 MODEL_SERVICE = "model"
 MODEL_PORT = 8000
 MODEL_LABEL = "modelhearth.model"   # the container's label: the model it runs and on what
@@ -19,8 +19,7 @@ MODEL_VOLUME = "models"          # the local models' files, each in its folder
 EXT_VOLUME = "vllm-ext"          # the expert-cache extension, a git checkout of vllm.extension.commit
 CACHE_VOLUME = "vllm-cache"      # vLLM's compile cache (makes every boot after the first faster)
 BASALT_VOLUME = "basalt"         # Basalt's home folder: its engine log, and what it keeps between starts
-OWUI_VOLUME = "openwebui"        # Open WebUI's accounts, chats and settings (its webui.db) and uploads
-VOLUMES = (DB_VOLUME, MODEL_VOLUME, EXT_VOLUME, CACHE_VOLUME, BASALT_VOLUME, OWUI_VOLUME)
+VOLUMES = (DB_VOLUME, MODEL_VOLUME, EXT_VOLUME, CACHE_VOLUME, BASALT_VOLUME)
 
 
 def volume(name: str) -> str:

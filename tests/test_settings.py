@@ -28,25 +28,23 @@ def test_reads_the_defaults_and_mine(config_values: dict[Key, Any]) -> None:
     assert s.litellm.image.tag == config_values[("litellm", "version")]
     assert s.litellm.postgres_image.pinned == config_values[("postgres", "image")]
     assert s.litellm.postgres_image.tag == "16"
-    # The defaults' key first, then the user's, in their order
-    assert [c.name for c in s.litellm.clients] == ["openwebui", "opencode", "zeroclaw", "brother", "sandbox",
-                                                   "review", "plan"]
+    assert [c.name for c in s.litellm.clients] == ["chat", "opencode", "zeroclaw", "brother", "sandbox", "review",
+                                                   "plan"]
     opencode = s.litellm.client("opencode")
     assert opencode is not None
     assert opencode.budget == config_values[("litellm", "keys", "opencode", "budget")]
     assert opencode.models == tuple(config_values[("litellm", "keys", "opencode", "models")])
-    assert s.openwebui.port == config_values[("openwebui", "port")]
-    assert s.tailnet.openwebui_https_port == config_values[("tailnet", "openwebui_https_port")]
+    assert s.tailnet.litellm_port == config_values[("tailnet", "litellm_http_port")]
     assert s.docker.mode == "auto"
     assert s.docker.wsl_distro == config_values[("wsl", "distro")]
     assert s.docker.wsl_memory == "48GB"
 
 
 def test_the_defaults_alone_work_for_anyone() -> None:
-    """Without the user's config.toml: the gateway's own key only, and nothing set for this PC."""
+    """Without the user's config.toml: no client keys, and nothing set for this PC."""
     s = load_settings()
     assert (s.defaults, s.config) == (DEFAULTS, None)
-    assert [c.name for c in s.litellm.clients] == ["openwebui"]   # the agents' keys go in your config.toml
+    assert s.litellm.clients == ()   # each app's key goes in your config.toml
     assert (s.docker.wsl_memory, s.docker.wsl_swap) == (None, None)
 
 
@@ -75,13 +73,13 @@ def test_a_missing_config_file_fails(tmp_path: Path) -> None:
 
 
 def test_a_setting_nothing_reads_is_a_problem(tmp_path: Path) -> None:
-    mine = write(tmp_path / "config.toml", '[litellm]\nkey = "opencode"\n[openwebui]\nprot = 3001\n'
+    mine = write(tmp_path / "config.toml", '[litellm]\nkey = "opencode"\n[tailnet]\nprot = 3001\n'
                                            '[wsl]\nmemory = "8GB"\n[litellm.keys.opencode]\nbudget = 1\n'
                                            'models = ["local/qwen4-35b-a3b"]\nmodel = "x"\n')
     with pytest.raises(SettingsError) as e:
         load_settings(mine)
     assert [p.split(" sets ")[1].split(",")[0] for p in e.value.problems] == [
-        "litellm.key", "litellm.keys.opencode.model", "openwebui.prot"]
+        "litellm.key", "litellm.keys.opencode.model", "tailnet.prot"]
 
 
 def test_an_environment_variable_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,24 +147,24 @@ def test_a_client_key_needs_a_budget_and_models(tmp_path: Path) -> None:
 
 def test_every_problem_at_once(config_values: dict[Key, Any]) -> None:
     values = {**config_values, ("litellm", "image"): "ghcr.io/berriai/litellm:main",
-              ("openwebui", "port"): config_values[("litellm", "port")], ("model", "port"): "none",
+              ("litellm", "db_port"): config_values[("litellm", "port")], ("model", "port"): "none",
               ("docker", "mode"): "podman", ("wsl", "memory"): 48}
     del values[("litellm", "keys", "opencode", "budget")]
     with pytest.raises(SettingsError) as e:
         settings_from_values(values, DEFAULTS, MINE)
     text = "\n".join(e.value.problems)
     for expected in ("model.port must be a whole number", "litellm.image: 'ghcr.io/berriai/litellm:main' is not",
-                     "[litellm.keys.opencode] needs budget", "openwebui.port and litellm.port are both 4000",
+                     "[litellm.keys.opencode] needs budget", "litellm.db_port and litellm.port are both 4000",
                      "docker.mode must be one of auto, native, wsl", "wsl.memory: '48' is not like 48GB"):
         assert expected in text
     assert len(e.value.problems) == 6
 
 
 def test_a_port_an_environment_variable_set_is_named_by_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MODELHEARTH_OPENWEBUI_PORT", "4000")
+    monkeypatch.setenv("MODELHEARTH_LITELLM_DB_PORT", "4000")
     with pytest.raises(SettingsError) as e:
         load_settings()
-    assert e.value.problems == ["MODELHEARTH_OPENWEBUI_PORT and litellm.port are both 4000"]
+    assert e.value.problems == ["MODELHEARTH_LITELLM_DB_PORT and litellm.port are both 4000"]
 
 
 def test_not_toml_is_a_problem(tmp_path: Path) -> None:
@@ -175,7 +173,7 @@ def test_not_toml_is_a_problem(tmp_path: Path) -> None:
 
 
 def test_parts() -> None:
-    assert [p.value for p in Part] == ["model", "litellm", "openwebui"]
+    assert [p.value for p in Part] == ["model", "litellm"]
 
 
 def test_what_the_stack_makes_goes_in_its_home_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

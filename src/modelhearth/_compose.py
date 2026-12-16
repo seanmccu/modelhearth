@@ -1,16 +1,15 @@
 """The stack's one compose project, rendered from the settings (it replaced the PowerShell version's compose.yaml and
 start-vllm.sh's `docker run`).
 
-No host paths: the data (Postgres, the models, the expert-cache extension, vLLM's compile cache, Open WebUI's
-accounts and chats) is in named volumes and LiteLLM's config goes in inline (compose `configs:` with `content:`), so
+No host paths: the data (Postgres, the models, the expert-cache extension, vLLM's compile cache) is in
+named volumes and LiteLLM's config goes in inline (compose `configs:` with `content:`), so
 the same file works on every Docker engine. Secrets go in as environment values; the file is sent on stdin and never
 written to disk.
 
 The local model's service, `model`, is in the `gpu` profile: a plain `up` leaves it out, and naming it starts it. Its
-engine says what runs in it (_engine.py). LiteLLM reaches it and Postgres, and Open WebUI reaches LiteLLM, on the
-project's network by service name. Every port is published on loopback only: the model's, LiteLLM's and Open WebUI's
-on IPv6's [::1] too, since Windows tries localhost's ::1 first and takes 2 s to give up on it (WSL forwards only what
-Docker publishes).
+engine says what runs in it (_engine.py). LiteLLM reaches it and Postgres on the project's network by service name.
+Every port is published on loopback only: the model's and LiteLLM's on IPv6's [::1] too, since Windows tries
+localhost's ::1 first and takes 2 s to give up on it (WSL forwards only what Docker publishes).
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from . import _models, _openwebui, _project
+from . import _models, _project
 from ._engines import engine_for
 from ._project import (
     DB_VOLUME,
@@ -27,7 +26,6 @@ from ._project import (
     MODEL_SERVICE,
     MODEL_URL,
     OLD_MODEL_SERVICE,
-    OWUI_VOLUME,
     PROJECT,
     VOLUMES,
 )
@@ -49,12 +47,10 @@ def _literal(text: str) -> str:
     return text.replace("$", "$$")
 
 
-def render(settings: Settings, litellm_env: Mapping[str, str], db_password: str, model_key: str | None, *,
-           owui_secret: str = "", owui_key: str | None = None) -> str:
+def render(settings: Settings, litellm_env: Mapping[str, str], db_password: str, model_key: str | None) -> str:
     """The compose file as JSON (which compose reads as YAML). litellm_env: litellm.env's values (master key, salt
     key, OPENROUTER_API_KEY; empty before LiteLLM is set up); db_password: Postgres'; model_key: the model server's
-    key, or None for none; owui_secret: Open WebUI's WEBUI_SECRET_KEY (its logins); owui_key: its LiteLLM key, or
-    None."""
+    key, or None for none."""
     ll = settings.litellm
     engine = engine_for(settings)
     # A cloud-only stack keeps the service, so stop still stops a model server left from before, without a command
@@ -103,20 +99,11 @@ def render(settings: Settings, litellm_env: Mapping[str, str], db_password: str,
                 # Loopback only, for tools on this computer (benchmarks, the activity view); the tailnet reaches
                 # the model through LiteLLM and its keys, never here
                 "ports": loopback(settings.model.port, MODEL_PORT),
-                # Its old name still works on the network, for a connection Open WebUI's database keeps
+                # Its old name still works on the network, for a container that still names it
                 "networks": {"default": {"aliases": [OLD_MODEL_SERVICE]}},
                 # Which model it runs, for modelhearth status: the settings may name another by now
                 "labels": {_project.MODEL_LABEL: engine.runs if engine else ""},
                 **runs,
-            },
-            "openwebui": {
-                "image": settings.openwebui.image.pinned,
-                "restart": "unless-stopped",
-                # Loopback only; the tailnet reaches it through modelhearth share (Open WebUI's login protects it)
-                "ports": loopback(settings.openwebui.port, _openwebui.CONTAINER_PORT),
-                "environment": {k: _literal(val) for k, val in _openwebui.environment(
-                    settings, secret_key=owui_secret, litellm_key=owui_key, model_key=model_key).items()},
-                "volumes": [f"{OWUI_VOLUME}:{_openwebui.DATA}"],
             },
         },
         "configs": {"litellm-config": {"content": _literal(litellm_config(settings))}},

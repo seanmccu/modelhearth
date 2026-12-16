@@ -1,9 +1,14 @@
-# A user's config.toml for the tests (README.md, "Your settings"): more client keys than the defaults, and
+# A user's config.toml for the tests (README.md, "Your settings"): client keys (the defaults have none), and
 # WSL's memory set. The models.toml beside it replaces the defaults' model list. Tests that need the defaults alone
 # load src/modelhearth/defaults/config.toml without it.
 [wsl]
 memory = "48GB"
 swap = "16GB"
+
+# A chat app, which lists the models to pick from
+[litellm.keys.chat]
+budget = 10
+models = ["local/*"]
 
 [litellm.keys.opencode]
 budget = 10

@@ -1,8 +1,6 @@
-# Private: never commit (Open WebUI backups and secrets, keys)
+# Private: never commit (keys, backups)
 api_key
 *.zip
-openwebui-backups/
-.webui_secret_key
 # Logs from testing the stack on this PC
 .build/
 # The Python package: uv's environment, caches and builds

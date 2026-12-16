@@ -1,6 +1,6 @@
 """The local AI stack's settings: the package's defaults/config.toml, the user's config.toml on top
-and MODELHEARTH_* environment variables over both (_config.py says how), for the local model, LiteLLM, Open WebUI, the
-tailnet and Docker, typed and checked.
+and MODELHEARTH_* environment variables over both (_config.py says how), for the local model, LiteLLM, the tailnet
+and Docker, typed and checked.
 
 Every problem is reported at once, as one SettingsError.
 """
@@ -40,7 +40,6 @@ class Part(StrEnum):
 
     MODEL = "model"          # the local model, on whichever engine runs it
     LITELLM = "litellm"
-    OPENWEBUI = "openwebui"
 
 
 @dataclass(frozen=True)
@@ -131,18 +130,8 @@ class LiteLLMSettings:
 
 
 @dataclass(frozen=True)
-class OpenWebUISettings:
-    enabled: bool                     # False: start, test, share and setup leave it out
-    image: ImageRef                   # openwebui.image_tag, openwebui.image
-    port: int
-    web_search_engine: str
-    function_calling: Literal["native", "legacy"]
-
-
-@dataclass(frozen=True)
 class TailnetSettings:
     litellm_port: int | None          # LiteLLM's /v1 on the tailnet; None: not shared
-    openwebui_https_port: int | None  # Open WebUI over HTTPS on the tailnet; None: not shared
 
 
 @dataclass(frozen=True)
@@ -159,7 +148,6 @@ class Settings:
     model: ModelSettings              # which local model runs, its port and its start-up guard
     vllm: VllmSettings                # vLLM's pins
     litellm: LiteLLMSettings
-    openwebui: OpenWebUISettings
     tailnet: TailnetSettings
     docker: DockerSettings
     basalt: BasaltSettings            # what Basalt's image is built from
@@ -178,12 +166,6 @@ class Settings:
         local = self.local_model
         named = (replace(local, name=DEFAULT_LOCAL, title="Local model"), local) if local else ()
         return (*named, *(m for m in self.litellm.models if m.cloud))
-
-    @property
-    def clients(self) -> tuple[ClientKey, ...]:
-        """The client keys this stack makes and checks: one per [litellm.keys.<name>] table, without Open WebUI's while
-        it is off. A key it already has stays as it is."""
-        return tuple(c for c in self.litellm.clients if c.name != Part.OPENWEBUI or self.openwebui.enabled)
 
     def key_models(self, client: ClientKey) -> tuple[str, ...]:
         """The models a client's key may call, local/* as the name of the local model in use."""
@@ -238,10 +220,7 @@ def _basalt(v: _config.Values) -> BasaltSettings:
 def _clients(v: _config.Values) -> tuple[ClientKey, ...]:
     """One key per [litellm.keys.<name>] table: the defaults' first, then the user's."""
     clients = []
-    names = v.children("litellm.keys")
-    if not names:
-        v.problem("there are no client keys: [litellm.keys.<name>] tables")
-    for name in names:
+    for name in v.children("litellm.keys"):
         if not re.fullmatch(_NAME, name):
             v.problem(f"litellm.keys: '{name}' can't be a key name (a-z, 0-9, _ and -)")
             continue
@@ -261,14 +240,12 @@ def models_file(defaults: Path, config: Path | None) -> Path:
     return defaults.parent / MODELS_NAME
 
 
-def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path, openwebui: bool) -> LiteLLMSettings:
+def _litellm(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> LiteLLMSettings:
     clients = _clients(v)
     names = {m.name for m in models}
     if any(not m.cloud for m in models):
         names |= {DEFAULT_LOCAL, ANY_LOCAL}
     for client in clients:
-        if client.name == Part.OPENWEBUI and not openwebui:
-            continue   # not used while Open WebUI is off, so the defaults' local/* is fine in a cloud-only list
         for name in client.models:
             if name in (DEFAULT_LOCAL, ANY_LOCAL) and name not in names:
                 v.problem(f"{v.name(('litellm', 'keys', client.name, 'models'))} names {name}, but {path} has no "
@@ -302,19 +279,6 @@ def _use(v: _config.Values, models: tuple[GatewayModel, ...], path: Path) -> str
     return use
 
 
-def _openwebui(v: _config.Values) -> OpenWebUISettings:
-    calling = v.choice("openwebui.function_calling", ("native", "legacy"))
-    return OpenWebUISettings(
-        enabled=v.flag("openwebui.enabled"),
-        image=_image(v, "openwebui.image", "", v.match("openwebui.image_tag", r"v\d+\.\d+\.\d+",
-                                                       "an exact version, like v0.14.0"),
-                     "run: modelhearth pin openwebui"),
-        port=v.port("openwebui.port"),
-        web_search_engine=v.text("openwebui.web_search_engine"),
-        function_calling="legacy" if calling == "legacy" else "native",
-    )
-
-
 def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, config: Path | None = None,
                          personal: frozenset[_config.Key] = frozenset(),
                          environ: Mapping[str, str] | None = None) -> Settings:
@@ -325,17 +289,14 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
     mode = v.choice("docker.mode", ("auto", "native", "wsl"), required=False, default="auto")
     path = models_file(defaults, config)
     models = read_models(path, v.problem)
-    openwebui = _openwebui(v)
     settings = Settings(
         defaults=defaults,
         config=config,
         model=ModelSettings(_use(v, models, path), v.port("model.port"),
                             VramGuard(v.integer("model.start_max_used_mib"), v.integer("model.start_wait_minutes"))),
         vllm=_vllm(v),
-        litellm=_litellm(v, models, path, openwebui.enabled),
-        openwebui=openwebui,
-        tailnet=TailnetSettings(v.optional_port("tailnet.litellm_http_port"),
-                                v.optional_port("tailnet.openwebui_https_port")),
+        litellm=_litellm(v, models, path),
+        tailnet=TailnetSettings(v.optional_port("tailnet.litellm_http_port")),
         docker=DockerSettings(
             mode="native" if mode == "native" else "wsl" if mode == "wsl" else "auto",
             wsl_distro=v.text("wsl.distro"),
@@ -346,8 +307,6 @@ def settings_from_values(values: Mapping[_config.Key, Any], defaults: Path, conf
     )
     ports = {"model.port": settings.model.port, "litellm.port": settings.litellm.port,
              "litellm.db_port": settings.litellm.db_port}
-    if openwebui.enabled:
-        ports["openwebui.port"] = openwebui.port
     seen: dict[int, str] = {}
     for key, port in ports.items():
         if port and port in seen:

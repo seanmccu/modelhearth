@@ -39,7 +39,7 @@ def booted(tmp_path: Path, **state: object) -> tuple[World, Stack]:
     world.vllm_up, world.boot_after = False, 3
     stack = make(tmp_path / "data", world, two_models(tmp_path / "mine"))
     stack._environ = {}
-    assert stack.start(skip={"openwebui"}).ok
+    assert stack.start().ok
     world.calls.clear()
     for name, value in state.items():
         setattr(world, name, value)
@@ -70,8 +70,8 @@ def test_use_switches_the_model_and_litellm(tmp_path: Path) -> None:
         next(iter(services["configs"].values()))["content"])["model_list"]]
     assert offered[:2] == ["local/default", B] and A not in offered
     assert {s.part.value: s for s in stack.status()}["model"].detail == f"{B} on vLLM"
-    # Open WebUI's key (local/* in the defaults) has it by its own name
-    assert "key for openwebui exists (models: " + B + ")" in text
+    # A key for local/* has it by its own name
+    assert "key for chat exists (models: " + B + ")" in text
     assert [B] in world.keys.values() and [A, B] not in world.keys.values()
 
 
@@ -100,7 +100,7 @@ def test_the_old_settings_say_another_model_runs(tmp_path: Path) -> None:
     later = make(tmp_path / "data", world, other)
     detail = {s.part.value: s for s in later.status()}["model"].detail
     assert detail == f"{A} on vLLM, not {B} on vLLM, the model in use (modelhearth restart model)"
-    started = "\n".join(lines(later.start(skip={"litellm", "openwebui"})))
+    started = "\n".join(lines(later.start(skip={"litellm"})))
     assert f"{A} on vLLM runs, not {B} on vLLM, the model in use" in started
     assert not any("up" in c and c[-1] == "model" for c in world.calls)
 
@@ -208,7 +208,8 @@ def test_use_without_a_name_lists_them(tmp_path: Path) -> None:
 def test_local_default_needs_a_local_model(tmp_path: Path) -> None:
     (tmp_path / "models.toml").write_text('[[model]]\nname = "cloud/x"\nopenrouter = "a/b"\ncontext = 1\n'
                                           "output = 1\n", encoding="utf-8")
-    (tmp_path / "config.toml").write_text("", encoding="utf-8")   # the default key names local/*
+    (tmp_path / "config.toml").write_text('[litellm.keys.chat]\nbudget = 1\nmodels = ["local/*"]\n',
+                                          encoding="utf-8")
     with pytest.raises(SettingsError, match=r"names local/\*, but .* has no local model"):
         load_settings(tmp_path / "config.toml", environ={})
 

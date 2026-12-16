@@ -1,4 +1,4 @@
-"""Pins the stack's images (vLLM, LiteLLM, Postgres, Open WebUI) by digest in the package's defaults/config.toml, and
+"""Pins the stack's images (vLLM, LiteLLM, Postgres) by digest in the package's defaults/config.toml, and
 checks LiteLLM's cosign signature, the only one of them that is signed (it replaced pin-litellm.sh and
 install-cosign.sh). Digests come from the registry's API, so no Docker is needed.
 
@@ -34,9 +34,8 @@ ACCEPT = ", ".join([
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 POSTGRES_REPO = "docker.io/library/postgres"
 # The images `pin` covers
-IMAGES = ("vllm", "litellm", "postgres", "openwebui")
+IMAGES = ("vllm", "litellm", "postgres")
 VLLM_REPO = "vllm/vllm-openai"
-OWUI_REPO = "ghcr.io/open-webui/open-webui"
 
 # Known-malicious releases, and the image index digest LiteLLM published for the 1.107.0 incident
 BAD_VERSIONS = ("1.82.7", "1.82.8", "1.107.0")
@@ -199,18 +198,16 @@ def pin(http: Http, runner: Runner, defaults: Path, data_dir: Path, images: Sequ
             continue
         if name == "litellm":
             results.append(_pin_litellm(http, runner, defaults, data_dir, values, write))
-        elif name in ("vllm", "openwebui"):
-            # Neither publishes signatures. vLLM's tag is one its project names for a model (qwen4), Open WebUI's a
-            # release (v0.14.0)
-            default = VLLM_REPO if name == "vllm" else OWUI_REPO
-            tag = _text(values, f"{name}.image_tag")
-            repo = _text(values, f"{name}.image").split("@")[0].strip() or default
+        elif name == "vllm":
+            # It publishes no signatures. Its tag is one its project names for a model (qwen4)
+            tag = _text(values, "vllm.image_tag")
+            repo = _text(values, "vllm.image").split("@")[0].strip() or VLLM_REPO
             if not tag:
-                raise SettingsError([f"{defaults} needs {name}.image_tag"])
+                raise SettingsError([f"{defaults} needs vllm.image_tag"])
             digest = resolve_digest(http, repo, tag)
             if digest is None:
                 raise ModelhearthError(f"{repo}:{tag} doesn't exist")
-            results.append(_result(defaults, values, f"{name}.image", repo, tag, digest, False, write))
+            results.append(_result(defaults, values, "vllm.image", repo, tag, digest, False, write))
         else:
             tag = _text(values, "postgres.version")
             if not tag:

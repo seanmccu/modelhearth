@@ -1,5 +1,5 @@
-"""Writes one setting to the user's config.toml: [model] use for modelhearth use, [openwebui] enabled for modelhearth
-setup. The rest of the file, comments included, stays as it is."""
+"""Writes one setting to the user's config.toml: [model] use, for modelhearth use. The rest of the file,
+comments included, stays as it is."""
 
 from __future__ import annotations
 

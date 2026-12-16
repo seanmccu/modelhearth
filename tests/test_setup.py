@@ -317,7 +317,7 @@ def test_windows_skips_the_probe_while_vllm_runs(tmp_path: Path) -> None:
 
 def test_windows_pulls_missing_images_and_fills_the_volumes(tmp_path: Path) -> None:
     world = SetupWorld()
-    world.missing_images = {VLLM_PINNED, SETTINGS.openwebui.image.pinned}
+    world.missing_images = {VLLM_PINNED, SETTINGS.litellm.postgres_image.pinned}
     world.ext_head = "0" * 40
     world.model_in_volume = False
     world.volumes -= {"modelhearth_models", "modelhearth_vllm-ext"}
@@ -326,7 +326,7 @@ def test_windows_pulls_missing_images_and_fills_the_volumes(tmp_path: Path) -> N
     report = stack.setup()
     t = text(report)
     assert report.ok, t
-    assert world.pulls == [VLLM_PINNED, SETTINGS.openwebui.image.pinned]
+    assert world.pulls == [VLLM_PINNED, SETTINGS.litellm.postgres_image.pinned]
     copy = next(c for c in world.calls if c[-1] == "find /to -mindepth 1 -delete && cp -a /from/. /to/")
     assert "/tmp/tmp.ext:/from:ro" in copy and "modelhearth_vllm-ext:/to" in copy
     assert WSL + ("rm", "-rf", "/tmp/tmp.ext") in world.calls
@@ -401,7 +401,7 @@ def test_linux_a_new_docker_group_needs_a_new_login(tmp_path: Path) -> None:
 # A Mac
 
 
-def test_mac_sets_up_litellm_and_open_webui(tmp_path: Path) -> None:
+def test_mac_sets_up_litellm(tmp_path: Path) -> None:
     world = SetupWorld(wsl=False)
     world.missing_images = {SETTINGS.litellm.image.pinned}
     report = setup_stack(tmp_path, world, platform="darwin").setup()

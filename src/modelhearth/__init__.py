@@ -1,5 +1,5 @@
-"""The local AI stack: a local model on an NVIDIA GPU, LiteLLM as the gateway to local and cloud models, and Open WebUI,
-in Docker, shared on a tailnet.
+"""The local AI stack: a local model on an NVIDIA GPU, and LiteLLM as the gateway to local and cloud models, in
+Docker, shared on a tailnet.
 
 The commands (cli.py) are the public interface. What this module exports is internal: it may change
 in any release. Modules starting with _ are internal too.
@@ -18,7 +18,6 @@ from ._settings import (
     ImageRef,
     LiteLLMSettings,
     ModelSettings,
-    OpenWebUISettings,
     Part,
     Settings,
     TailnetSettings,
@@ -33,7 +32,7 @@ __all__ = [
     "ModelhearthError", "BasaltModel", "BenchResult", "ClientKey", "CommandFailed", "Completed", "CosignPin",
     "DockerSettings",
     "ExpertCache", "ExtensionRef", "GatewayModel", "Http", "ImageRef", "Level", "Line", "LiteLLMSettings",
-    "ModelSettings", "NotRunning", "OnLine", "OpenWebUISettings", "Part", "PartStatus", "PinResult", "Report",
+    "ModelSettings", "NotRunning", "OnLine", "Part", "PartStatus", "PinResult", "Report",
     "Response", "Runner", "Settings", "SettingsError", "Share", "Stack", "TailnetSettings", "VllmModel",
     "VllmSettings", "VramGuard", "load_settings",
 ]

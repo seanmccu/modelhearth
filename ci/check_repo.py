@@ -38,7 +38,6 @@ EXACT = {
     "cosign.checksums_sha256": r"[0-9a-f]{64}",
     "cosign.version": r"\d+\.\d+\.\d+",
     "litellm.version": r"\d+\.\d+\.\d+",
-    "openwebui.image_tag": r"v\d+\.\d+\.\d+",
 }
 # OpenRouter lists every host of these vendors' models with "unknown" quantization
 CLOSED_VENDORS = ("openai/", "anthropic/", "google/", "x-ai/")
