@@ -36,8 +36,11 @@ tests/                             its pytest tests (settings/: a user's config.
 ci/check_installed.py              checks that the installed package has every file it reads
 ci/render_compose.py               renders the compose file from the defaults for CI
 ci/check_repo.py                   checks the project's rules (AGENTS.md): pins, Renovate comments, the provider filters, ...
+                                   --fix writes the pointers in .claude/skills/
 tools/pin.py                       for maintainers: pins the images by digest and checks LiteLLM's signature
 docs/                              what the README links to
+.agents/skills/                    steps for coding agents, a folder with a SKILL.md for each task: update-pins
+.claude/skills/                    a pointer to each of them for Claude Code, which reads only this folder
 CONTRIBUTING.md                    what is welcome, and how to work from a checkout
 CHANGELOG.md                       what changed in each release
 SECURITY.md                        how to report a vulnerability privately

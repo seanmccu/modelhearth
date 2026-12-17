@@ -57,7 +57,8 @@ Then search them and the commands' `--help` for the old name or value before cal
 - Commit secrets, keys, tokens or private data (LiteLLM keys). Secrets live in the package's home
   folder (`~\.modelhearth\`) and in Docker volumes, never in the repo. Check `.gitignore` covers any new generated file
   that could hold one.
-- Push, or commit to `main`. Commit on the working branch; the maintainer pushes after testing.
+- Push, or commit to `main`. Commit on the working branch; the maintainer pushes after testing. The exception is a skill
+  that says to push to a pull request's branch.
 - Loosen a security boundary without saying so in the commit and `docs/design.md`: the local model's port stays off the
   tailnet (clients go through LiteLLM keys).
 - Add a cloud model or model provider that may keep or train on prompts, or that can route them to a China-based
@@ -82,6 +83,9 @@ Then search them and the commands' `--help` for the old name or value before cal
   `src/modelhearth/payload/` holds the scripts that run outside the
   package (as root in WSL, in a container), which it copies in, never imports. Dependencies come through `uv add`,
   which pins them in `uv.lock`; `exclude-newer` keeps them at least 14 days old.
+- Agent skills (steps for one task) go in `.agents/skills/<name>/SKILL.md`, and link to the docs instead of repeating them.
+  Claude Code reads only `.claude/skills/`, which holds a pointer to each: write those with
+  `python3 ci/check_repo.py --fix`, never by hand, except for settings that only Claude Code has.
 - New files that render or hold config with secrets go under a git-ignored folder (`.build/` is the pattern).
 
 ## Other things worth knowing
