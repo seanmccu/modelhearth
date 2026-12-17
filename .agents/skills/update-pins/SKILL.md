@@ -26,6 +26,8 @@ first. Run every command from the top of the repo.
    say which commands you will run, what they download, what restarts, and whether the model in use changes. The table in
    [Applying an update](../../../docs/releasing.md#applying-an-update) has the commands. Without an answer, or on a
    computer without the stack, stop here and say that it isn't applied.
+   - First see whether it runs already: compare the image in `docker ps --no-trunc` (inside WSL on Windows) with the pin. If
+     they match, nothing has to restart: ask only about the test in step 7.
    - `uv run modelhearth model list` shows the model in use. Note it, and switch back to it at the end if you changed it.
    - `modelhearth model download` asks before it downloads an engine. Without a terminal, add `--yes`, once you have your
      answer.
