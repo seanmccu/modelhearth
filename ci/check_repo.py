@@ -13,11 +13,14 @@
   to ignore, and (open-weight ones) fp8 or better; the default model list marks only open-weight models as open-weight
 - model names are <local|cloud>/<name>, and every model a client key in the defaults names is in the default model list
 - pyproject.toml takes only versions at least 14 days old, and uv.lock is there
+- every agent skill (.agents/skills/<name>/SKILL.md) has its pointer for Claude Code (.claude/skills/<name>/SKILL.md),
+  with the same name and description and the fixed text. --fix writes the pointers
 Exits 1 when a rule fails. Standard library only, so it runs on any Python 3.11 or later without the package.
 """
 
 from __future__ import annotations
 
+import argparse
 import ast
 import json
 import re
@@ -58,6 +61,11 @@ LINK_RE = re.compile(r"\]\((?!https?:|mailto:)([^)#\s]*)(?:#([^)\s]+))?\)")
 # The same by its address on GitHub, as the README links
 GITHUB = "https://github.com/seanmccu/modelhearth/blob/main/"
 GITHUB_LINK_RE = re.compile(r"\]\(" + re.escape(GITHUB) + r"([^)#\s]+)(?:#([^)\s]+))?\)")
+SKILLS = ".agents/skills"      # the real skills, which most coding agents read
+POINTERS = ".claude/skills"    # Claude Code reads only this folder
+POINTER_TEXT = """Read `{skill}` from the top of the repo and follow it.
+Links in that file are relative to its own folder.
+"""
 MIN_AGE = re.compile(r'(?m)^exclude-newer\s*=\s*"(\d+) days"')
 
 
@@ -253,6 +261,84 @@ def package_problems(root: Path) -> list[str]:
     return problems
 
 
+def skill_names(root: Path, folder: str) -> list[str]:
+    return sorted(path.name for path in (root / folder).glob("*") if path.is_dir())
+
+
+def read_skill(path: Path) -> tuple[dict[str, str], str] | None:
+    """A SKILL.md's settings and the text below them, or None when it has no settings. Each setting is kept as it is
+    written, with the lines that continue it, so two files can be compared without reading YAML."""
+    m = re.match(r"---\n(.*?\n)---\n(.*)", text(path), re.DOTALL) if path.is_file() else None
+    if m is None:
+        return None
+    settings: dict[str, str] = {}
+    key = ""
+    for line in m.group(1).splitlines():
+        if start := re.match(r"([\w-]+):", line):
+            key = start.group(1)
+            settings[key] = line
+        elif key:
+            settings[key] += "\n" + line
+    return settings, m.group(2).strip("\n") + "\n"
+
+
+def skill_itself_problems(name: str, settings: dict[str, str]) -> list[str]:
+    """What is wrong with a real skill's own settings: without them there is nothing to write its pointer from."""
+    path = f"{SKILLS}/{name}/SKILL.md"
+    found = [f"{path}: has no {key}" for key in ("name", "description")
+             if not settings.get(key, "").partition(":")[2].strip()]
+    if not found and settings["name"].partition(":")[2].strip().strip("\"'") != name:
+        found.append(f"{path}: its name has to be its folder's, {name}")
+    return found
+
+
+def skill_problems(root: Path) -> list[str]:
+    """Each skill and its pointer match. A pointer may have settings of its own, which only Claude Code has."""
+    problems = []
+    skills = skill_names(root, SKILLS)
+    for name in skills:
+        skill = read_skill(root / SKILLS / name / "SKILL.md")
+        if skill is None:
+            problems.append(f"{SKILLS}/{name}/SKILL.md: missing, or doesn't start with its settings between two --- "
+                            "lines")
+            continue
+        problems += skill_itself_problems(name, skill[0])
+        path = f"{POINTERS}/{name}/SKILL.md"
+        fix = "run: python3 ci/check_repo.py --fix"
+        pointer = read_skill(root / path)
+        if pointer is None:
+            problems.append(f"{path}: the pointer to {SKILLS}/{name} is missing, or has no settings ({fix})")
+            continue
+        problems += [f"{path}: its {key} isn't the one in {SKILLS}/{name}/SKILL.md ({fix})"
+                     for key in ("name", "description") if pointer[0].get(key) != skill[0].get(key)]
+        if pointer[1] != POINTER_TEXT.format(skill=f"{SKILLS}/{name}/SKILL.md"):
+            problems.append(f"{path}: its text isn't the fixed one ({fix})")
+    problems += [f"{POINTERS}/{name}: there is no skill {SKILLS}/{name} for it. Put the skill there, or delete this"
+                 for name in skill_names(root, POINTERS) if name not in skills]
+    return problems
+
+
+def fix_pointers(root: Path) -> list[str]:
+    """Writes each skill's pointer, keeps the settings only the pointer has, and returns the ones that changed. It
+    skips a skill that is wrong itself, and deletes nothing."""
+    written = []
+    for name in skill_names(root, SKILLS):
+        skill = read_skill(root / SKILLS / name / "SKILL.md")
+        if skill is None or skill_itself_problems(name, skill[0]):
+            continue
+        path = root / POINTERS / name / "SKILL.md"
+        own = (read_skill(path) or ({}, ""))[0]
+        settings = {**{key: skill[0][key] for key in ("name", "description")},
+                    **{key: value for key, value in own.items() if key not in ("name", "description")}}
+        content = "\n".join(["---", *settings.values(), "---", "",
+                             POINTER_TEXT.format(skill=f"{SKILLS}/{name}/SKILL.md")])
+        if not path.is_file() or text(path) != content:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+            written.append(f"{POINTERS}/{name}/SKILL.md")
+    return written
+
+
 def problems(root: Path = ROOT) -> list[str]:
     cfg = flatten(tomllib.loads(text(root / CONFIG_FILE)))
     models = read_models(root)
@@ -271,10 +357,17 @@ def problems(root: Path = ROOT) -> list[str]:
     found += open_weight_problems(models)
     found += model_name_problems(cfg, models)
     found += package_problems(root)
+    found += skill_problems(root)
     return found
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Checks the project's rules from AGENTS.md that a script can check.")
+    parser.add_argument("--fix", action="store_true",
+                        help=f"first write the pointers in {POINTERS} to the skills in {SKILLS}")
+    if parser.parse_args().fix:
+        for path in fix_pointers(ROOT):
+            print(f"wrote {path}")
     found = problems()
     for problem in found:
         print(f"FAIL: {problem}")
