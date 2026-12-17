@@ -29,6 +29,26 @@ release. `renovate.json` holds the rules, and a `# renovate:` comment above a li
   its checksum in `tools/pin.py`), Basalt's release, Python and Python packages (below), and the tool versions in CI's
   `env:` block. Bump those by hand.
 
+A commit of yours on a Renovate branch stops Renovate from updating that PR. Its "rebase" checkbox starts the branch over,
+without your commit.
+
+### What else names a pin
+
+Some pins have a digest or a checksum of their own, or are named in a test or a page. Change these in the same PR. CI
+notices only the ones in a test:
+
+| Pin | Change with it |
+|---|---|
+| `[litellm] version` | `image`, with `tools/pin.py` (below), and `LITELLM_VERSION` in `tests/test_pin.py` |
+| `[vllm.extension] commit` | the links to its guide, which name the commit, in `src/modelhearth/defaults/models.toml` and `docs/models.md`; the short commit in `tests/test_vllm.py`. Compare the guide's flags with the model's `args` |
+| `[basalt] version` | `release_sha256`, what the steps for Basalt (below) name, and the version in `tests/test_basalt_image.py` |
+| Open WebUI | the version in `docs/apps.md`, and its sizes there when they changed much |
+| a local model's `revision` | on Basalt, `sha256`. With `--trust-remote-code` in its `args`, read the model's Python files first |
+| `COSIGN_VERSION` | `COSIGN_CHECKSUMS_SHA256`, the sha256 of that release's `cosign_checksums.txt` |
+| actionlint and gitleaks in CI's `env:` block | the `_SHA256` beside each version |
+
+### Applying an update
+
 Each PR's description says how to apply it:
 
 | PR updates | Apply it where the stack runs (check out the PR's branch first) |
@@ -38,15 +58,21 @@ Each PR's description says how to apply it:
 | `[vllm] image`, `[vllm.extension] commit` | `uv run modelhearth model download local/qwen4-35b-a3b-vllm` (pulls the image, puts the extension in its volume), then `uv run modelhearth model use local/qwen4-35b-a3b-vllm` |
 | the package's tools and libraries (`uv.lock`) | nothing: `uv run` installs the new lock on the next command |
 | `[basalt.base]`, `[basalt.uv]` | `uv run modelhearth model download local/qwen4-35b-a3b` (builds the new image), then, with that model in use, `uv run modelhearth restart model` |
-| CI actions | nothing: CI on the PR is the test |
+| a local model's `revision` | `uv run modelhearth model download <model>`, then, with that model in use, `uv run modelhearth restart model` |
+| Open WebUI | nothing in the stack: try it as a new install (above) |
+| CI actions, the tools in CI's `env:` block | nothing: CI on the PR is the test |
 
 Then run `modelhearth test` and merge. CI has already checked the PR: a bad pin or a moved `# renovate:` comment fails
 `ci/check_repo.py`. **Rollback** is reverting the PR's commit and applying again.
+
+### Digests for the images
 
 **`tools/pin.py`** turns the versions and tags in `src/modelhearth/defaults/config.toml` into digests, for maintainers,
 in a checkout: `uv run python tools/pin.py` for every image, or with the names of some (`vllm`, `litellm`, `postgres`);
 `--dry-run` only prints. It reads the digests from the registries' API (no Docker needed) and checks LiteLLM's signature
 with cosign, which it downloads into `.build/pin` and checks against the checksum pinned in the script.
+
+### A new Basalt release
 
 **Basalt** publishes no image, so `modelhearth` builds one from its release
 ([jesdga95/basalt](https://github.com/jesdga95/basalt/releases)) and gives it a local tag,
