@@ -1,9 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Dependency update PRs for the local AI stack: daily, each version at least 14 days old (docs/releasing.md).",
-  "extends": ["config:recommended", "schedule:daily"],
+  "description": "Dependency update PRs for the local AI stack: one weekly run, each version at least 14 days old, grouped by what moves together (docs/releasing.md).",
+  "extends": ["config:recommended", "schedule:weekly"],
   "timezone": "America/Chicago",
   "minimumReleaseAge": "14 days",
+  "internalChecksFilter": "strict",
   "prHourlyLimit": 0,
   "labels": ["dependencies"],
   "osvVulnerabilityAlerts": true,
@@ -108,11 +109,20 @@
       ]
     },
     {
-      "description": "CI actions run on GitHub only: CI on the PR is the test.",
+      "description": "CI actions run on GitHub only: CI on the PR is the test. One PR for all of them, majors included, so one action's minor and major never come as two PRs.",
       "matchManagers": ["github-actions"],
+      "groupName": "CI actions",
+      "separateMajorMinor": false,
       "prBodyNotes": [
         "**Apply:** nothing on the PC. CI on this PR is the test."
       ]
+    },
+    {
+      "description": "uv in the workflows and the build backend (uv_build) move together, so CI never builds with one uv and another backend. Basalt's uv image keeps its own monthly schedule.",
+      "matchPackageNames": ["astral-sh/uv", "uv_build"],
+      "matchFileNames": [".github/workflows/**", "pyproject.toml"],
+      "groupName": "uv",
+      "separateMajorMinor": false
     }
   ]
 }

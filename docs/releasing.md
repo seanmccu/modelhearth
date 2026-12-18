@@ -8,12 +8,14 @@ For the maintainer: how the pinned versions move, how a release is made, and wha
 release. `renovate.json` holds the rules, and a `# renovate:` comment above a line of
 `src/modelhearth/defaults/config.toml` tells it where that pin comes from.
 
-- **When:** daily, before 4am America/Chicago, for releases that have just turned 14 days old. A newer release that
-  turns 14 days old while a PR is open updates that PR. Docker digest updates are the exception: monthly (below).
+- **When:** weekly, before 4am America/Chicago on Monday, for releases at least 14 days old. A newer release that
+  turns 14 days old while a PR is open updates that PR on the next run. Docker digest updates are the exception:
+  monthly (below).
   Security fixes that OSV knows about (PyPI and npm packages only) skip both the wait and the schedule; for
   LiteLLM, which the tailnet reaches, that's the point.
-- **One dependency per PR**, except the vLLM image and the expert-cache extension, which break each other. They come
-  as one PR, and only after you tick them on Renovate's Dependency Dashboard issue.
+- **One dependency per PR**, except what moves together: CI's actions in one PR (majors included), uv in the
+  workflows with `uv_build`, and the vLLM image with the expert-cache extension, which break each other. Those last
+  two come as one PR only after you tick them on Renovate's Dependency Dashboard issue.
 - **LiteLLM** stays on its 1.108 LTS line; its PR changes `[litellm] version` only, and you add the digest with
   `uv run python tools/pin.py litellm`.
 - **Postgres** stays on major version 16 (`[postgres] version`); a major upgrade needs a data migration.
