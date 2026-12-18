@@ -47,7 +47,11 @@ Update them when a change makes them wrong or incomplete, in the same change. Ch
   that page gives the reason for
 - `docs/project-structure.md` for new or moved files, `docs/testing.md` for CI and the tests, `docs/releasing.md` for pins
   and releases, and `CONTRIBUTING.md` for what a contributor does
-- `CHANGELOG.md`: a line under Unreleased for a change a user would notice, with what to run to apply it
+- `CHANGELOG.md`: a line under Unreleased for a change a user would notice. It goes in one of three groups, in this
+  order: Features, Bugfixes, Dependency updates, and a group with nothing in it is left out. It is one short sub-bullet
+  that ends with a link to the pull request: `([#N](https://github.com/seanmccu/modelhearth/pull/N))`. The pull
+  request needs its number first, so the line goes in a commit after it's opened. What to run to apply a change goes
+  in the pull request's description, not in the changelog. Tests, CI and refactors get no line.
 
 Then search them and the commands' `--help` for the old name or value before calling it done. Users' pages say
 `modelhearth`; only `CONTRIBUTING.md`, `docs/testing.md` and `docs/releasing.md` say `uv run modelhearth`.
@@ -57,8 +61,8 @@ Then search them and the commands' `--help` for the old name or value before cal
 - Commit secrets, keys, tokens or private data (LiteLLM keys). Secrets live in the package's home
   folder (`~\.modelhearth\`) and in Docker volumes, never in the repo. Check `.gitignore` covers any new generated file
   that could hold one.
-- Push, or commit to `main`. Commit on the working branch; the maintainer pushes after testing. The exception is a skill
-  that says to push to a pull request's branch.
+- Push or commit to `main`, or merge a pull request. Work on a branch: when the checks pass, push it and open the pull
+  request. The maintainer merges it.
 - Loosen a security boundary without saying so in the commit and `docs/design.md`: the local model's port stays off the
   tailnet (clients go through LiteLLM keys).
 - Add a cloud model or model provider that may keep or train on prompts, or that can route them to a China-based

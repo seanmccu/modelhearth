@@ -1,6 +1,6 @@
 # Changelog
 
-What changed for users in each release, and what to run to apply it.
+What changed for users in each release, with a link to each pull request.
 
 ## 0.1.0 - 2026-12-16
 
