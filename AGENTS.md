@@ -47,7 +47,11 @@ Update them when a change makes them wrong or incomplete, in the same change. Ch
   that page gives the reason for
 - `docs/project-structure.md` for new or moved files, `docs/testing.md` for CI and the tests, `docs/releasing.md` for pins
   and releases, and `CONTRIBUTING.md` for what a contributor does
-- `CHANGELOG.md`: a line under Unreleased for a change a user would notice, with what to run to apply it
+- `CHANGELOG.md`: a line under Unreleased for a change a user would notice. It goes in one of three groups, in this
+  order: Features, Bugfixes, Dependency updates, and a group with nothing in it is left out. It is one short sub-bullet
+  that ends with a link to the pull request: `([#N](https://github.com/seanmccu/modelhearth/pull/N))`. The pull
+  request needs its number first, so the line goes in a commit after it's opened. What to run to apply a change goes
+  in the pull request's description, not in the changelog. Tests, CI and refactors get no line.
 
 Then search them and the commands' `--help` for the old name or value before calling it done. Users' pages say
 `modelhearth`; only `CONTRIBUTING.md`, `docs/testing.md` and `docs/releasing.md` say `uv run modelhearth`.
