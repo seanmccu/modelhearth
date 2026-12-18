@@ -57,8 +57,8 @@ Then search them and the commands' `--help` for the old name or value before cal
 - Commit secrets, keys, tokens or private data (LiteLLM keys). Secrets live in the package's home
   folder (`~\.modelhearth\`) and in Docker volumes, never in the repo. Check `.gitignore` covers any new generated file
   that could hold one.
-- Push, or commit to `main`. Commit on the working branch; the maintainer pushes after testing. The exception is a skill
-  that says to push to a pull request's branch.
+- Push or commit to `main`, or merge a pull request. Work on a branch: when the checks pass, push it and open the pull
+  request. The maintainer merges it.
 - Loosen a security boundary without saying so in the commit and `docs/design.md`: the local model's port stays off the
   tailnet (clients go through LiteLLM keys).
 - Add a cloud model or model provider that may keep or train on prompts, or that can route them to a China-based
