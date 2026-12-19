@@ -118,8 +118,8 @@
       ]
     },
     {
-      "description": "uv in the workflows and the build backend (uv_build) move together, so CI never builds with one uv and another backend. Basalt's uv image keeps its own monthly schedule.",
-      "matchPackageNames": ["astral-sh/uv", "uv_build"],
+      "description": "uv in the workflows and the build backend (uv_build, which Renovate matches as uv-build) move together, so CI never builds with one uv and another backend. Basalt's uv image keeps its own monthly schedule.",
+      "matchPackageNames": ["astral-sh/uv", "uv-build"],
       "matchFileNames": [".github/workflows/**", "pyproject.toml"],
       "groupName": "uv",
       "separateMajorMinor": false
