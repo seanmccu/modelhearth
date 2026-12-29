@@ -8,7 +8,7 @@ For the maintainer: how the pinned versions move, how a release is made, and wha
 release. `renovate.json` holds the rules, and a `# renovate:` comment above a line of
 `src/modelhearth/defaults/config.toml` tells it where that pin comes from.
 
-- **When:** weekly, before 4am America/Chicago on Monday, for releases at least 14 days old. A newer release that
+- **When:** weekly, at any time on Monday (America/Chicago), for releases at least 14 days old. A newer release that
   turns 14 days old while a PR is open updates that PR on the next run. Docker digest updates are the exception:
   monthly (below).
   Security fixes that OSV knows about (PyPI and npm packages only) skip both the wait and the schedule; for
