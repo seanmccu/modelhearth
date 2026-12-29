@@ -1,8 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Dependency update PRs for the local AI stack: one weekly run, each version at least 14 days old, grouped by what moves together (docs/releasing.md).",
-  "extends": ["config:recommended", "schedule:weekly"],
+  "description": "Dependency update PRs for the local AI stack: one weekly run, on Mondays (all day, since Renovate's service may run a repo only once a day, at any hour), each version at least 14 days old, grouped by what moves together (docs/releasing.md).",
+  "extends": ["config:recommended"],
   "timezone": "America/Chicago",
+  "schedule": ["* * * * 1"],
   "minimumReleaseAge": "14 days",
   "internalChecksFilter": "strict",
   "prHourlyLimit": 0,
@@ -64,7 +65,7 @@
       "matchDatasources": ["docker"],
       "matchUpdateTypes": ["digest"],
       "matchPackageNames": ["!vllm/vllm-openai"],
-      "schedule": ["* 0-3 1 * *"],
+      "schedule": ["* * 1 * *"],
       "updateNotScheduled": false
     },
     {
@@ -90,7 +91,7 @@
       "description": "What Basalt's image is built from. CUDA stays on 13, which Basalt's release is built for, on Ubuntu 24.04. Monthly, since uv has a release most weeks. Basalt itself is bumped by hand (docs/releasing.md).",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["nvidia/cuda", "ghcr.io/astral-sh/uv"],
-      "schedule": ["* 0-3 1 * *"],
+      "schedule": ["* * 1 * *"],
       "prBodyNotes": [
         "**Apply:** with a model on Basalt in use: `uv run modelhearth setup` (builds the new image), then `uv run modelhearth restart model` and `uv run modelhearth test`."
       ]
