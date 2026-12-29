@@ -105,7 +105,10 @@ def test_the_dockerfile_takes_every_pin_and_nothing_unpinned(settings: Settings)
     code = "\n".join(line for line in text.splitlines() if not line.startswith("#"))
     assert "apt-get" not in code and "# syntax=" not in text
     packages = re.findall(r"(?m)^([a-z0-9]+==\S+) --hash=sha256:[0-9a-f]{64}$", text)
-    assert len(packages) == text.count("==") == 9 and "--require-hashes" in code
+    assert len(packages) == 9 and "--require-hashes" in code
+    newer = re.findall(r"s/\^[a-z0-9]+==\S+\$/([a-z0-9]+==[0-9.]+)/", code)     # put in for the release's own version
+    assert newer == ["pillow==13.0.0", "pypdf==7.4.0"] and set(newer) <= set(packages)
+    assert text.count("==") == len(packages) + 2 * len(newer)
 
 
 def test_a_runner_sends_input_to_a_program_on_the_terminal(capfd: pytest.CaptureFixture[str]) -> None:

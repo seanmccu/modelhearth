@@ -87,7 +87,9 @@ checksum can't be built. To move to another release, at least 14 days old:
 2. Compare the release's `requirements.txt` with the packages in `src/modelhearth/payload/basalt.Dockerfile`. For one
    that changed, put in the new version and the sha256 of its wheel for Python 3.12 on x86-64 Linux, from its files on
    PyPI. The build stops on a package or version that isn't there, or a wheel that doesn't match. Another Python
-   (`[basalt.python]`) needs its own wheels' hashes, and a `[basalt.uv]` new enough to know that version.
+   (`[basalt.python]`) needs its own wheels' hashes, and a `[basalt.uv]` new enough to know that version. The Dockerfile's
+   `sed` line puts in newer versions than 0.7.3 names, of Pillow and pypdf, for security fixes: take each out once the
+   release names that version or a newer one, and correct it if the release names another old one.
 3. Compare the release's list of models and the version of its model files (`model_file.py` in its `tools` folder) with `ARCHITECTURES`
    and `PACK_VERSION` in `src/modelhearth/_basalt.py`, and its `serve --help` with the flags there.
 4. `uv run modelhearth setup` builds the image, then `uv run modelhearth restart model` and `uv run modelhearth test`.
