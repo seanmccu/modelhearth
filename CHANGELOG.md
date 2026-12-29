@@ -2,6 +2,11 @@
 
 What changed for users in each release, with a link to each pull request.
 
+## Unreleased
+
+- Dependency updates
+  - Basalt's image has Pillow 13.0.0 and pypdf 7.4.0, which fix known vulnerabilities in reading images and PDFs ([#94](https://github.com/seanmccu/modelhearth/pull/94))
+
 ## 0.1.0 - 2026-12-16
 
 The first release. Install it with `uv tool install modelhearth`. modelhearth sets up and runs, with one command each:
