@@ -3,7 +3,7 @@
 
 - the defaults (src/modelhearth/defaults/config.toml) pin images by digest, and exact versions and commits; the local
   model's revision in models.toml is a full commit hash
-- every '# renovate:' comment in the defaults is matched by one of renovate.json's custom managers
+- every '# renovate:' comment in the defaults and the workflows is matched by one of renovate.json's custom managers
 - git's index stores text files with LF (.gitattributes decides the checkout line endings)
 - no PowerShell files (*.ps1, *.psm1, *.psd1)
 - the docs (README.md, AGENTS.md, docs/) name only paths that exist and no PowerShell scripts, and their links work
@@ -119,18 +119,19 @@ def pin_problems(cfg: dict[str, object], models: list[dict[str, object]]) -> lis
     return problems
 
 
-def renovate_problems(renovate: str, config: str) -> list[str]:
-    """Each '# renovate:' comment must still be matched by a custom manager, or Renovate silently stops updating
-    that pin (a comment line inserted between it and its line is enough)."""
+def renovate_problems(renovate: str, name: str, content: str) -> list[str]:
+    """Each '# renovate:' comment must still be matched by a custom manager for its file, or Renovate silently stops
+    updating that pin (a comment line inserted between it and its line is enough)."""
     patterns = [re.compile(ms.replace("(?<", "(?P<"))
                 for manager in json.loads(renovate).get("customManagers", [])
+                if any(re.search(file.strip("/"), name) for file in manager.get("managerFilePatterns", []))
                 for ms in manager.get("matchStrings", [])]
-    matched = {m.start() for pattern in patterns for m in pattern.finditer(config)}
+    matched = {m.start() for pattern in patterns for m in pattern.finditer(content)}
     problems = []
-    for m in re.finditer(r"(?m)^# renovate:.*$", config):
-        if m.start() not in matched:
-            lineno = config.count("\n", 0, m.start()) + 1
-            problems.append(f"{CONFIG_FILE}:{lineno}: '{m.group(0)}' isn't matched by any customManagers pattern in "
+    for m in re.finditer(r"(?m)^[ \t]*(# renovate:.*)$", content):
+        if m.start(1) not in matched:
+            lineno = content.count("\n", 0, m.start(1)) + 1
+            problems.append(f"{name}:{lineno}: '{m.group(1)}' isn't matched by any customManagers pattern in "
                             "renovate.json; keep it directly above the line(s) it describes")
     return problems
 
@@ -344,7 +345,8 @@ def problems(root: Path = ROOT) -> list[str]:
     models = read_models(root)
     found = pin_problems(cfg, models)
     if (root / "renovate.json").exists():
-        found += renovate_problems(text(root / "renovate.json"), text(root / CONFIG_FILE))
+        for name in [CONFIG_FILE, *git_files(root, ".github/workflows/*.yml")]:
+            found += renovate_problems(text(root / "renovate.json"), name, text(root / name))
     else:
         found.append("renovate.json is missing")
     found += line_ending_problems(root)
