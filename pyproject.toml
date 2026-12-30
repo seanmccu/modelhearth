@@ -2,7 +2,7 @@
 # Work on it: uv sync, then uv run pytest, uv run ruff check, uv run mypy (CONTRIBUTING.md).
 [project]
 name = "modelhearth"
-version = "0.1.0"
+version = "0.1.1"
 description = "A fast local model on your own NVIDIA card and cloud models, behind one address with a key for each app"
 readme = "README.md"
 license = "MIT"
