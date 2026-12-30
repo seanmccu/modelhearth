@@ -2,7 +2,7 @@
 
 What changed for users in each release, with a link to each pull request.
 
-## Unreleased
+## 0.1.1 - 2026-12-29
 
 - Dependency updates
   - Basalt's image has Pillow 13.0.0 and pypdf 7.4.0, which fix known vulnerabilities in reading images and PDFs ([#94](https://github.com/seanmccu/modelhearth/pull/94))
