@@ -6,7 +6,7 @@ For the maintainer: how the pinned versions move, how a release is made, and wha
 
 [Renovate](https://github.com/apps/renovate) opens a pull request for each pinned dependency that has a newer
 release. `renovate.json` holds the rules, and a `# renovate:` comment above a line of
-`src/modelhearth/defaults/config.toml` tells it where that pin comes from.
+`src/modelhearth/defaults/config.toml`, or of a workflow's `env:` block, tells it where that pin comes from.
 
 - **When:** weekly, at any time on Monday (America/Chicago), for releases at least 14 days old. A newer release that
   turns 14 days old while a PR is open updates that PR on the next run. Docker digest updates are the exception:
@@ -27,9 +27,11 @@ release. `renovate.json` holds the rules, and a `# renovate:` comment above a li
 - **Open WebUI** (`src/modelhearth/payload/compose.open-webui.yaml`): its version, like any other. Only new installs get
   it. Try it as `docs/apps.md` says before merging, and when the image's size changed much, correct `DOWNLOAD` and `DISK`
   in `src/modelhearth/_openwebui.py`. The file's name has to start with `compose`, or Renovate doesn't find it.
+- **gitleaks and actionlint in CI:** a PR each, labelled `needs-pin`, with the version only. Set the `_SHA256` below it
+  in `.github/workflows/ci.yml` by hand: the PR says where it comes from, and CI fails until it's right.
 - **Not tracked:** the local model's `revision` (`src/modelhearth/defaults/models.toml`), cosign (`COSIGN_VERSION` and
-  its checksum in `tools/pin.py`), Basalt's release, Python and Python packages (below), and the tool versions in CI's
-  `env:` block. Bump those by hand.
+  its checksum in `tools/pin.py`), Basalt's release, Python and Python packages (below), and the newest Python CI tests
+  (`NEWEST_PYTHON` in `.github/workflows/ci.yml`). Bump those by hand.
 
 A commit of yours on a Renovate branch stops Renovate from updating that PR. Its "rebase" checkbox starts the branch over,
 without your commit.
@@ -37,7 +39,7 @@ without your commit.
 ### What else names a pin
 
 Some pins have a digest or a checksum of their own, or are named in a test or a page. Change these in the same PR. CI
-notices only the ones in a test:
+notices only the ones in a test, and the `_SHA256`s in its own `env:` block:
 
 | Pin | Change with it |
 |---|---|

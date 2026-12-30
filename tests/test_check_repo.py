@@ -61,10 +61,20 @@ def test_a_short_model_revision_fails() -> None:
 
 def test_a_renovate_comment_moved_off_its_line_fails() -> None:
     pattern = '# renovate: datasource=(?<d>\\S+)\\nversion = "(?<v>[^"]+)"'
-    renovate = json.dumps({"customManagers": [{"matchStrings": [pattern]}]})
-    assert check.renovate_problems(renovate, '# renovate: datasource=pypi\nversion = "1.0.0"\n') == []
-    found = check.renovate_problems(renovate, '# renovate: datasource=pypi\n# why\nversion = "1.0.0"\n')
-    assert len(found) == 1 and ":1:" in found[0]
+    renovate = json.dumps({"customManagers": [{"managerFilePatterns": ["/^a\\.toml$/"], "matchStrings": [pattern]}]})
+    assert check.renovate_problems(renovate, "a.toml", '# renovate: datasource=pypi\nversion = "1.0.0"\n') == []
+    found = check.renovate_problems(renovate, "a.toml", '# renovate: datasource=pypi\n# why\nversion = "1.0.0"\n')
+    assert len(found) == 1 and "a.toml:1:" in found[0]
+
+
+def test_a_renovate_comment_in_a_workflow_needs_a_manager_for_workflows() -> None:
+    workflow = "env:\n  # renovate: datasource=github-releases depName=astral-sh/uv\n  UV_VERSION: 1.0.0\n"
+    managers = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))["customManagers"]
+    name = ".github/workflows/ci.yml"
+    assert check.renovate_problems(json.dumps({"customManagers": managers}), name, workflow) == []
+    others = [manager for manager in managers if "workflows" not in manager["description"]]
+    found = check.renovate_problems(json.dumps({"customManagers": others}), name, workflow)
+    assert len(found) == 1 and f"{name}:2:" in found[0]
 
 
 def test_docs_name_only_paths_that_exist(tmp_path: Path) -> None:

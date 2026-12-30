@@ -41,6 +41,14 @@
         "# renovate: datasource=git-refs branch=(?<currentValue>\\S+)\\nrepo = \"(?<depName>[^\"\\s]+)\"\\ncommit = \"(?<currentDigest>[0-9a-f]{40})\""
       ],
       "datasourceTemplate": "git-refs"
+    },
+    {
+      "customType": "regex",
+      "description": ".github/workflows: tools by exact version in env. '# renovate: datasource=X depName=Y' directly above NAME: version",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.yml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)\\n\\s*[A-Z0-9_]+: (?<currentValue>\\S+)"
+      ]
     }
   ],
   "packageRules": [
@@ -110,12 +118,26 @@
       ]
     },
     {
-      "description": "CI actions run on GitHub only: CI on the PR is the test. One PR for all of them, majors included, so one action's minor and major never come as two PRs.",
-      "matchManagers": ["github-actions"],
-      "groupName": "CI actions",
-      "separateMajorMinor": false,
+      "description": "CI's actions and tools run on GitHub only: CI on the PR is the test.",
+      "matchFileNames": [".github/workflows/**"],
       "prBodyNotes": [
         "**Apply:** nothing on the PC. CI on this PR is the test."
+      ]
+    },
+    {
+      "description": "CI's actions: one PR for all of them, majors included, so one action's minor and major never come as two PRs.",
+      "matchManagers": ["github-actions"],
+      "groupName": "CI actions",
+      "separateMajorMinor": false
+    },
+    {
+      "description": "gitleaks and actionlint in CI: their tags have a v in front of the version. Renovate changes the version only, and CI fails until the sha256 below it is that version's.",
+      "matchFileNames": [".github/workflows/**"],
+      "matchPackageNames": ["gitleaks/gitleaks", "rhysd/actionlint"],
+      "extractVersion": "^v(?<version>.+)$",
+      "addLabels": ["needs-pin"],
+      "prBodyNotes": [
+        "**Apply:** nothing on the PC, but this PR changes the version only. On this branch set the tool's `_SHA256` below it in `.github/workflows/ci.yml`, commit and push: CI fails until then. It's in the checksums file of the tool's GitHub release: gitleaks' is the line for `gitleaks_<version>_linux_x64.tar.gz` in `gitleaks_<version>_checksums.txt`, actionlint's the line for `actionlint_<version>_linux_amd64.tar.gz` in `actionlint_<version>_checksums.txt`."
       ]
     },
     {
