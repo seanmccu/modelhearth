@@ -4,7 +4,9 @@
 Each model is defined there once, with its limits. LiteLLM's config is made from it, and every cloud
 model gets the same OpenRouter provider filters, so nobody has to remember them (AGENTS.md, Never):
 
-- data_collection: deny   only hosts that don't keep or train on prompts
+- data_collection: deny   only hosts that don't train on prompts
+- zdr: true               only hosts that keep nothing after the answer (zero data retention): some that don't train
+                          still keep prompts for a while, to look for abuse
 - ignore                  the China-based providers (by parent company; OpenRouter lists some as Singapore)
 - quantizations           fp8 or better, for open-weight models only: the cheapest hosts often run fp4 builds that
                           score below the published benchmarks. Closed models (OpenAI, Anthropic) don't get it:
@@ -330,7 +332,7 @@ def read_models(path: Path, problem: Callable[[str], None]) -> tuple[GatewayMode
 
 def provider_filters(model: GatewayModel) -> dict[str, Any]:
     """The OpenRouter provider filters every cloud model sends (the module's docstring says why)."""
-    filters: dict[str, Any] = {"data_collection": "deny"}
+    filters: dict[str, Any] = {"data_collection": "deny", "zdr": True}
     if model.open_weights:
         filters["quantizations"] = list(FP8_OR_BETTER)
     filters["ignore"] = list(CHINA_PROVIDERS)

@@ -2,6 +2,11 @@
 
 What changed for users in each release, with a link to each pull request.
 
+## Unreleased
+
+- Features
+  - Cloud models go only to providers with zero data retention. A model without one, like Claude Opus 5.6 today, stops working ([#98](https://github.com/seanmccu/modelhearth/pull/98))
+
 ## 0.1.1 - 2026-12-29
 
 - Dependency updates

@@ -162,7 +162,8 @@ More: [docs/configuration.md](https://github.com/seanmccu/modelhearth/blob/main/
 - **Everything listens on this computer only.** Your tailnet reaches the gateway after `modelhearth share start`, and nothing
   else: not the local model's port, and not the admin page.
 - **Every request to the gateway needs a key.** Keys stay in files that only you can read, never in your settings.
-- **Cloud models skip providers that keep or train on prompts,** and those based in China. No setting turns that off.
+- **Cloud models skip providers that keep or train on prompts,** and those based in China. No setting here turns
+  that off, and [one in your OpenRouter account](https://github.com/seanmccu/modelhearth/blob/main/docs/gateway.md#which-providers-may-serve-them) makes it stricter.
 - **Programs on this computer can use the local model without a key,** through its own port, unless you set one.
 
 What can reach what: [docs/design.md](https://github.com/seanmccu/modelhearth/blob/main/docs/design.md#what-can-reach-what). To report a vulnerability:

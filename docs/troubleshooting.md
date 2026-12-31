@@ -103,7 +103,7 @@ in it, not the `100.x` one, and check that your tailnet's access rules let the d
 
 **Cloud models fail and the local one works.** Store an OpenRouter key with `modelhearth openrouter-key`, and check that the
 account has credit. "No endpoints found" means that no provider of that model passes
-[the rules](gateway.md#which-providers-may-serve-them).
+[the rules](gateway.md#which-providers-may-serve-them): some closed models have no provider with zero data retention.
 
 ## Still stuck
 

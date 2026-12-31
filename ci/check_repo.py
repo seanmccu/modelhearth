@@ -9,8 +9,9 @@
 - the docs (README.md, AGENTS.md, docs/) name only paths that exist and no PowerShell scripts, and their links work
 - the README, which PyPI shows too, links to files by their full address; it or CONTRIBUTING.md links to every page
   in docs/
-- the code that makes LiteLLM's config gives every OpenRouter model data_collection deny, the China-based providers
-  to ignore, and (open-weight ones) fp8 or better; the default model list marks only open-weight models as open-weight
+- the code that makes LiteLLM's config gives every OpenRouter model data_collection deny, zdr true, the China-based
+  providers to ignore, and (open-weight ones) fp8 or better; the default model list marks only
+  open-weight models as open-weight
 - model names are <local|cloud>/<name>, and every model a client key in the defaults names is in the default model list
 - pyproject.toml takes only versions at least 14 days old, and uv.lock is there
 - every agent skill (.agents/skills/<name>/SKILL.md) has its pointer for Claude Code (.claude/skills/<name>/SKILL.md),
@@ -205,8 +206,8 @@ def code_constant(content: str, name: str) -> set[str] | None:
 
 
 def privacy_filter_problems(content: str) -> list[str]:
-    """The code that makes LiteLLM's config sends data_collection deny, ignores every China-based provider and asks
-    open-weight models for fp8 or better (AGENTS.md, Never)."""
+    """The code that makes LiteLLM's config sends data_collection deny and zdr true, ignores every China-based provider
+    and asks open-weight models for fp8 or better (AGENTS.md, Never)."""
     problems = []
     china = code_constant(content, "CHINA_PROVIDERS")
     if china != CHINA_PROVIDERS:
@@ -218,6 +219,8 @@ def privacy_filter_problems(content: str) -> list[str]:
         problems.append(f"{MODELS_CODE}: FP8_OR_BETTER must be a subset of {sorted(FULL_QUANTS)}")
     if not re.search(r'"data_collection":\s*"deny"', content):
         problems.append(f"{MODELS_CODE}: every cloud model must send data_collection: deny")
+    if not re.search(r'"zdr":\s*True\b', content):
+        problems.append(f"{MODELS_CODE}: every cloud model must send zdr: true")
     return problems
 
 
