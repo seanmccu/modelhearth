@@ -54,8 +54,8 @@ release_sha256 = "800395a6520157e02096d9397548e8da0f492077e13b4c8fbc409659132852
 # the release is built for.
 [basalt.base]
 # renovate: datasource=docker
-image_tag = "13.4.3-runtime-ubuntu24.04"
-image = "nvidia/cuda@sha256:f58bd7a0701fae3a2160f22e1d451b77b349bd9ef83dad76f5529aa413c149a8"
+image_tag = "13.5.1-runtime-ubuntu24.04"
+image = "nvidia/cuda@sha256:3cc4d3a61405857af7a8454514808b8b7b54ff5382a0aeab99eeabe1b2512b5e"
 
 # uv, which installs Python and the server's packages during the build and isn't in the image.
 [basalt.uv]
