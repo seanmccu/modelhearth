@@ -132,7 +132,8 @@ def test_every_cloud_model_gets_the_privacy_filters() -> None:
         params = entry["litellm_params"]
         assert params["model"].startswith("openrouter/")
         assert params["api_key"] == "os.environ/OPENROUTER_API_KEY"
-        assert params["extra_body"]["provider"] == {"data_collection": "deny", "quantizations": list(FP8_OR_BETTER),
+        assert params["extra_body"]["provider"] == {"data_collection": "deny", "zdr": True,
+                                                    "quantizations": list(FP8_OR_BETTER),
                                                     "ignore": list(CHINA_PROVIDERS)}
         assert entry["model_info"] == {"disable_background_health_check": True, "max_input_tokens": 1000000,
                                        "max_output_tokens": 32000}
@@ -145,7 +146,7 @@ def test_a_closed_model_gets_no_quantization_filter(tmp_path: Path) -> None:
                                        'context = 400000\noutput = 128000\nopen_weights = false\n')
     assert problems == []
     provider = json.loads(litellm_config(found))["model_list"][0]["litellm_params"]["extra_body"]["provider"]
-    assert provider == {"data_collection": "deny", "ignore": list(CHINA_PROVIDERS)}
+    assert provider == {"data_collection": "deny", "zdr": True, "ignore": list(CHINA_PROVIDERS)}
 
 
 @pytest.mark.parametrize("value", ["", 'open_weights = "yes"\n'])

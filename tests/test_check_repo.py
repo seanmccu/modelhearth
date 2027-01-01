@@ -117,11 +117,13 @@ def test_every_page_in_docs_is_linked(tmp_path: Path) -> None:
 
 def test_the_privacy_filters_must_all_be_there() -> None:
     china = ", ".join(f'"{p}"' for p in sorted(check.CHINA_PROVIDERS))
-    good = f'CHINA_PROVIDERS = ({china})\nFP8_OR_BETTER = ("fp8", "bf16")\nx = {{"data_collection": "deny"}}\n'
+    good = (f'CHINA_PROVIDERS = ({china})\nFP8_OR_BETTER = ("fp8", "bf16")\n'
+            'x = {"data_collection": "deny", "zdr": True}\n')
     assert check.privacy_filter_problems(good) == []
     short = good.replace('"deepseek", ', "").replace('"deny"', '"allow"').replace('"fp8", "bf16"', '"int4",')
+    short = short.replace("True", "False")
     found = check.privacy_filter_problems(short)
-    assert len(found) == 3 and "missing: ['deepseek']" in found[0]
+    assert len(found) == 4 and "missing: ['deepseek']" in found[0]
 
 
 def test_open_weights_is_for_open_models_only() -> None:

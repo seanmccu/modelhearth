@@ -67,11 +67,12 @@ Then search them and the commands' `--help` for the old name or value before cal
   tailnet (clients go through LiteLLM keys).
 - Add a cloud model or model provider that may keep or train on prompts, or that can route them to a China-based
   provider. `src/modelhearth/_models.py` makes every OpenRouter model's LiteLLM entry from the model list
-  (`models.toml`) and gives each one `provider.data_collection: deny` and `provider.ignore` with the China-based
-  providers (by parent company; OpenRouter lists some as Singapore), and open-weight models also fp8-or-better
-  `provider.quantizations`; a model list can't leave them out. `ci/check_repo.py` enforces this; when OpenRouter adds
-  a China-based provider, add it to `CHINA_PROVIDERS` in both. A provider other than OpenRouter needs the same
-  guarantees before it's added; say how it meets them in the commit and `docs/gateway.md`.
+  (`models.toml`) and gives each one `provider.data_collection: deny`, `provider.zdr: true` and
+  `provider.ignore` with the China-based providers (by parent company; OpenRouter lists some as Singapore), and
+  open-weight models also fp8-or-better `provider.quantizations`; a model list can't leave them out.
+  `ci/check_repo.py` enforces this; when OpenRouter adds a China-based provider, add it to `CHINA_PROVIDERS` in both.
+  A provider other than OpenRouter needs the same guarantees before it's added; say how it meets them in the commit
+  and `docs/gateway.md`.
 
 ## File conventions
 

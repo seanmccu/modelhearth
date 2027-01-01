@@ -45,7 +45,9 @@ The key itself is never in that file. `modelhearth key show coder` prints it aga
 
 They run through [OpenRouter](https://openrouter.ai), on your own account.
 
-1. Create an API key in your OpenRouter account, and set a credit limit on it there.
+1. Create an API key in your OpenRouter account, and set a credit limit on it there. In its
+   [privacy settings](https://openrouter.ai/settings/privacy), choose **ZDR only**
+   ([why](#which-providers-may-serve-them)).
 2. Run `modelhearth openrouter-key`. It asks for the key without showing it.
 3. Add each model to your [models.toml](configuration.md#modelstoml), with its id from OpenRouter's website and its
    limits. `modelhearth setup --models cloud` starts that file for you, for a computer without a local model.
@@ -60,7 +62,11 @@ one.
 OpenRouter passes a request on to one of many providers. modelhearth adds these rules to every cloud model, and no setting
 turns them off:
 
-- **Providers that keep or train on prompts are left out** (`data_collection: deny`).
+- **Providers that train on prompts are left out** (`data_collection: deny`).
+- **Providers that keep prompts are left out** (`zdr: true`, zero data retention). OpenRouter makes one exception, which only
+  your account can close: providers that keep prompts to look for abuse, and for nothing else. A personal account allows
+  them until you choose **ZDR only** in its [privacy settings](https://openrouter.ai/settings/privacy). More in
+  [OpenRouter's docs](https://openrouter.ai/docs/guides/features/zdr).
 - **China-based providers are left out,** by parent company: Baidu, Alibaba, DeepSeek, Z.AI, StreamLake, StepFun,
   SiliconFlow, Moonshot, MiniMax, Tencent, Xiaomi, Novita and Nex AGI. Models made in China are fine: others run them.
   This is a list of names, so a provider that is new to OpenRouter gets through until a new version of modelhearth lists
